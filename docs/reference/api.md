@@ -77,6 +77,8 @@ set, send it as `X-API-Token`.
 |---|---|---|
 | GET | `/api/profiles` | profiles with availability |
 | POST | `/api/profiles/reload` | re-read `workflows/` |
+| GET | `/api/models/inventory` | read-only configured/reported model folder inventory |
+| POST | `/api/models/open` | open the models root or a known folder in the file manager |
 | GET | `/api/loras` | catalogue (`?profile=`) |
 | GET | `/api/loras/suggest` | suggestions (`?profile=&prompt=`) |
 

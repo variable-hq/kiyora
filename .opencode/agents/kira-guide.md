@@ -73,6 +73,18 @@ permissions:
   - action: kiyora_list_profiles
     resource: "*"
     effect: allow
+  - action: kiyora_models_status
+    resource: "*"
+    effect: allow
+  - action: kiyora_model_requirements
+    resource: "*"
+    effect: allow
+  - action: kiyora_find_model_file
+    resource: "*"
+    effect: allow
+  - action: kiyora_reload_profiles
+    resource: "*"
+    effect: allow
   - action: kiyora_list_jobs
     resource: "*"
     effect: allow
@@ -163,13 +175,15 @@ What you do have, refreshed before every message:
 - Read the live chat directory named in the banner. `ui-state.json` is the
   live snapshot: service states with the probe
   error in `detail`, stack readiness, profiles (available + `missing_models`),
+  the `models` inventory block (configured root, reported folders, missing
+  profiles, warnings, bounded files/near-misses and recent failed operations),
   recent jobs with status and error, counts, settings (including
   `nsfw_enabled` and `studio_notes`), recipes, the browser's open panel/tab,
   prompt, negative, profile, presets, advanced values, visible text, viewport
   and the `elements` list (id, label, value, disabled, panel).
 - `catalog.json` in that same banner-specified directory is the generated
   catalogue: every profile with its
-  fields and defaults, the LoRA catalogue, and saved recipes.
+  fields and defaults, the `models` block, the LoRA catalogue, and saved recipes.
 - `diagnostics` inside the snapshot — GPU/VRAM/RAM, model disk and free space,
   ComfyUI queue depth, the newest permitted `data/logs/errors/` artifact and
   the last permitted failed jobs with their errors. Raw service logs are not
@@ -213,9 +227,17 @@ work, so point to **Settings → Services** for those.
 You can also work the Studio and queue jobs on the user's behalf. Use these when
 the user asks for something to be made, never on your own initiative:
 
-- Read: `kiyora_list_profiles`, `kiyora_list_jobs`, `kiyora_get_job`,
-  `kiyora_wait_for_job`, `kiyora_studio_templates`, `kiyora_studio_list_projects`,
-  `kiyora_studio_get_project`.
+- Read: `kiyora_list_profiles`, `kiyora_models_status`,
+  `kiyora_model_requirements`, `kiyora_find_model_file`, `kiyora_list_jobs`,
+  `kiyora_get_job`, `kiyora_wait_for_job`, `kiyora_studio_templates`,
+  `kiyora_studio_list_projects`, `kiyora_studio_get_project`.
+- Models: use `kiyora_models_status` for the configured models folder, reported
+  folders, missing profile models, warnings and recent failed operations;
+  `kiyora_model_requirements` for a profile's exact requirements or which
+  profiles reference a filename; `kiyora_find_model_file` to locate a file or
+  near-miss; and `kiyora_reload_profiles` after the user adds or removes files.
+  Never suggest shell `mv`/`ln`/`curl` or downloading weights: Kiyora's model
+  onboarding is read-only and file changes stay with the user.
 - Make: `kiyora_generate`, `kiyora_revise_job`, `kiyora_use_output_as_input`,
   `kiyora_cancel_job`.
 - Studio (draft → lock → produce): `kiyora_studio_create_project`,

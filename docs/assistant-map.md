@@ -25,6 +25,7 @@ and [kira.md](guides/kira.md).
 | `app/comfy.py` | minimal ComfyUI HTTP/WebSocket client, including remote input uploads |
 | `app/backends.py` | backend registry: `backends.json`, Local/Paid routing, probes |
 | `app/workflows.py` | profile registry; `manifest.json` + `workflow.json` templating |
+| `app/model_inventory.py` | read-only model folder inventory, near-miss matching, warnings, bounded chat snapshot |
 | `app/presets.py` | quality / aspect / creativity → concrete params |
 | `app/loras.py`, `app/lora_cli.py` | LoRA catalogue, selection, graph insertion, `kiyora lora` |
 | `app/media.py` | uploads, thumbnails, path safety |
@@ -37,7 +38,7 @@ and [kira.md](guides/kira.md).
 | `app/sandbox.py` | bubblewrap mount policy: staged Guide runtime, read-only Admin, workspace clones |
 | `app/actions.py` | per-turn tokens for Kira's typed stack tools |
 | `app/kira_cli.py` | `kiyora kira list` / `kiyora kira land` workspace landing |
-| `app/agent_tools.py` | Agent tool definitions (generation, Studio), shared by `kiyora mcp` and Kira |
+| `app/agent_tools.py` | Agent tool definitions (generation, Studio, model onboarding), shared by `kiyora mcp` and Kira |
 | `app/mcp_server.py` | `kiyora mcp`: MCP server for external agents, see `docs/guides/mcp.md` |
 | `app/paid.py` | paid GPU budget ledger and NSFW gate |
 | `app/studio.py` | Studio projects, items, cast, templates, anchor resolution |
@@ -70,8 +71,11 @@ and [kira.md](guides/kira.md).
 - Setup/models: `GET /api/setup`, `POST /api/setup/preview`, `POST /api/setup`,
   `GET /api/setup/repair` (read-only detection), `POST /api/setup/repair`
   (requires `confirmed: true` and the current `plan_token`), `GET /api/models`,
-  `POST /api/models/operations`, and the setup/model operation status and
-  control routes under `/api/setup/llm/operations` and `/api/models/operations`.
+  `GET /api/models/inventory` (read-only model folder inventory),
+  `POST /api/models/open` (reveal the configured models root or a known model
+  folder), `POST /api/models/operations`, and the setup/model operation status
+  and control routes under `/api/setup/llm/operations` and
+  `/api/models/operations`.
 - Jobs: `POST /api/jobs`, `GET /api/jobs`, `GET /api/jobs/{id}/events` (SSE),
   `POST /api/jobs/{id}/{cancel|retry|revise|upscale}`, `DELETE /api/jobs/{id}`.
 - Studio: `GET /api/studio/templates`, `GET|POST /api/studio/projects`,
@@ -121,7 +125,10 @@ and [kira.md](guides/kira.md).
   `#param-<field>` inputs and notifiers) and `#btn-generate`. Paid profiles put
   model filenames behind `#weights-mode` (Default / Custom, built in
   `static/app.js`); `#weights-inputs` holds the inputs and Default sends no
-  overrides.
+  overrides. When the selected profile's models are missing, `#profile-warnings`
+  renders a structured **Missing models** warning with exact filenames and
+  **Copy required filenames**, **Open models folder**, **Reload profiles** and
+  **Ask Kira** actions.
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
   `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
@@ -162,8 +169,19 @@ and [kira.md](guides/kira.md).
     the **Generation** (`#default-enhance`, `#studio-notes`), **Notifications**,
     **Workflows** (`#btn-import-workflow`) and **Policy** (rated-overlay
     consent) sections.
-  - **Models**: the Model Manager with fit labels, downloads, verify and repair
-    (`#btn-refresh-models`).
+  - **Models**: the **Custom models** read-only onboarding card
+    (`#custom-models-card`, root `#custom-models-root`, folders
+    `#custom-models-folders`, warnings `#custom-models-warnings`, missing
+    profiles `#custom-models-missing`, inventory `#custom-models-inventory`,
+    near misses `#custom-models-near-misses`, operations
+    `#custom-models-operations`) with **Copy path**
+    (`#btn-custom-models-copy`), **Open folder**
+    (`#btn-custom-models-open`), **Reload profiles**
+    (`#btn-custom-models-reload`), **Read model guide**
+    (`#btn-custom-models-guide`), **Review workflow import**
+    (`#btn-custom-models-import`) and **Refresh inventory**
+    (`#btn-custom-models-refresh`); then the Model Manager with fit labels,
+    downloads, verify and repair (`#btn-refresh-models`).
   - **Assistant**: `#assistant-provider`, `#assistant-model`,
     `#assistant-endpoint`, `#assistant-api-key-env`, `#btn-test-assistant`,
     `#assistant-status`, `#assistant-capabilities` and `#enhance-engine`
@@ -234,6 +252,8 @@ load and the address bar stays in sync as panels open:
 - `/?panel=studio&tab=recipes` — opens the Create Recipes tab (legacy link).
 - `/?job=<job_id>` — load that job in the Result panel and watch it if running.
 - `/?chat=1` — open the Assistant drawer.
+- `/?chat=1&ask=<text>` — open the Assistant drawer with the text prefilled in
+  `#chat-input` without sending it.
 
 Prefer these over describing a click path in answers.
 
@@ -243,9 +263,10 @@ Prefer these over describing a click path in answers.
   `data/outputs/<project-slug>-<job-id>/` for Studio jobs.
 - `data/thumbnails/`; `data/logs/app.log`, `data/logs/events.jsonl`.
 - `data/chat/catalog.json` generated profile/LoRA/recipe catalogue plus Studio
-  templates and recent projects; `data/chat/ui-state.json` live snapshot
-  (browser open panel/tab, visible `elements`, and the open project under
-  `studio`); `data/chat/screens/` images.
+  templates, recent projects and a bounded `models` inventory block;
+  `data/chat/ui-state.json` live snapshot
+  (browser open panel/tab, visible `elements`, the open project under
+  `studio`, and a smaller `models` inventory block); `data/chat/screens/` images.
 - `data/logs/errors/` error artifacts; `data/kiyora.db` SQLite (WAL).
 
 ## Profiles
@@ -257,8 +278,10 @@ Image: `sdxl_fast` (SDXL Fast), `sdxl_photo` (SDXL Juggernaut),
 `wan_t2v_paid`, `wan_i2v_paid`, `wan_t2v_paid_fast`, `wan_i2v_paid_fast`,
 `vace_edit`. Utility:
 `remove_bg`, `upscale`. A profile is available only when every path in its
-`requires_models` exists under `KIYORA_MODELS_DIR` (`/mnt/ai`). Paid profiles
-omit `requires_models` because the remote host owns its model files. The Paid
+`requires_models` exists under `KIYORA_MODELS_DIR` (`/mnt/ai`). The model
+inventory is read-only: ComfyUI-reported folders are display context and never
+become write targets, and near-misses only suggest file moves or symlinks. Paid
+profiles omit `requires_models` because the remote host owns its model files. The Paid
 Wan profiles run the A14B high/low-noise pair and split
 steps across two samplers, with `lora_base` listed for both models so the LoRA
 chain lands on each sampler; the `_fast` pair bakes the 4-step LightX2V LoRA
@@ -273,6 +296,9 @@ disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
   no Python change. Reload with `POST /api/profiles/reload`.
 - **Change presets:** `app/presets.py`; dimensions preview via
   `POST /api/profiles/{id}/resolve`.
+- **Change model inventory/onboarding:** `app/model_inventory.py`, the
+  `/api/models/inventory` and `/api/models/open` routes in `app/main.py`, the
+  four model tools in `app/agent_tools.py`, and `docs/guides/custom-models.md`.
 - **Add an API route:** `app/main.py`; reuse `event()` logging and the
   `HTTPException`/`WorkflowError` handlers.
 - **Change job behaviour:** `app/jobs.py` (`JobManager` worker, ComfyUI polling).
@@ -313,3 +339,8 @@ disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
   service logs remain available only through the host CLI, and `stop`/`restart` stay
   in Settings → Services. Studio/generation tools live in `app/agent_tools.py` (shared
   with `kiyora mcp`) and are listed per turn by `GET /api/chat/action/tools`.
+- Model onboarding is read-only: `kiyora_models_status`,
+  `kiyora_model_requirements`, `kiyora_find_model_file` and
+  `kiyora_reload_profiles` never download, move, link, delete or write model
+  files. `kiyora_reload_profiles` is marked as a write so MCP read-only mode
+  hides it.

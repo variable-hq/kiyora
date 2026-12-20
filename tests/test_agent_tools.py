@@ -57,6 +57,11 @@ def test_registry_leaves_out_destructive_actions_and_honours_read_only():
     assert not read_only & {"kiyora_generate", "kiyora_cancel_job", "kiyora_studio_lock"}
     kira = {t.name for t in agent_tools.tools(Settings(url=""), kira=True)}
     assert "kiyora_status" not in kira and "kiyora_generate" in kira
+    assert "kiyora_models_status" in read_only
+    assert "kiyora_model_requirements" in read_only
+    assert "kiyora_find_model_file" in read_only
+    assert "kiyora_reload_profiles" not in read_only
+    assert "kiyora_reload_profiles" in everything and "kiyora_reload_profiles" in kira
 
 
 async def test_invoke_validates_arguments_and_fills_defaults(make_api):
@@ -76,6 +81,121 @@ async def test_profiles_hide_paid_unless_enabled(make_api):
     by_id = {p["id"]: p for p in both["profiles"]}
     assert by_id["qwen_image_paid"]["paid"] is True and by_id["sdxl_fast"]["paid"] is False
     assert by_id["sdxl_fast"]["presets"]["quality"]["options"] == ["draft"]
+
+
+async def test_models_status_reports_missing_profiles_and_operations(make_api):
+    data = await run(make_api(), "kiyora_models_status")
+    assert data["models_root"]["path"] == "/mnt/ai/models"
+    assert data["missing_profiles"] == [{
+        "profile_id": "sdxl_photo",
+        "paths": ["checkpoints/juggernaut.safetensors"],
+    }]
+    assert data["inventory"]["files"][0]["relative_path"] == (
+        "checkpoints/sdxl_fast.safetensors"
+    )
+    assert data["operations"][0]["operation_id"] == "op-1"
+
+
+async def test_model_requirements_validates_and_reports_profiles(make_api):
+    with pytest.raises(AgentToolError, match="Provide profile or filename"):
+        await run(make_api(), "kiyora_model_requirements")
+    with pytest.raises(AgentToolError, match="plain relative filename"):
+        await run(make_api(), "kiyora_model_requirements", filename="../secret")
+    with pytest.raises(AgentToolError, match="Unknown profile"):
+        await run(make_api(), "kiyora_model_requirements", profile="missing")
+    profile = await run(make_api(), "kiyora_model_requirements", profile="sdxl_photo")
+    assert profile["requires_models"] == ["checkpoints/juggernaut.safetensors"]
+    assert profile["missing_models"] == ["checkpoints/juggernaut.safetensors"]
+    by_name = await run(
+        make_api(), "kiyora_model_requirements", filename="juggernaut.safetensors",
+    )
+    assert by_name["profiles"][0]["profile_id"] == "sdxl_photo"
+    assert by_name["missing_paths"] == ["checkpoints/juggernaut.safetensors"]
+    assert by_name["files"][0]["relative_path"] == (
+        "diffusion_models/juggernaut.safetensors"
+    )
+
+
+async def test_find_model_file_matches_files_and_near_misses(make_api):
+    result = await run(make_api(), "kiyora_find_model_file", query="juggernaut")
+    assert len(result["candidates"]) <= 20
+    near = next(
+        item for item in result["candidates"] if item["kind"] == "near_miss"
+    )
+    assert near["reason"] == "wrong_folder"
+    assert "Move or symlink" in near["suggestion"]
+    file = next(
+        item
+        for item in result["candidates"]
+        if item["relative_path"] == "diffusion_models/juggernaut.safetensors"
+    )
+    assert file["suggestion"]
+    with pytest.raises(AgentToolError, match="must not be empty"):
+        await run(make_api(), "kiyora_find_model_file", query=" ")
+
+
+async def test_reload_profiles_compares_availability(fake, make_api):
+    import copy
+
+    after = copy.deepcopy(fake.inventory)
+    after["profiles"][1]["available"] = True
+    after["profiles"][1]["missing_models"] = []
+    fake.reload_inventory = after
+    result = await run(make_api(), "kiyora_reload_profiles")
+    assert result == {
+        "reloaded": True,
+        "newly_available": [{
+            "profile_id": "sdxl_photo",
+            "name": "SDXL (Juggernaut)",
+        }],
+        "available_profiles": [
+            {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+            {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
+        ],
+        "remaining_missing": [],
+    }
+    assert [call[:2] for call in fake.calls if call[1] == "/api/profiles/reload"] == [
+        ("POST", "/api/profiles/reload")
+    ]
+
+
+async def test_reload_profiles_uses_previously_observed_availability(fake, make_api):
+    import copy
+
+    api = make_api()
+    await run(api, "kiyora_models_status")
+    # The file was copied before the reload, so even the first live inventory
+    # already sees it; the delta must still come from the earlier observation.
+    copied = copy.deepcopy(fake.inventory)
+    copied["profiles"][1]["available"] = True
+    copied["profiles"][1]["missing_models"] = []
+    fake.inventory = copied
+    result = await run(api, "kiyora_reload_profiles")
+    assert result["newly_available"] == [{
+        "profile_id": "sdxl_photo",
+        "name": "SDXL (Juggernaut)",
+    }]
+    assert result["available_profiles"] == [
+        {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+        {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
+    ]
+
+
+async def test_reload_profiles_reports_current_availability_without_a_prior_snapshot(
+    fake, make_api,
+):
+    import copy
+
+    copied = copy.deepcopy(fake.inventory)
+    copied["profiles"][1]["available"] = True
+    copied["profiles"][1]["missing_models"] = []
+    fake.inventory = copied
+    result = await run(make_api(), "kiyora_reload_profiles")
+    assert result["newly_available"] == []
+    assert result["available_profiles"] == [
+        {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+        {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
+    ]
 
 
 async def test_generate_queues_a_job_tagged_with_its_source(fake, make_api):

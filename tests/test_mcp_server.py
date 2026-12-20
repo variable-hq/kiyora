@@ -46,6 +46,8 @@ async def test_tools_are_registered_with_schemas_and_read_only_hints(make_server
     assert "api" not in generate.input_schema["properties"]
     assert generate.annotations.read_only_hint is False
     assert tools["kiyora_get_job"].annotations.read_only_hint is True
+    assert tools["kiyora_models_status"].annotations.read_only_hint is True
+    assert tools["kiyora_reload_profiles"].annotations.read_only_hint is False
     assert "kiyora_get_output" in tools
 
 
@@ -53,7 +55,19 @@ async def test_read_only_mode_hides_every_write_tool(make_server):
     async with Client(make_server(read_only=True)) as sdk:
         names = {t.name for t in (await sdk.list_tools()).tools}
     assert "kiyora_status" in names and "kiyora_get_output" in names
+    assert "kiyora_models_status" in names
+    assert "kiyora_reload_profiles" not in names
     assert not names & {"kiyora_generate", "kiyora_cancel_job", "kiyora_studio_draft"}
+
+
+async def test_model_status_tool_runs_through_mcp(make_server):
+    async with Client(make_server()) as sdk:
+        result = await sdk.call_tool("kiyora_models_status", {})
+    assert not result.is_error
+    assert result.structured_content["models_root"]["path"] == "/mnt/ai/models"
+    assert result.structured_content["missing_profiles"][0]["profile_id"] == (
+        "sdxl_photo"
+    )
 
 
 async def test_a_call_runs_the_tool_and_returns_structured_content(fake, make_server):

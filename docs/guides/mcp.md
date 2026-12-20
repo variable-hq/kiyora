@@ -49,10 +49,15 @@ Add `"env": { "KIYORA_MCP_TOKEN": "…" }` when `KIYORA_UI_TOKEN` is set.
 
 ## Tools
 
-Read: `kiyora_status`, `kiyora_list_profiles`, `kiyora_list_jobs`,
+Read: `kiyora_status`, `kiyora_list_profiles`, `kiyora_models_status`,
+`kiyora_model_requirements`, `kiyora_find_model_file`, `kiyora_list_jobs`,
 `kiyora_get_job`, `kiyora_wait_for_job`, `kiyora_get_output` (an image,
 downscaled), `kiyora_studio_templates`, `kiyora_studio_list_projects`,
 `kiyora_studio_get_project`.
+
+Reload profiles: `kiyora_reload_profiles` (marked as a write so read-only mode
+hides it; it only refreshes in-memory profile state and reports availability
+changes against the last observed snapshot plus currently available profiles).
 
 Generate: `kiyora_generate`, `kiyora_revise_job`, `kiyora_use_output_as_input`,
 `kiyora_cancel_job`.
@@ -69,6 +74,11 @@ absolute file path.
 
 - **Not exposed:** deleting jobs or projects, stopping or restarting services,
   settings, tokens, and arbitrary file uploads. Those stay in the UI.
+- **Model files stay read-only.** `kiyora_models_status`,
+  `kiyora_model_requirements` and `kiyora_find_model_file` report the configured
+  models root, missing paths and near-misses; they never download, move, link,
+  delete or write files or profiles. `kiyora_reload_profiles` only reloads
+  profiles and is hidden in read-only mode.
 - **Paid is off for agents.** Unless `KIYORA_MCP_ALLOW_PAID=1`, the server refuses any
   request whose resolved profile or backend is not local, including defaults (a revise
   of a paid video, a Studio project's own profiles). When allowed, Kiyora's own budget

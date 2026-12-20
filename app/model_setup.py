@@ -2353,6 +2353,9 @@ class ModelSetupCoordinator:
         except ModelDownloadError as exc:
             raise SetupModelError(exc.code, str(exc), status_code=404) from exc
 
+    def recent_operations(self, limit: int = 10) -> list[dict[str, Any]]:
+        return self.downloads.recent_operations(limit=limit)
+
     async def wait(self, operation_id: str) -> dict[str, Any]:
         task = self._operation_tasks.get(operation_id)
         if task is not None:

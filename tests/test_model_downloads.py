@@ -2789,3 +2789,22 @@ def test_operation_id_must_be_canonical(tmp_path, operation_id):
 
     with pytest.raises(ModelDownloadError, match="canonical"):
         manager.install("starter", "model-v1", operation_id=operation_id)
+
+
+def test_recent_operations_summary_is_bounded_and_sanitized(service):
+    manager, _, _, _, _ = service
+    manager.install("starter", "model-v1")
+    pending = manager.recent_operations(limit=10)
+    assert pending == [{
+        "operation_id": "op-1",
+        "kind": "model",
+        "variant_id": "model-v1",
+        "state": "pending",
+        "action": "install",
+        "error_code": None,
+        "error_message": None,
+    }]
+    raw = json.dumps(pending)
+    assert "secret.example" not in raw and "/models/" not in raw
+    manager.advance("op-1")
+    assert manager.recent_operations(limit=10) == []

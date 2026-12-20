@@ -27,6 +27,15 @@ const state = {
     previewVersion: 0,
     previewPending: 0,
   },
+  customModels: {
+    inventory: null,
+    error: "",
+    loading: false,
+    version: 0,
+    reloading: false,
+    lastLoadedAt: 0,
+    status: "",
+  },
   setupRepair: {
     plan: null,
     loading: false,
@@ -1166,6 +1175,30 @@ function renderModelOperations() {
     ));
     actions.appendChild(refresh);
     card.append(head, detail, actions);
+    if (operation.state === "failed") {
+      const askRow = document.createElement("div");
+      askRow.className = "row wrap model-operation-ask";
+      const ask = document.createElement("button");
+      ask.type = "button";
+      ask.className = "ghost small";
+      ask.textContent = "Ask Kira";
+      ask.setAttribute(
+        "aria-label",
+        `Ask Kira about ${operation.variant_id || operation.operation_id}`,
+      );
+      ask.addEventListener("click", () => askKiraWithContext({
+        profileId: operation.variant_id || operation.operation_id,
+        operationId: operation.operation_id || "",
+        modelsRoot: customModelsRootPath(),
+        operationError: [
+          operation.error?.code,
+          operation.error?.message,
+        ].filter(Boolean).join(": ") || operation.state,
+        question: "Why did this model operation fail, and what should I do next?",
+      }));
+      askRow.appendChild(ask);
+      card.appendChild(askRow);
+    }
     box.appendChild(card);
   }
   syncModelOperationPolling();
@@ -1391,6 +1424,608 @@ async function createModelOperation(operation, action, options = {}) {
     }
     modelError(error.message);
   }
+}
+
+/* ---------- Custom models (read-only onboarding) ---------- */
+
+function customModelsRootPath() {
+  return state.customModels.inventory?.models_root?.path || "";
+}
+
+function customModelsEl(tag, className = "", text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function customModelsButton(label, onClick, className = "ghost small") {
+  const button = customModelsEl("button", className, label);
+  button.type = "button";
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+async function writeClipboardText(text) {
+  try {
+    if (
+      navigator.clipboard
+      && typeof navigator.clipboard.writeText === "function"
+    ) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    // Fall back to the selection-based copy path below.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    if (area.style) {
+      area.style.position = "fixed";
+      area.style.top = "-1000px";
+    }
+    document.body.appendChild(area);
+    if (typeof area.select === "function") area.select();
+    const ok = typeof document.execCommand === "function"
+      ? document.execCommand("copy")
+      : false;
+    if (typeof area.remove === "function") area.remove();
+    return Boolean(ok);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function copyCustomModelsText(text, successMessage) {
+  if (!text) {
+    toast("Nothing to copy yet.", "warn");
+    return false;
+  }
+  const ok = await writeClipboardText(text);
+  toast(
+    ok ? successMessage : "Copy failed; select the text and copy manually.",
+    ok ? "ok" : "error",
+  );
+  return ok;
+}
+
+function renderCustomModelsFolders(inventory) {
+  const box = $("#custom-models-folders");
+  if (!box) return;
+  box.replaceChildren();
+  const folders = Array.isArray(inventory?.folders) ? inventory.folders : [];
+  if (!folders.length) {
+    box.appendChild(customModelsEl(
+      "p",
+      "tiny muted",
+      inventory
+        ? "No model folders reported yet."
+        : state.customModels.loading ? "Loading folders…" : "Refresh inventory to list model folders.",
+    ));
+    return;
+  }
+  for (const folder of folders) {
+    const row = customModelsEl("div", "custom-models-folder");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl(
+      "code",
+      "custom-models-folder-name",
+      folder.name || folder.path || "folder",
+    ));
+    const authority = folder.authority || "unknown";
+    const verified = authority === "verified_local";
+    const badge = customModelsEl(
+      "span",
+      "custom-models-badge" + (verified ? "" : " warn"),
+      verified ? "verified local" : "reported · unverified",
+    );
+    badge.title = verified
+      ? "Verified local folder under the models root"
+      : "ComfyUI-reported folder; display context only, not a write target";
+    head.appendChild(badge);
+    row.appendChild(head);
+    const details = [];
+    if (folder.path) details.push(folder.path);
+    if (Array.isArray(folder.sources) && folder.sources.length) {
+      details.push("sources: " + folder.sources.join(", "));
+    }
+    if (folder.exists === false) details.push("missing");
+    else if (folder.exists === null || folder.exists === undefined) details.push("status unknown");
+    if (folder.writable === false) details.push("not writable");
+    if (folder.file_count !== undefined && folder.file_count !== null) {
+      const count = Number(folder.file_count) || 0;
+      details.push(`${count} file${count === 1 ? "" : "s"}`);
+    }
+    if (folder.truncated) details.push("truncated");
+    row.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
+    if (!verified && (folder.sources || []).includes("reported")) {
+      row.appendChild(customModelsEl(
+        "p",
+        "tiny muted",
+        "Reported by ComfyUI — shown for context only.",
+      ));
+    }
+    box.appendChild(row);
+  }
+}
+
+function renderCustomModelsWarnings(inventory) {
+  const wrap = $("#custom-models-warnings-wrap");
+  const box = $("#custom-models-warnings");
+  if (!wrap || !box) return;
+  const warnings = Array.isArray(inventory?.warnings) ? inventory.warnings : [];
+  box.replaceChildren();
+  wrap.classList.toggle("hidden", !warnings.length);
+  for (const warning of warnings) {
+    const row = customModelsEl("div", "custom-models-warning");
+    const body = customModelsEl("div", "custom-models-warning-text");
+    body.appendChild(customModelsEl("strong", "", warning.code || "warning"));
+    if (warning.message) {
+      body.appendChild(customModelsEl("span", "", " " + warning.message));
+    }
+    if (warning.path) {
+      body.appendChild(customModelsEl("code", "custom-models-inline-path", warning.path));
+    }
+    row.appendChild(body);
+    const code = warning.code || "warning";
+    row.appendChild(customModelsButton("Ask Kira", () => askKiraWithContext({
+      modelsRoot: customModelsRootPath(),
+      warnings: [
+        `${code}: ${warning.message || ""}${warning.path ? ` (${warning.path})` : ""}`,
+      ],
+      question: "What should I do about this model folder warning?",
+    })));
+    box.appendChild(row);
+  }
+}
+
+function renderCustomModelsMissing(inventory) {
+  const wrap = $("#custom-models-missing-wrap");
+  const box = $("#custom-models-missing");
+  if (!wrap || !box) return;
+  const profiles = (Array.isArray(inventory?.profiles) ? inventory.profiles : [])
+    .filter((profile) => (
+      (Array.isArray(profile.missing_models) && profile.missing_models.length > 0)
+      || profile.available === false
+    ));
+  box.replaceChildren();
+  wrap.classList.toggle("hidden", !profiles.length);
+  if (!profiles.length) return;
+  for (const profile of profiles) {
+    const missing = Array.isArray(profile.missing_models)
+      ? profile.missing_models.filter(Boolean)
+      : [];
+    const row = customModelsEl("div", "custom-models-missing-row");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl(
+      "strong",
+      "",
+      profile.name && profile.name !== profile.id
+        ? `${profile.name} (${profile.id})`
+        : profile.id || "profile",
+    ));
+    if (profile.kind) {
+      head.appendChild(customModelsEl("span", "custom-models-badge", profile.kind));
+    }
+    row.appendChild(head);
+    if (missing.length) {
+      const list = customModelsEl("ul", "missing-model-list");
+      for (const path of missing) {
+        const item = document.createElement("li");
+        item.appendChild(customModelsEl("code", "custom-models-missing-file", path));
+        list.appendChild(item);
+      }
+      row.appendChild(list);
+    } else {
+      row.appendChild(customModelsEl("p", "tiny muted", "Unavailable; no missing paths reported."));
+    }
+    row.appendChild(customModelsButton("Ask Kira", () => askKiraWithContext({
+      profileId: profile.id || "",
+      missingModels: missing,
+      modelsRoot: customModelsRootPath(),
+      question: `Why is the profile "${profile.id || profile.name || "selected"}" unavailable, and where should these model files go?`,
+    })));
+    box.appendChild(row);
+  }
+}
+
+function renderCustomModelsInventoryFiles(inventory) {
+  const box = $("#custom-models-inventory");
+  const summary = $("#custom-models-inventory-summary");
+  if (!box) return;
+  const files = Array.isArray(inventory?.files) ? inventory.files : [];
+  const capped = Boolean(inventory?.limits?.truncated);
+  if (summary) {
+    summary.textContent = inventory
+      ? `${files.length}${capped ? " shown; scan capped" : ""}`
+      : "";
+  }
+  box.replaceChildren();
+  if (!inventory) {
+    box.appendChild(customModelsEl(
+      "p",
+      "tiny muted",
+      state.customModels.loading ? "Loading model files…" : "No inventory loaded yet.",
+    ));
+    return;
+  }
+  if (!files.length) {
+    box.appendChild(customModelsEl("p", "tiny muted", "No model files found under the models root yet."));
+    return;
+  }
+  const maxRows = 200;
+  const shown = files.slice(0, maxRows);
+  for (const file of shown) {
+    const row = customModelsEl("div", "custom-models-file");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl(
+      "code",
+      "custom-models-file-name",
+      file.relative_path || [file.folder, file.name].filter(Boolean).join("/") || "file",
+    ));
+    const badges = customModelsEl("span", "custom-models-file-badges");
+    if (file.orphan) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "orphan"));
+    if (file.partial) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "partial"));
+    if (file.broken_symlink) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "broken symlink"));
+    if (badges.children.length) head.appendChild(badges);
+    row.appendChild(head);
+    const details = [];
+    if (file.size_bytes !== undefined && file.size_bytes !== null) {
+      details.push(formatBytes(file.size_bytes));
+    }
+    if (Array.isArray(file.referenced_by) && file.referenced_by.length) {
+      details.push("referenced by " + file.referenced_by.join(", "));
+    } else if (!file.orphan) {
+      details.push("not referenced by a profile");
+    }
+    if (file.path) details.push(file.path);
+    row.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
+    box.appendChild(row);
+  }
+  if (files.length > shown.length) {
+    box.appendChild(customModelsEl(
+      "p",
+      "tiny muted",
+      `Showing the first ${shown.length} of ${files.length} files.`,
+    ));
+  }
+}
+
+function renderCustomModelsNearMisses(inventory) {
+  const wrap = $("#custom-models-near-misses-wrap");
+  const box = $("#custom-models-near-misses");
+  if (!wrap || !box) return;
+  const entries = Array.isArray(inventory?.near_misses) ? inventory.near_misses : [];
+  box.replaceChildren();
+  wrap.classList.toggle("hidden", !entries.length);
+  for (const entry of entries) {
+    const row = customModelsEl("div", "custom-models-near-miss");
+    const text = customModelsEl("div");
+    text.appendChild(customModelsEl("code", "custom-models-inline-path", entry.expected || "expected"));
+    if (entry.found) {
+      text.appendChild(customModelsEl("span", "", ` found as `));
+      text.appendChild(customModelsEl("code", "custom-models-inline-path", entry.found));
+    } else {
+      text.appendChild(customModelsEl("span", "", " not found"));
+    }
+    if (entry.reason) text.appendChild(customModelsEl("span", "tiny muted", ` · ${entry.reason}`));
+    if (entry.suggestion) text.appendChild(customModelsEl("p", "tiny muted", entry.suggestion));
+    row.appendChild(text);
+    if (entry.expected) {
+      row.appendChild(customModelsButton("Ask Kira", () => askKiraWithContext({
+        missingModels: [entry.expected],
+        modelsRoot: customModelsRootPath(),
+        warnings: [
+          `near miss: expected ${entry.expected}${entry.found ? `, found ${entry.found}` : ""}`
+          + `${entry.reason ? ` (${entry.reason})` : ""}`,
+        ],
+        question: "Where should this model file go, and is it safe to move or symlink?",
+      })));
+    }
+    box.appendChild(row);
+  }
+}
+
+function renderCustomModelsOperations(inventory) {
+  const wrap = $("#custom-models-operations-wrap");
+  const box = $("#custom-models-operations");
+  if (!wrap || !box) return;
+  const operations = Array.isArray(inventory?.operations) ? inventory.operations : [];
+  box.replaceChildren();
+  wrap.classList.toggle("hidden", !operations.length);
+  for (const operation of operations) {
+    const row = customModelsEl("div", "custom-models-operation");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl(
+      "strong",
+      "",
+      operation.variant_id || operation.operation_id || operation.kind || "model operation",
+    ));
+    head.appendChild(customModelsEl(
+      "span",
+      "custom-models-badge" + (operation.state === "failed" ? " warn" : ""),
+      [operation.state, operation.action].filter(Boolean).join(" · ") || "operation",
+    ));
+    row.appendChild(head);
+    const error = [
+      operation.error_code,
+      operation.error_message,
+    ].filter(Boolean).join(": ");
+    if (error) row.appendChild(customModelsEl("p", "tiny muted", error));
+    if (operation.operation_id) {
+      row.appendChild(customModelsEl("p", "tiny muted", `Operation: ${operation.operation_id}`));
+    }
+    if (operation.state === "failed" || error) {
+      row.appendChild(customModelsButton("Ask Kira", () => askKiraWithContext({
+        profileId: operation.variant_id || operation.operation_id || "",
+        operationId: operation.operation_id || "",
+        modelsRoot: customModelsRootPath(),
+        operationError: error || operation.state || "failed",
+        question: "Why did this model operation fail, and what should I do next?",
+      })));
+    }
+    box.appendChild(row);
+  }
+}
+
+function renderCustomModels() {
+  const card = $("#custom-models-card");
+  if (!card) return;
+  const inventory = state.customModels.inventory;
+  const loading = state.customModels.loading;
+  const root = inventory?.models_root || {};
+  const rootPath = root.path || "";
+  const rootEl = $("#custom-models-root");
+  if (rootEl) {
+    rootEl.textContent = rootPath || (loading ? "Loading…" : "Not reported");
+  }
+  const rootState = $("#custom-models-root-state");
+  if (rootState) {
+    rootState.className = "custom-models-badge";
+    if (inventory) {
+      const labels = [];
+      if (root.exists === false) {
+        labels.push("missing");
+        rootState.classList.add("warn");
+      } else if (root.exists === true) {
+        labels.push("exists");
+      }
+      if (root.exists !== false) {
+        if (root.writable === false) {
+          labels.push("not writable");
+          rootState.classList.add("warn");
+        } else if (root.writable === true) {
+          labels.push("writable");
+        }
+      }
+      rootState.textContent = labels.join(" · ") || "state unknown";
+    } else {
+      rootState.textContent = "";
+    }
+  }
+  const meta = [];
+  if (root.source) meta.push(`source: ${root.source}`);
+  if (inventory?.generated_at) meta.push(`scanned ${inventory.generated_at}`);
+  if (inventory?.limits?.truncated) meta.push("inventory truncated");
+  const metaEl = $("#custom-models-root-meta");
+  if (metaEl) metaEl.textContent = meta.join(" · ");
+  const errorBox = $("#custom-models-error");
+  if (errorBox) {
+    errorBox.textContent = state.customModels.error || "";
+    errorBox.classList.toggle("hidden", !state.customModels.error);
+  }
+  const statusEl = $("#custom-models-status");
+  if (statusEl) {
+    statusEl.textContent = state.customModels.status
+      || (loading ? "Refreshing model inventory…" : "");
+  }
+  renderCustomModelsFolders(inventory);
+  renderCustomModelsWarnings(inventory);
+  renderCustomModelsMissing(inventory);
+  renderCustomModelsInventoryFiles(inventory);
+  renderCustomModelsNearMisses(inventory);
+  renderCustomModelsOperations(inventory);
+}
+
+async function loadModelInventory() {
+  const version = ++state.customModels.version;
+  state.customModels.loading = true;
+  state.customModels.error = "";
+  renderCustomModels();
+  try {
+    const inventory = await api("/api/models/inventory");
+    if (version !== state.customModels.version) return null;
+    state.customModels.inventory = inventory;
+    state.customModels.lastLoadedAt = Date.now();
+    state.customModels.loading = false;
+    renderCustomModels();
+    return inventory;
+  } catch (error) {
+    if (version !== state.customModels.version) return null;
+    state.customModels.loading = false;
+    state.customModels.error = error.message || "Could not load the model inventory.";
+    renderCustomModels();
+    return null;
+  }
+}
+
+function refreshCustomModels({ profiles = true } = {}) {
+  const tasks = [loadModelInventory()];
+  if (profiles) tasks.push(refreshModelProfiles());
+  return Promise.all(tasks);
+}
+
+async function openModelsFolder(folder = null) {
+  const payload = folder ? { folder } : {};
+  try {
+    const result = await api("/api/models/open", {
+      method: "POST",
+      json: payload,
+    });
+    const requested = result?.requested_path;
+    const opened = result?.path || customModelsRootPath() || "models folder";
+    const note = requested && requested !== result?.path
+      ? ` (${requested} was not available, so the models root opened)`
+      : "";
+    toast(`Opened models folder: ${opened}${note}`, "ok");
+    return result;
+  } catch (error) {
+    if (apiErrorCode(error, "MODELS_ROOT_MISSING")) {
+      toast(error.message || "The models folder does not exist.", "error");
+      loadModelInventory();
+    } else {
+      toast(error.message || "Could not open the models folder.", "error");
+    }
+    return null;
+  }
+}
+
+async function reloadModelProfiles() {
+  if (state.customModels.reloading) return null;
+  state.customModels.reloading = true;
+  state.customModels.status = "Reloading profiles…";
+  const button = $("#btn-custom-models-reload");
+  if (button) button.disabled = true;
+  renderCustomModels();
+  try {
+    const result = await api("/api/profiles/reload", { method: "POST" });
+    await Promise.all([
+      refreshModelProfiles(),
+      loadModelInventory(),
+      refreshModelCatalogState(),
+    ]);
+    renderModelSetup();
+    const count = Array.isArray(result?.profiles) ? result.profiles.length : null;
+    state.customModels.status = count !== null
+      ? `Reloaded ${count} profile${count === 1 ? "" : "s"} and refreshed inventory.`
+      : "Profiles reloaded and inventory refreshed.";
+    toast(
+      count !== null ? `Profiles reloaded (${count}).` : "Profiles reloaded.",
+      "ok",
+    );
+    return result;
+  } catch (error) {
+    state.customModels.status = "";
+    toast(
+      "Could not reload profiles: " + (error.message || "unknown error"),
+      "error",
+    );
+    return null;
+  } finally {
+    state.customModels.reloading = false;
+    if (button) button.disabled = false;
+    renderCustomModels();
+  }
+}
+
+async function openModelGuide() {
+  await openDocs("guide", "docs/guides/custom-models.md");
+}
+
+function buildAskKiraContext({
+  profileId = "",
+  operationId = "",
+  missingModels = [],
+  modelsRoot = "",
+  operationError = "",
+  warnings = [],
+  question = "",
+} = {}) {
+  const lines = [];
+  lines.push(
+    question
+      ? String(question).trim()
+      : "Help me with model availability in Kiyora.",
+  );
+  if (profileId) lines.push(`Profile: ${profileId}`);
+  if (operationId) lines.push(`Operation: ${operationId}`);
+  const missingList = Array.isArray(missingModels)
+    ? missingModels.filter(Boolean)
+    : missingModels ? [missingModels] : [];
+  if (missingList.length) lines.push(`Missing models: ${missingList.join(", ")}`);
+  const root = modelsRoot || customModelsRootPath();
+  if (root) lines.push(`Models root: ${root}`);
+  if (operationError) lines.push(`Operation error: ${operationError}`);
+  const warningList = Array.isArray(warnings)
+    ? warnings.filter(Boolean)
+    : warnings ? [warnings] : [];
+  if (warningList.length) lines.push(`Warnings: ${warningList.join("; ")}`);
+  return lines.join("\n");
+}
+
+function askKiraWithContext(context = {}) {
+  const text = buildAskKiraContext(context);
+  askKira(text);
+  return text;
+}
+
+function askKira(text) {
+  const prompt = String(text ?? "").trim();
+  if (!prompt) return "";
+  if ($("#settings-modal") && !$("#settings-modal").classList.contains("hidden")) {
+    closeSettings();
+  }
+  if ($("#docs-modal") && !$("#docs-modal").classList.contains("hidden")) {
+    closeDocs();
+  }
+  if (
+    $("#workflow-import-modal")
+    && !$("#workflow-import-modal").classList.contains("hidden")
+  ) {
+    workflowImportReturnToSettings = false;
+    closeWorkflowImport();
+  }
+  openChat({ ask: prompt });
+  return prompt;
+}
+
+function renderMissingModelWarning(
+  warningsEl,
+  profile,
+  missingModels,
+  otherWarnings = [],
+) {
+  const intro = customModelsEl("p", "missing-models-intro");
+  const strong = customModelsEl("strong", "", "Missing models");
+  const name = profile.name && profile.name !== profile.id
+    ? `${profile.name} (${profile.id})`
+    : profile.name || profile.id || "this profile";
+  intro.append(
+    strong,
+    document.createTextNode(
+      ` for ${name} — ${missingModels.length === 1 ? "1 file" : `${missingModels.length} files`} required:`,
+    ),
+  );
+  const list = customModelsEl("ul", "missing-model-list");
+  for (const path of missingModels) {
+    const item = document.createElement("li");
+    item.appendChild(customModelsEl("code", "custom-models-missing-file", path));
+    list.appendChild(item);
+  }
+  const children = [intro, list];
+  if (otherWarnings.length) {
+    children.push(customModelsEl("p", "tiny", otherWarnings.join(" ")));
+  }
+  const actions = customModelsEl("div", "row wrap missing-model-actions");
+  actions.append(
+    customModelsButton(
+      "Copy required filenames",
+      () => copyCustomModelsText(missingModels.join("\n"), "Required filenames copied."),
+    ),
+    customModelsButton("Open models folder", () => openModelsFolder()),
+    customModelsButton("Reload profiles", () => reloadModelProfiles()),
+    customModelsButton("Ask Kira", () => askKiraWithContext({
+      profileId: profile.id || "",
+      missingModels,
+      modelsRoot: customModelsRootPath(),
+      question: `Why is the profile "${profile.id || profile.name || "selected"}" unavailable, and where should these required model files go?`,
+    })),
+  );
+  children.push(actions);
+  warningsEl.replaceChildren(...children);
+  warningsEl.classList.remove("hidden");
 }
 
 function formatBytes(value) {
@@ -1784,6 +2419,12 @@ function appendProfileOptions(select, profiles, { withTier = true, hideT2V = tru
   }
 }
 
+function profileDraftSignature(profile) {
+  if (!profile) return "";
+  const { available, missing_models, ...rest } = profile;
+  return JSON.stringify(rest);
+}
+
 async function loadProfiles() {
   // Fetch both scopes so the unified profile picker can show local models
   // first and the paid sections beneath them.
@@ -1800,9 +2441,11 @@ async function loadProfiles() {
     if (!merged.has(profile.id)) merged.set(profile.id, profile);
   }
   state.allProfiles = Array.from(merged.values());
-  state.profiles = state.allProfiles;
+  const previousProfiles = state.profiles || [];
   const select = $("#profile");
   const previous = (select.value || localStorage.getItem(PROFILE_STORAGE) || "").trim();
+  const previousProfile = previousProfiles.find((profile) => profile.id === previous) || null;
+  state.profiles = state.allProfiles;
   const explicitMode = Boolean(state.explicitMode);
   select.innerHTML = "";
   $("#btn-generate").disabled = false;
@@ -1837,12 +2480,25 @@ async function loadProfiles() {
   }
   select.value = preferred ? preferred.id : state.profiles[0].id;
   localStorage.setItem(PROFILE_STORAGE, select.value);
-  updateProfileMode(selectedProfile(), { persist: true });
+  const selected = selectedProfile();
+  const draftUnchanged = Boolean(
+    previousProfile
+    && previousProfile.id === selected?.id
+    && profileDraftSignature(previousProfile) === profileDraftSignature(selected)
+  );
+  updateProfileMode(selected, { persist: true });
   if (state.activeRecipeId && activeRecipe()?.profile !== select.value) {
     state.activeRecipeId = null;
     renderRecipes();
   }
-  renderProfileFields();
+  if (draftUnchanged) {
+    renderProfileHint(selected);
+    renderProfileWarnings(selected);
+    if (selected?.supports_loras) loadLoras();
+    updateComposerHint();
+  } else {
+    renderProfileFields();
+  }
   populateTelegramProfiles();
 }
 
@@ -1862,6 +2518,29 @@ function renderProfileHint(profile) {
   }
   hint.replaceChildren(...chips);
   hint.title = profile.description || "";
+}
+
+function renderProfileWarnings(profile) {
+  const warningsEl = $("#profile-warnings");
+  const missingModels = !profile.available && Array.isArray(profile.missing_models)
+    ? profile.missing_models.filter(Boolean)
+    : [];
+  const warnings = [];
+  if (!profile.available && !missingModels.length) warnings.push("Missing models: ");
+  if (profile.requires_input && !state.uploads.length) {
+    warnings.push(
+      Number(profile.max_inputs) > 1
+        ? `This profile needs 1–${profile.max_inputs} image references.`
+        : "This profile needs an image input.",
+    );
+  }
+  if (!warningsEl) return;
+  if (missingModels.length) {
+    renderMissingModelWarning(warningsEl, profile, missingModels, warnings);
+  } else {
+    warningsEl.textContent = warnings.join(" ");
+    warningsEl.classList.toggle("hidden", !warnings.length);
+  }
 }
 
 function renderProfileFields() {
@@ -1892,21 +2571,8 @@ function renderProfileFields() {
   }
 
   renderProfileHint(profile);
-  const warningsEl = $("#profile-warnings");
+  renderProfileWarnings(profile);
   const notes = $("#profile-notes");
-  const warnings = [];
-  if (!profile.available) warnings.push("Missing models: " + (profile.missing_models || []).join(", "));
-  if (profile.requires_input && !state.uploads.length) {
-    warnings.push(
-      Number(profile.max_inputs) > 1
-        ? `This profile needs 1–${profile.max_inputs} image references.`
-        : "This profile needs an image input.",
-    );
-  }
-  if (warningsEl) {
-    warningsEl.textContent = warnings.join(" ");
-    warningsEl.classList.toggle("hidden", !warnings.length);
-  }
   const description = (profile.description || "").trim();
   const helper = (profile.notes || "").trim();
   const descriptionEl = $("#profile-description");
@@ -6064,7 +6730,10 @@ function setSettingsTab(name, { focus = false, scrollTo = null } = {}) {
     }
     if (active && focus) tab.focus();
   }
-  if (target === "models") loadModels();
+  if (target === "models") {
+    loadModels();
+    refreshCustomModels({ profiles: true });
+  }
   if (target === "paid") {
     // A direct link to the budget section should open it even in Local scope.
     for (const el of $$(".settings-paid")) el.classList.remove("hidden");
@@ -6345,13 +7014,13 @@ function setDocsTab(name) {
   if (body) body.scrollTop = 0;
 }
 
-async function openDocs(tab = null) {
+async function openDocs(tab = null, doc = "README.md") {
   setDocsTab(tab === "paths" ? "paths" : "guide");
   $("#settings-modal").classList.add("hidden");
   $("#docs-modal").classList.remove("hidden");
   updateUrl({ panel: "docs", tab: tab === "paths" ? "paths" : "guide" });
   try {
-    await loadDocs();
+    await loadDocs(doc || "README.md");
   } catch (error) {
     toast("Could not load the docs: " + error.message, "error");
   }
@@ -6494,7 +7163,11 @@ async function applyDeepLink() {
   } else if (panel === "docs") {
     await openDocs(tab);
   }
-  if (params.get("chat") === "1") openChat();
+  const ask = params.get("ask");
+  if (params.get("chat") === "1" || ask !== null) {
+    if (ask !== null) openChat({ ask });
+    else openChat();
+  }
 }
 
 function goHome() {
@@ -8380,25 +9053,49 @@ function handleChatKeyboard(event) {
   }
 }
 
-function openChat() {
+function setChatInputPrefill(text) {
+  const input = $("#chat-input");
+  if (!input) return;
+  input.value = String(text ?? "");
+  input.focus();
+}
+
+function openChat(options = {}) {
+  const hasAsk = typeof options === "string"
+    || (options && typeof options === "object" && "ask" in options);
+  const ask = typeof options === "string"
+    ? options
+    : hasAsk ? String(options.ask ?? "") : "";
   const drawer = $("#chat-drawer");
-  if (!drawer.classList.contains("hidden")) return;
-  chatReturnFocus = document.activeElement && document.activeElement !== document.body
-    ? document.activeElement
-    : $("#btn-chat");
-  drawer.classList.remove("hidden");
-  $("#chat-scrim").classList.remove("hidden");
-  $("#btn-chat").classList.add("active");
-  $("#btn-chat").setAttribute("aria-expanded", "true");
-  state.chat.unread = false;
-  state.chat.errorNotice = false;
-  updateChatIndicator();
-  syncPhoneTabs();
-  updateUrl({ chat: "1" });
-  $("#chat-input").focus();
-  scrollChat(true);
-  refreshChatContext();
-  loadChatSuggestions();
+  const opened = drawer.classList.contains("hidden");
+  if (!opened && !hasAsk) return;
+  if (opened) {
+    chatReturnFocus = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : $("#btn-chat");
+    drawer.classList.remove("hidden");
+    $("#chat-scrim").classList.remove("hidden");
+    $("#btn-chat").classList.add("active");
+    $("#btn-chat").setAttribute("aria-expanded", "true");
+    state.chat.unread = false;
+    state.chat.errorNotice = false;
+    updateChatIndicator();
+    syncPhoneTabs();
+  }
+  if (hasAsk && ask) {
+    setChatInputPrefill(ask);
+    updateUrl({ chat: "1", ask });
+  } else {
+    updateUrl({ chat: "1" });
+  }
+  if (opened) {
+    $("#chat-input").focus();
+    scrollChat(true);
+    refreshChatContext();
+    loadChatSuggestions();
+  } else if (hasAsk) {
+    $("#chat-input").focus();
+  }
 }
 
 function closeChat({ restoreFocus = true } = {}) {
@@ -8409,7 +9106,7 @@ function closeChat({ restoreFocus = true } = {}) {
   $("#btn-chat").setAttribute("aria-expanded", "false");
   updateChatIndicator();
   syncPhoneTabs();
-  updateUrl({ chat: null });
+  updateUrl({ chat: null, ask: null });
   const returnTarget = chatReturnFocus && chatReturnFocus.isConnected
     ? chatReturnFocus
     : $("#btn-chat");
@@ -8569,6 +9266,9 @@ function bind() {
     if (event.target === $("#setup-repair-modal")) closeSetupRepairModal();
   });
   $("#btn-theme").addEventListener("click", toggleTheme);
+  window.addEventListener?.("focus", () => {
+    refreshCustomModels({ profiles: true });
+  });
   window.addEventListener("kiyora:themechange", syncThemePreference);
   syncThemePreference();
   for (const tab of $$("[data-settings-tab]")) {
@@ -8654,6 +9354,31 @@ function bind() {
   $("#btn-cancel-settings").addEventListener("click", closeSettings);
   $("#btn-save-settings").addEventListener("click", saveSettings);
   $("#btn-refresh-models").addEventListener("click", loadModels);
+  $("#btn-custom-models-refresh").addEventListener(
+    "click",
+    () => refreshCustomModels({ profiles: true }),
+  );
+  $("#btn-custom-models-copy").addEventListener("click", () => {
+    const root = customModelsRootPath();
+    if (!root) {
+      toast("The models root is not available yet.", "warn");
+      return;
+    }
+    copyCustomModelsText(root, "Models path copied.");
+  });
+  $("#btn-custom-models-open").addEventListener(
+    "click",
+    () => openModelsFolder(),
+  );
+  $("#btn-custom-models-reload").addEventListener(
+    "click",
+    reloadModelProfiles,
+  );
+  $("#btn-custom-models-guide").addEventListener("click", openModelGuide);
+  $("#btn-custom-models-import").addEventListener(
+    "click",
+    openWorkflowImport,
+  );
   $("#btn-review-model-setup").addEventListener("click", reviewModelSetup);
   $("#btn-confirm-model-setup").addEventListener("click", confirmModelSetup);
   $("#btn-import-workflow").addEventListener("click", openWorkflowImport);
