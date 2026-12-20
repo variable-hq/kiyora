@@ -148,10 +148,53 @@ async def test_reload_profiles_compares_availability(fake, make_api):
             "profile_id": "sdxl_photo",
             "name": "SDXL (Juggernaut)",
         }],
+        "available_profiles": [
+            {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+            {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
+        ],
         "remaining_missing": [],
     }
     assert [call[:2] for call in fake.calls if call[1] == "/api/profiles/reload"] == [
         ("POST", "/api/profiles/reload")
+    ]
+
+
+async def test_reload_profiles_uses_previously_observed_availability(fake, make_api):
+    import copy
+
+    api = make_api()
+    await run(api, "kiyora_models_status")
+    # The file was copied before the reload, so even the first live inventory
+    # already sees it; the delta must still come from the earlier observation.
+    copied = copy.deepcopy(fake.inventory)
+    copied["profiles"][1]["available"] = True
+    copied["profiles"][1]["missing_models"] = []
+    fake.inventory = copied
+    result = await run(api, "kiyora_reload_profiles")
+    assert result["newly_available"] == [{
+        "profile_id": "sdxl_photo",
+        "name": "SDXL (Juggernaut)",
+    }]
+    assert result["available_profiles"] == [
+        {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+        {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
+    ]
+
+
+async def test_reload_profiles_reports_current_availability_without_a_prior_snapshot(
+    fake, make_api,
+):
+    import copy
+
+    copied = copy.deepcopy(fake.inventory)
+    copied["profiles"][1]["available"] = True
+    copied["profiles"][1]["missing_models"] = []
+    fake.inventory = copied
+    result = await run(make_api(), "kiyora_reload_profiles")
+    assert result["newly_available"] == []
+    assert result["available_profiles"] == [
+        {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
+        {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
     ]
 
 

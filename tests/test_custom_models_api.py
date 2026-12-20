@@ -89,11 +89,64 @@ def test_inventory_route_reports_configured_and_reported_folders(
     reported = next(folder for folder in body["folders"] if folder["path"] == str(external))
     assert reported["sources"] == ["reported"]
     assert reported["authority"] == "unknown"
+    assert reported["exists"] is None
+    assert reported["writable"] is None
+    assert reported["file_count"] is None
+    assert not any(item["source"] == "reported" for item in body["files"])
     assert any(
         warning["code"] == "reported_folder_unverified" and warning["path"] == str(external)
         for warning in body["warnings"]
     )
     assert body["limits"]["max_files"] == 2000
+    assert body["limits"]["max_entries"] == 10000
+
+
+def test_inventory_route_scans_reported_folders_only_inside_authorized_roots(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    import app.main as main
+
+    root = tmp_path / "models"
+    root.mkdir()
+    authorized_root = tmp_path / "adopted"
+    external = authorized_root / "loras"
+    external.mkdir(parents=True)
+    (external / "style.safetensors").write_bytes(b"style")
+    monkeypatch.setattr(main.config, "MODELS_DIR", root)
+    monkeypatch.setattr(main, "_inventory_profiles", lambda: [])
+
+    async def managed():
+        return False
+
+    async def detect(*, managed_process_owned=False):
+        detection = _detection(
+            model_folders={"loras": (str(external),)},
+            authority="verified_local",
+        )
+        detection.descriptor = lambda _manager: SimpleNamespace(
+            models_root=None,
+            authorized_roots=(authorized_root,),
+        )
+        return detection
+
+    monkeypatch.setattr(main.model_setup, "_managed_process_owned", managed)
+    monkeypatch.setattr(main.model_setup.runtime_manager, "detect", detect)
+
+    with TestClient(main.app) as client:
+        response = client.get("/api/models/inventory")
+    assert response.status_code == 200
+    body = response.json()
+    reported = next(folder for folder in body["folders"] if folder["path"] == str(external))
+    assert reported["authority"] == "verified_local"
+    assert reported["exists"] is True
+    assert reported["file_count"] == 1
+    assert any(
+        item["relative_path"] == "loras/style.safetensors"
+        and item["source"] == "reported"
+        for item in body["files"]
+    )
 
 
 def test_inventory_route_degrades_when_comfyui_detection_fails(

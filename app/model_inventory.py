@@ -31,12 +31,30 @@ KNOWN_FOLDERS = (
 PARTIAL_SUFFIXES = (".part", ".tmp", ".download", ".incomplete")
 MAX_FILES = 2000
 MAX_FOLDERS = 32
+MAX_ENTRIES = 10000
+MAX_DEPTH = 8
 MAX_NEAR_MISSES = 50
 MAX_OPERATIONS = 10
 CHAT_CATALOG_MAX_FILES = 500
 CHAT_UI_MAX_FILES = 200
 SLOW_MOUNT_PREFIXES = ("/mnt/c", "/mnt/d", "/mnt/e")
 _STAT_ERRORS = (OSError, RuntimeError, ValueError)
+
+
+class _EnumerationBudget:
+    """Shared cap on directory entries visited during one inventory build."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = max(0, int(limit))
+        self.used = 0
+        self.truncated = False
+
+    def take(self) -> bool:
+        if self.used >= self.limit:
+            self.truncated = True
+            return False
+        self.used += 1
+        return True
 
 
 def _safe_lstat(path: Path) -> os.stat_result | None:
@@ -67,6 +85,40 @@ def safe_writable(path: Path) -> bool:
         return os.access(path, os.W_OK)
     except _STAT_ERRORS:
         return False
+
+
+def _safe_resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except _STAT_ERRORS:
+        return None
+
+
+def _contained(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _resolve_roots(
+    root: Path,
+    extra: Iterable[str | Path] | None = None,
+) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for raw in (root, *(extra or ())):
+        try:
+            candidate = Path(raw)
+        except (TypeError, ValueError):
+            continue
+        resolved = _safe_resolve(candidate)
+        if resolved is not None and resolved not in roots:
+            roots.append(resolved)
+    return tuple(roots)
+
+
+def _is_authorized(path: Path, roots: Sequence[Path]) -> bool:
+    resolved = _safe_resolve(path)
+    if resolved is None:
+        return False
+    return any(_contained(resolved, root) for root in roots)
 
 
 def is_known_folder(value: Any) -> bool:
@@ -126,13 +178,24 @@ def _profile_fields(profile: Any) -> dict[str, Any]:
     }
 
 
-def _configured_folder_names(root: Path, warnings: list[dict[str, Any]]) -> list[str]:
+def _configured_folder_names(
+    root: Path,
+    warnings: list[dict[str, Any]],
+    budget: _EnumerationBudget,
+) -> list[str]:
     names = list(KNOWN_FOLDERS)
     if not safe_is_dir(root):
         return names
+    discovered: list[str] = []
     try:
         with os.scandir(root) as iterator:
-            entries = sorted(iterator, key=lambda entry: entry.name)
+            for entry in iterator:
+                if not budget.take():
+                    break
+                if entry.name in names or entry.name in discovered:
+                    continue
+                if safe_is_dir(Path(entry.path)):
+                    discovered.append(entry.name)
     except _STAT_ERRORS:
         warnings.append(
             {
@@ -142,11 +205,7 @@ def _configured_folder_names(root: Path, warnings: list[dict[str, Any]]) -> list
             }
         )
         return names
-    for entry in entries:
-        if entry.name in names:
-            continue
-        if safe_is_dir(Path(entry.path)):
-            names.append(entry.name)
+    names.extend(sorted(discovered))
     return names
 
 
@@ -189,8 +248,10 @@ def _scan_folder(
     files: list[dict[str, Any]],
     warnings: list[dict[str, Any]],
     max_files: int,
+    budget: _EnumerationBudget,
+    max_depth: int,
 ) -> bool:
-    """Scan one folder's direct files. Return True when the file cap stopped it."""
+    """Scan one verified folder recursively. Return True when a global limit stopped it."""
     path = Path(entry["path"])
     source = "configured" if "configured" in entry["sources"] else "reported"
     if not path.is_absolute() and source == "reported":
@@ -201,6 +262,18 @@ def _scan_folder(
                 "path": entry["path"],
             }
         )
+        entry["exists"] = None
+        entry["writable"] = None
+        entry["file_count"] = None
+        entry["truncated"] = False
+        return False
+    if entry.get("authority") != "verified_local":
+        # Reported folders outside authorized roots stay display-only: never
+        # stat, list or follow them.
+        entry["exists"] = None
+        entry["writable"] = None
+        entry["file_count"] = None
+        entry["truncated"] = False
         return False
     entry["exists"] = safe_is_dir(path)
     entry["writable"] = safe_writable(path) if entry["exists"] else False
@@ -214,44 +287,120 @@ def _scan_folder(
                     "path": entry["path"],
                 }
             )
-        return False
-    try:
-        with os.scandir(path) as iterator:
-            entries = sorted(iterator, key=lambda item: item.name)
-    except _STAT_ERRORS:
-        warnings.append(
-            {
-                "code": "folder_unavailable",
-                "message": "The folder could not be read.",
-                "path": entry["path"],
-            }
-        )
+        entry["file_count"] = 0
+        entry["truncated"] = False
         return False
 
     folder_truncated = False
+    stop_inventory = False
     count = 0
-    for dirent in entries:
-        if len(files) >= max_files:
-            folder_truncated = True
-            break
-        relative_path = _normalize_relative(f"{entry['name']}/{dirent.name}")
-        file_path = Path(dirent.path)
-        info = _safe_lstat(file_path)
-        if info is None:
+    visited_dirs: set[tuple[int, int]] = set()
+    stack: list[tuple[Path, str, int]] = [(path, entry["name"], 0)]
+
+    while stack and not stop_inventory:
+        dir_path, rel_prefix, depth = stack.pop()
+        dir_stat = _safe_stat(dir_path)
+        if dir_stat is None:
             warnings.append(
                 {
                     "code": "folder_unavailable",
-                    "message": "An entry could not be read.",
-                    "path": relative_path,
+                    "message": "The folder could not be read.",
+                    "path": str(dir_path) if depth == 0 else rel_prefix,
                 }
             )
             continue
-        is_link = stat.S_ISLNK(info.st_mode)
-        target = _safe_stat(file_path) if is_link else info
-        partial = _is_partial(dirent.name)
-        refs = sorted(set(referenced_by.get(relative_path, ())))
-        if target is None:
-            if is_link:
+        if not stat.S_ISDIR(dir_stat.st_mode):
+            continue
+        identity = (int(dir_stat.st_dev), int(dir_stat.st_ino))
+        if identity in visited_dirs:
+            warnings.append(
+                {
+                    "code": "symlink_loop",
+                    "message": "A directory symlink loops or repeats an already scanned folder.",
+                    "path": rel_prefix,
+                }
+            )
+            continue
+        visited_dirs.add(identity)
+        try:
+            iterator = os.scandir(dir_path)
+        except _STAT_ERRORS:
+            warnings.append(
+                {
+                    "code": "folder_unavailable",
+                    "message": "The folder could not be read.",
+                    "path": str(dir_path) if depth == 0 else rel_prefix,
+                }
+            )
+            continue
+        with iterator:
+            for dirent in iterator:
+                if not budget.take():
+                    folder_truncated = True
+                    stop_inventory = True
+                    break
+                if len(files) >= max_files:
+                    folder_truncated = True
+                    stop_inventory = True
+                    break
+                relative_path = _normalize_relative(f"{rel_prefix}/{dirent.name}")
+                file_path = Path(dirent.path)
+                info = _safe_lstat(file_path)
+                if info is None:
+                    warnings.append(
+                        {
+                            "code": "folder_unavailable",
+                            "message": "An entry could not be read.",
+                            "path": relative_path,
+                        }
+                    )
+                    continue
+                is_link = stat.S_ISLNK(info.st_mode)
+                target = _safe_stat(file_path) if is_link else info
+                partial = _is_partial(dirent.name)
+                refs = sorted(set(referenced_by.get(relative_path, ())))
+                if target is None:
+                    if is_link:
+                        files.append(
+                            {
+                                "folder": entry["name"],
+                                "name": dirent.name,
+                                "relative_path": relative_path,
+                                "path": str(file_path),
+                                "source": source,
+                                "size_bytes": 0,
+                                "mtime": int(info.st_mtime),
+                                "referenced_by": refs,
+                                "orphan": not refs,
+                                "partial": partial,
+                                "broken_symlink": True,
+                            }
+                        )
+                        count += 1
+                        warnings.append(
+                            {
+                                "code": "broken_symlink",
+                                "message": "A symlink is broken or loops.",
+                                "path": relative_path,
+                            }
+                        )
+                    else:
+                        warnings.append(
+                            {
+                                "code": "folder_unavailable",
+                                "message": "An entry could not be read.",
+                                "path": relative_path,
+                            }
+                        )
+                    continue
+                if stat.S_ISDIR(target.st_mode):
+                    if depth + 1 > max_depth:
+                        folder_truncated = True
+                        continue
+                    stack.append((file_path, relative_path, depth + 1))
+                    continue
+                if not stat.S_ISREG(target.st_mode):
+                    continue
                 files.append(
                     {
                         "folder": entry["name"],
@@ -259,60 +408,26 @@ def _scan_folder(
                         "relative_path": relative_path,
                         "path": str(file_path),
                         "source": source,
-                        "size_bytes": 0,
-                        "mtime": int(info.st_mtime),
+                        "size_bytes": int(target.st_size),
+                        "mtime": int(target.st_mtime),
                         "referenced_by": refs,
                         "orphan": not refs,
                         "partial": partial,
-                        "broken_symlink": True,
+                        "broken_symlink": False,
                     }
                 )
                 count += 1
-                warnings.append(
-                    {
-                        "code": "broken_symlink",
-                        "message": "A symlink is broken or loops.",
-                        "path": relative_path,
-                    }
-                )
-            else:
-                warnings.append(
-                    {
-                        "code": "folder_unavailable",
-                        "message": "An entry could not be read.",
-                        "path": relative_path,
-                    }
-                )
-            continue
-        if stat.S_ISDIR(target.st_mode) or not stat.S_ISREG(target.st_mode):
-            continue
-        files.append(
-            {
-                "folder": entry["name"],
-                "name": dirent.name,
-                "relative_path": relative_path,
-                "path": str(file_path),
-                "source": source,
-                "size_bytes": int(target.st_size),
-                "mtime": int(target.st_mtime),
-                "referenced_by": refs,
-                "orphan": not refs,
-                "partial": partial,
-                "broken_symlink": False,
-            }
-        )
-        count += 1
-        if partial:
-            warnings.append(
-                {
-                    "code": "partial_file",
-                    "message": "A partial download file is present.",
-                    "path": relative_path,
-                }
-            )
+                if partial:
+                    warnings.append(
+                        {
+                            "code": "partial_file",
+                            "message": "A partial download file is present.",
+                            "path": relative_path,
+                        }
+                    )
     entry["file_count"] = count
     entry["truncated"] = folder_truncated
-    return folder_truncated
+    return stop_inventory
 
 
 def _near_miss_suggestion(expected: str, reason: str) -> str:
@@ -349,7 +464,11 @@ def _near_misses(
             found = str(item.get("relative_path") or "")
             if not found or found == expected:
                 continue
-            found_folder = str(item.get("folder") or "")
+            found_relative = str(item.get("relative_path") or "")
+            found_parent = PurePosixPath(found_relative).parent if found_relative else PurePosixPath(
+                str(item.get("folder") or "")
+            )
+            found_folder = "" if str(found_parent) == "." else str(found_parent)
             found_name = str(item.get("name") or "")
             found_stem = PurePosixPath(found_name).stem.lower()
             found_suffix = PurePosixPath(found_name).suffix.lower()
@@ -446,15 +565,23 @@ def build_inventory(
     models_root: Path,
     reported_folders: Mapping[str, Sequence[str | Path]] | None = None,
     reported_authority: str = "unknown",
+    authorized_roots: Iterable[str | Path] | None = None,
     operations: Iterable[Mapping[str, Any]] | None = None,
     max_files: int = MAX_FILES,
     max_folders: int = MAX_FOLDERS,
+    max_entries: int = MAX_ENTRIES,
+    max_depth: int = MAX_DEPTH,
     generated_at: str | None = None,
 ) -> dict[str, Any]:
     """Build the bounded, read-only model inventory snapshot."""
+    del reported_authority  # per-folder authorization is checked against resolved roots
     root = Path(models_root)
     file_cap = max(1, int(max_files))
     folder_cap = max(1, int(max_folders))
+    entry_cap = max(1, int(max_entries))
+    depth_cap = max(0, int(max_depth))
+    budget = _EnumerationBudget(entry_cap)
+    authorized = _resolve_roots(root, authorized_roots)
     warnings: list[dict[str, Any]] = []
 
     root_exists = safe_is_dir(root)
@@ -512,7 +639,7 @@ def build_inventory(
 
     records: list[dict[str, Any]] = []
     index: dict[str, dict[str, Any]] = {}
-    for name in _configured_folder_names(root, warnings):
+    for name in _configured_folder_names(root, warnings, budget):
         _add_folder(
             records,
             index,
@@ -522,9 +649,6 @@ def build_inventory(
             authority="verified_local",
         )
 
-    reported_authority = (
-        "verified_local" if str(reported_authority) == "verified_local" else "unknown"
-    )
     warned_reported: set[str] = set()
     for name in sorted(reported_folders or {}):
         values = reported_folders.get(name) or ()
@@ -534,13 +658,14 @@ def build_inventory(
             if not isinstance(raw, (str, Path)) or not str(raw).strip():
                 continue
             path = Path(str(raw))
+            verified = path.is_absolute() and _is_authorized(path, authorized)
             entry = _add_folder(
                 records,
                 index,
                 name=str(name),
                 path=path,
                 source="reported",
-                authority=reported_authority,
+                authority="verified_local" if verified else "unknown",
             )
             key = os.path.normpath(str(path))
             if entry["authority"] != "verified_local" and key not in warned_reported:
@@ -561,7 +686,7 @@ def build_inventory(
                     }
                 )
 
-    truncated = False
+    truncated = budget.truncated
     if len(records) > folder_cap:
         records = records[:folder_cap]
         truncated = True
@@ -571,22 +696,82 @@ def build_inventory(
         if len(files) >= file_cap:
             truncated = True
             break
-        if _scan_folder(
+        stop_inventory = _scan_folder(
             entry,
             referenced_by=referenced_by,
             files=files,
             warnings=warnings,
             max_files=file_cap,
-        ):
+            budget=budget,
+            max_depth=depth_cap,
+        )
+        if entry["truncated"]:
+            truncated = True
+        if stop_inventory:
             truncated = True
             break
+    if budget.truncated:
+        truncated = True
 
+    # Exact manifest requirements are always visible even if bounded traversal
+    # could not reach them (deep nesting, symlink loop or a tight cap).
+    seen_paths = {str(item.get("relative_path") or "") for item in files}
+    resolved_root = _safe_resolve(root)
+    for requirement in sorted(referenced_by):
+        if not requirement or requirement in seen_paths or "/" not in requirement:
+            continue
+        if len(files) >= file_cap:
+            truncated = True
+            break
+        candidate = root / requirement
+        if resolved_root is not None:
+            resolved_candidate = _safe_resolve(candidate)
+            if resolved_candidate is None or not _contained(resolved_candidate, resolved_root):
+                continue
+        target = _safe_stat(candidate)
+        if target is None or not stat.S_ISREG(target.st_mode):
+            continue
+        partial = _is_partial(candidate.name)
+        refs = sorted(set(referenced_by.get(requirement, ())))
+        files.append(
+            {
+                "folder": requirement.split("/", 1)[0],
+                "name": candidate.name,
+                "relative_path": requirement,
+                "path": str(candidate),
+                "source": "configured",
+                "size_bytes": int(target.st_size),
+                "mtime": int(target.st_mtime),
+                "referenced_by": refs,
+                "orphan": not refs,
+                "partial": partial,
+                "broken_symlink": False,
+            }
+        )
+        seen_paths.add(requirement)
+        if partial:
+            warnings.append(
+                {
+                    "code": "partial_file",
+                    "message": "A partial download file is present.",
+                    "path": requirement,
+                }
+            )
+
+    folder_order = {entry["name"]: position for position, entry in enumerate(records)}
+    files.sort(
+        key=lambda item: (
+            folder_order.get(str(item.get("folder") or ""), len(records)),
+            str(item.get("relative_path") or ""),
+            str(item.get("path") or ""),
+        )
+    )
     near_misses = _near_misses(missing_requirements, files)
     if truncated:
         warnings.append(
             {
                 "code": "inventory_truncated",
-                "message": "The model inventory was truncated at the configured limit.",
+                "message": "The model inventory was truncated at the configured search limits.",
                 "path": str(root),
             }
         )
@@ -609,6 +794,7 @@ def build_inventory(
         "limits": {
             "max_files": file_cap,
             "max_folders": folder_cap,
+            "max_entries": entry_cap,
             "truncated": truncated,
         },
     }

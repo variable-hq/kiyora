@@ -264,9 +264,9 @@ const baseInventory = {
       path: "/srv/comfy/models/diffusion_models",
       sources: ["reported"],
       authority: "unknown",
-      exists: true,
-      writable: false,
-      file_count: 1,
+      exists: null,
+      writable: null,
+      file_count: null,
       truncated: false,
     },
   ],
@@ -342,7 +342,7 @@ const baseInventory = {
       error_message: "A different file already exists.",
     },
   ],
-  limits: { max_files: 2000, max_folders: 32, truncated: false },
+  limits: { max_files: 2000, max_folders: 32, max_entries: 10000, truncated: false },
 };
 
 const missingProfile = {
@@ -386,6 +386,7 @@ const mock = {
   modelOpens: [],
   chatPosts: 0,
   docsRequests: [],
+  loras: [],
 };
 
 const jsonResponse = (data, status = 200) => ({
@@ -443,6 +444,9 @@ const fetch = async (url, options = {}) => {
   }
   if (/^\/api\/profiles\/[^/]+\/resolve$/.test(pathname) && method === "POST") {
     return jsonResponse({ params: {}, presets: {} });
+  }
+  if (pathname === "/api/loras") {
+    return jsonResponse({ loras: clone(mock.loras) });
   }
   if (pathname === "/api/docs") {
     const doc = parsed.searchParams.get("doc") || "README.md";
@@ -535,6 +539,16 @@ const findButton = (node, label) => {
   return buttons[0];
 };
 
+const findById = (node, id) => {
+  if (!node || typeof node === "string") return null;
+  if (node.id === id) return node;
+  for (const child of node.children || []) {
+    const found = findById(child, id);
+    if (found) return found;
+  }
+  return null;
+};
+
 const resetUi = () => {
   storage.clear();
   clipboardWrites.length = 0;
@@ -549,6 +563,7 @@ const resetUi = () => {
   mock.inventory = clone(baseInventory);
   mock.localProfiles = [clone(missingProfile)];
   mock.paidProfiles = [];
+  mock.loras = [];
   mock.fetchCalls.length = 0;
   location.search = "";
   historyUrls.length = 0;
@@ -574,6 +589,25 @@ const resetUi = () => {
   harness.state.customModels.reloading = false;
   harness.state.customModels.status = "";
   harness.state.modelManager.operations.clear();
+  harness.state.profiles = [];
+  harness.state.allProfiles = [];
+  harness.state.profileCache = { local: [], paid: [] };
+  harness.state.fields = [];
+  harness.state.expectedRefs = [];
+  harness.state.presetPicks = {};
+  harness.state.loraPicks = {};
+  harness.state.loraReasons = {};
+  harness.state.loras = [];
+  harness.state.sizeManual = false;
+  harness.state.activeRecipeId = null;
+  harness.state.uploads = [];
+  harness.state.mode = "local";
+  harness.state.explicitMode = false;
+  bySelector("#profile").value = "";
+  bySelector("#advanced-fields").replaceChildren();
+  bySelector("#presets-row").replaceChildren();
+  bySelector("#lora-panel").replaceChildren();
+  bySelector("#profile-warnings").replaceChildren();
 };
 
 const flush = async (turns = 8) => {
@@ -604,6 +638,7 @@ async function main() {
   assert.match(cardText, /checkpoints/);
   assert.match(cardText, /verified local/);
   assert.match(cardText, /reported · unverified/);
+  assert.match(cardText, /status unknown/);
   assert.match(cardText, /Reported by ComfyUI/);
   assert.match(cardText, /partial_file/);
   assert.match(cardText, /A partial download file is present\./);
@@ -806,6 +841,75 @@ async function main() {
     "focus refreshes profiles",
   );
   assert.equal(harness.state.customModels.inventory.models_root.path, "/refreshed/models");
+
+  // --- Focus refresh preserves an unchanged Create draft ---
+  resetUi();
+  harness.bind();
+  const draftProfile = {
+    id: "sdxl_draft",
+    name: "SDXL Draft",
+    description: "",
+    kind: "image",
+    tier: "local",
+    modes: ["local"],
+    order: 1,
+    available: true,
+    requires_models: [],
+    missing_models: [],
+    supports_loras: true,
+    fields: [
+      { key: "width", label: "Width", type: "int", default: 1024 },
+      { key: "height", label: "Height", type: "int", default: 1024 },
+    ],
+    defaults: { width: 1024, height: 1024 },
+    presets: {
+      aspect: {
+        label: "Aspect",
+        default: "square",
+        options: [
+          { value: "square", label: "1:1", params: { width: 1024, height: 1024 } },
+          { value: "custom", label: "Custom", free: true },
+        ],
+      },
+    },
+  };
+  mock.localProfiles = [clone(draftProfile)];
+  mock.loras = [{
+    id: "style",
+    kind: "style",
+    tags: [],
+    installed: true,
+    builtin: false,
+    weight_default: 0.8,
+    weight_range: [0, 1],
+  }];
+  await harness.loadProfiles();
+  await flush();
+  const widthInput = findById(bySelector("#advanced-fields"), "param-width");
+  assert.ok(widthInput, "width input rendered");
+  widthInput.value = "1280";
+  widthInput.dispatch("input");
+  const loraRow = bySelector("#lora-panel").children[0];
+  const loraBox = loraRow?.children?.[0];
+  assert.ok(loraBox, "lora checkbox rendered");
+  loraBox.checked = true;
+  loraBox.dispatch("change");
+  assert.equal(harness.state.sizeManual, true);
+  assert.equal(harness.state.presetPicks.aspect, "custom");
+  assert.equal(harness.state.loraPicks.style.checked, true);
+  mock.inventory = clone(baseInventory);
+  mock.inventory.models_root.path = "/refreshed/models";
+  await Promise.all((windowListeners.focus || []).map((handler) => handler()));
+  await flush();
+  assert.equal(harness.state.customModels.inventory.models_root.path, "/refreshed/models");
+  assert.equal(harness.state.sizeManual, true);
+  assert.equal(harness.state.presetPicks.aspect, "custom");
+  assert.equal(harness.state.loraPicks.style.checked, true);
+  assert.equal(harness.state.loraPicks.style.weight, 0.8);
+  assert.equal(findById(bySelector("#advanced-fields"), "param-width"), widthInput);
+  assert.equal(widthInput.value, "1280");
+  const refreshedRow = bySelector("#lora-panel").children[0];
+  assert.equal(refreshedRow.children[0].checked, true);
 
   // --- Failed model-operation cards offer Ask Kira with error context ---
   resetUi();

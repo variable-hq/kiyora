@@ -104,6 +104,7 @@
   "limits": {
     "max_files": 2000,
     "max_folders": 32,
+    "max_entries": 10000,
     "truncated": false
   }
 }
