@@ -16,11 +16,17 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Paid** — there is no scope switch. Paid profiles sit under the Local ones in the
   profile picker with a gold coin chip, and Generate shows the estimate. Paid stays
   disabled until a remote backend is configured and Kiyora restarted.
-- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/RAM usage, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
+- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
+- **Settings → Models → Custom models** — shows the resolved models root, ComfyUI-reported folders with authority badges, warnings, missing profile requirements and a bounded read-only inventory. **Copy path**, **Open folder**, **Reload profiles**, **Read model guide** and **Review workflow import** work without a terminal, and failed operations offer **Ask Kira**. See [custom-models.md](custom-models.md).
+- **Ask Kira handoff** — Ask Kira buttons prefill the chat input with context (never auto-send), and `/?chat=1&ask=<text>` opens Kira with the text prefilled while keeping other deep-link parameters.
 
 **Create panel**
 
 - **Profile** — what kind of job to run. Grouped **Image / Edit / Video / Utility**.
+  If the selected profile's models are missing, the composer shows a structured
+  **Missing models** warning with the exact filenames and **Copy required
+  filenames**, **Open models folder**, **Reload profiles** and **Ask Kira**
+  actions. See [custom-models.md](custom-models.md).
 - **Prompt / Negative** — the description and exclusions.
 - **Enhance prompt** — rewrites a short prompt with the assistant provider chosen in Settings → Assistant → Provider (local Qwen by default), the same one Chat uses.
 - **Drop zone** — image or video input for edit/animate profiles. It is hidden
