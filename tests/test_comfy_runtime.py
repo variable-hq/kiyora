@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import errno
 import json
+import os
 import py_compile
 import sys
 import threading
@@ -983,6 +984,80 @@ def test_adopted_rejects_file_path_inside_authority(tmp_path, monkeypatch):
     assert result.candidates[0].reason_code == "path_unavailable"
 
 
+def test_adopted_resolution_skips_candidate_when_stat_fails(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    blocked = models / "blocked"
+    blocked.mkdir(parents=True)
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir()
+    unreadable = blocked / "checkpoints"
+    descriptor = RuntimeDescriptor(
+        kind="adopted",
+        url="http://127.0.0.1:8188",
+        filesystem_authority="verified_local",
+        authorized_roots=(models,),
+    )
+    original_exists = Path.exists
+
+    def exists(path):
+        if path == unreadable:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_exists(path)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(
+        "app.comfy_runtime.os.access",
+        lambda path, _mode: Path(path) != blocked,
+    )
+
+    result = resolve_model_folder(
+        descriptor,
+        "checkpoints",
+        reported_folders={"checkpoints": [unreadable, checkpoints]},
+    )
+
+    assert result.installable is True
+    assert result.selected_path == str(checkpoints.resolve())
+    assert result.candidates[0].reason_code == "path_unavailable"
+
+
+def test_adopted_resolution_skips_candidate_when_directory_check_fails(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    blocked = models / "blocked"
+    blocked.mkdir(parents=True)
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir()
+    unreadable = blocked / "checkpoints"
+    descriptor = RuntimeDescriptor(
+        kind="adopted",
+        url="http://127.0.0.1:8188",
+        filesystem_authority="verified_local",
+        authorized_roots=(models,),
+    )
+    original_is_dir = Path.is_dir
+
+    def is_dir(path):
+        if path == blocked:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_is_dir(path)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr("app.comfy_runtime.os.access", lambda _path, _mode: True)
+
+    result = resolve_model_folder(
+        descriptor,
+        "checkpoints",
+        reported_folders={"checkpoints": [unreadable, checkpoints]},
+    )
+
+    assert result.installable is True
+    assert result.selected_path == str(checkpoints.resolve())
+    assert result.candidates[0].reason_code == "path_unavailable"
+
+
 class FakeRunner:
     def __init__(self, *, cancel: bool = False, fail: bool = False):
         self.calls: list[tuple[tuple[str, ...], Path]] = []
@@ -1133,6 +1208,77 @@ async def test_detect_and_adopt_external_runtime_without_claiming_it(
     assert manager.marker_path.exists() is False
     assert (external / "sentinel").read_text(encoding="utf-8") == "external"
     assert not (external / ".kiyora-comfy-runtime.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_detect_authorizes_configured_local_models_root_for_reported_folders(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    manager = manager_for(tmp_path, monkeypatch, models_root=models)
+
+    async def http_json(path):
+        if path == "/system_stats":
+            return {"system": {"comfyui_version": "external"}}
+        return {"folder_paths": {"checkpoints": [[str(checkpoints)], False]}}
+
+    monkeypatch.setattr(manager, "_http_json", http_json)
+
+    detection = await manager.detect()
+
+    assert detection.kind == "adopted"
+    assert detection.filesystem_authority == "verified_local"
+    assert manager.authorized_adopted_roots == (models.resolve(),)
+    resolution = resolve_model_folder(
+        detection.descriptor(manager),
+        "checkpoints",
+        reported_folders=detection.model_folders,
+    )
+    assert resolution.installable is True
+    assert resolution.reason_code == "ready"
+
+
+@pytest.mark.asyncio
+async def test_detect_skips_stale_reported_symlink_loop_and_keeps_valid_folder(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    stale = tmp_path / "stale-extra"
+    os.symlink(stale, stale)
+    manager = manager_for(tmp_path, monkeypatch, models_root=models)
+
+    async def http_json(path):
+        if path == "/system_stats":
+            return {"system": {"comfyui_version": "external"}}
+        return {
+            "folder_paths": {
+                "extra": [[str(stale)]],
+                "checkpoints": [[str(checkpoints)]],
+            }
+        }
+
+    monkeypatch.setattr(manager, "_http_json", http_json)
+
+    detection = await manager.detect()
+
+    assert detection.kind == "adopted"
+    assert detection.filesystem_authority == "verified_local"
+    assert manager.authorized_adopted_roots == (models.resolve(),)
+    resolution = resolve_model_folder(
+        detection.descriptor(manager),
+        "checkpoints",
+        reported_folders={
+            "checkpoints": [stale, checkpoints],
+        },
+    )
+    assert resolution.installable is True
+    assert resolution.selected_path == str(checkpoints.resolve())
 
 
 @pytest.mark.asyncio

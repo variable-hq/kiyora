@@ -2,7 +2,7 @@
   "id": "flux3_klein",
   "name": "Flux 3 Klein",
   "category": "Image",
-  "description": "FLUX 3 Klein · 16-step T2I, up to 4K",
+  "description": "FLUX 3 Klein · 16-step text-to-image · up to 4K",
   "kind": "image",
   "order": 20,
   "enabled": true,
@@ -11,7 +11,7 @@
     "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
     "vae/flux2-vae.safetensors"
   ],
-  "notes": "16 steps, CFG 1, no negative needed. Enhance prompt replaces the official upsampler.",
+  "notes": "16 steps, CFG 1; no negative needed. Enhance prompt replaces the official upsampler.",
   "params": {
     "prompt": {
       "node": "30",

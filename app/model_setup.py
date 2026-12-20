@@ -797,6 +797,25 @@ class ModelSetupCoordinator:
             clean["fallback_variant_ids"] = []
         return clean
 
+    def _variant_artifact_presence(self, variant: Variant) -> tuple[int, int]:
+        total = len(variant.artifacts)
+        present = 0
+        for artifact in variant.artifacts:
+            parts = Path(artifact.destination).parts
+            if len(parts) < 2:
+                continue
+            try:
+                resolved = self.resolver.resolve(parts[0])
+            except (ModelDownloadError, ValueError):
+                continue
+            if resolved.path.joinpath(*parts[1:]).is_file():
+                present += 1
+        return present, total
+
+    def _variant_installed(self, variant: Variant) -> bool:
+        present, total = self._variant_artifact_presence(variant)
+        return total > 0 and present == total
+
     def _hardware_for_variant(
         self,
         variant: Variant,
@@ -857,6 +876,7 @@ class ModelSetupCoordinator:
                 ),
                 fallback_allowed=True,
             )
+            present, total = self._variant_artifact_presence(variant)
             variants.append({
                 "bundle_id": bundle_id,
                 "variant_id": variant.id,
@@ -871,6 +891,8 @@ class ModelSetupCoordinator:
                 "requires_override": fit["verdict"] == "exceeds_specs",
                 "selectable": fit["verdict"] != "unsupported",
                 "models_root": variant_hardware.get("models_root"),
+                "installed": total > 0 and present == total,
+                "partially_installed": 0 < present < total,
                 "fit": fit,
             })
         defaults = [
@@ -1158,6 +1180,7 @@ class ModelSetupCoordinator:
         facts: dict[str, Any],
         override_exceeds_specs: bool,
         allow_provisionable: bool = False,
+        allow_fallback: bool = True,
     ) -> tuple[str, Variant, dict[str, Any]]:
         found = self.catalog.variant(variant_id)
         if found is None:
@@ -1218,6 +1241,13 @@ class ModelSetupCoordinator:
                 raise SetupModelError(
                     "FALLBACK_NOT_FOUND",
                     "The declared fallback model is unavailable.",
+                    status_code=409,
+                )
+            if not allow_fallback:
+                raise SetupModelError(
+                    "SETUP_REVIEW_REQUIRED",
+                    f"This model resolves to {selected[1].name} on this machine. "
+                    "Review setup and confirm the resolved selection.",
                     status_code=409,
                 )
             _, variant = selected
@@ -2052,6 +2082,7 @@ class ModelSetupCoordinator:
                 variant_id,
                 facts=inputs.hardware,
                 override_exceeds_specs=override_exceeds_specs,
+                allow_fallback=False,
             )
         else:
             try:
@@ -2065,6 +2096,25 @@ class ModelSetupCoordinator:
                     "The selected model folder is not safely available for setup.",
                     status_code=409,
                 ) from exc
+        if action == "repair":
+            repair_facts = self._hardware_for_variant(
+                selected_variant,
+                inputs.hardware,
+            )
+            repair_fit = self._sanitize_fit(
+                self._fit_for_use(
+                    repair_facts,
+                    selected_variant,
+                    allow_provisionable=False,
+                ),
+                fallback_allowed=True,
+            )
+            if repair_fit["verdict"] == "unsupported":
+                raise SetupModelError(
+                    "MODEL_UNSUPPORTED",
+                    "This model is unsupported on this machine and cannot be repaired.",
+                    status_code=409,
+                )
         if selected_bundle != bundle_id:
             raise SetupModelError(
                 "VARIANT_NOT_IN_BUNDLE",

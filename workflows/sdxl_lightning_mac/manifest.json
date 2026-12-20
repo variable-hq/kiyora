@@ -2,7 +2,7 @@
   "id": "sdxl_lightning_mac",
   "name": "SDXL Lightning (Mac)",
   "category": "Image",
-  "description": "Native Apple Silicon SDXL Lightning · 768² Draft · four steps",
+  "description": "SDXL Lightning · 4-step text-to-image · 768²",
   "kind": "image",
   "order": 20,
   "enabled": false,
@@ -11,7 +11,7 @@
     "id": "macos-arm64-mps",
     "backend": "mps"
   },
-  "notes": "Unadvertised until the reviewed Apple Silicon selection gate joins T029 and T030B.",
+  "notes": "Unadvertised Apple Silicon candidate.",
   "requires_models": [
     "checkpoints/sdxl_lightning_4step.safetensors"
   ],

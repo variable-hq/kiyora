@@ -38,6 +38,9 @@ def test_chat_browser_preserves_provider_scope_and_capability_gates():
     assert "state.chat.capabilities?.vision" in source
     assert "state.chat.capabilities?.session_context" in source
     assert "capabilities.repository_tools" in source
+    assert "chatModeCapabilityLabels" in source
+    assert "chatModeSubText()" in source
+    assert "Admin adds read-only repo access" not in source
     assert '"/api/chat/provider/probe"' in source
     assert source.count("applyChatStatus(info)") >= 2
     assert "KiyoraChatScope.reconcile(" in source
@@ -52,19 +55,20 @@ def test_public_settings_and_status_keep_raw_key_out(
 
     monkeypatch.setenv("KIYORA_BROWSER_ASSISTANT_KEY", "raw-secret")
     with TestClient(main.app) as client:
-        saved = client.put("/api/settings", json={
-            "assistant_provider": "openai-compatible",
-            "assistant_model": "test-model",
-            "assistant_endpoint": "https://assistant.example.test/v1",
-            "assistant_api_key_env": "KIYORA_BROWSER_ASSISTANT_KEY",
-        })
+        saved = client.put(
+            "/api/settings",
+            json={
+                "assistant_provider": "openai-compatible",
+                "assistant_model": "test-model",
+                "assistant_endpoint": "https://assistant.example.test/v1",
+                "assistant_api_key_env": "KIYORA_BROWSER_ASSISTANT_KEY",
+            },
+        )
         settings = client.get("/api/settings").json()
         status = client.get("/api/chat/status").json()
 
     assert saved.status_code == 200
-    assert settings["assistant"]["api_key_env"] == (
-        "KIYORA_BROWSER_ASSISTANT_KEY"
-    )
+    assert settings["assistant"]["api_key_env"] == ("KIYORA_BROWSER_ASSISTANT_KEY")
     assert settings["assistant"]["api_key_configured"] is True
     assert "raw-secret" not in repr(settings)
     assert "raw-secret" not in repr(status)
@@ -73,9 +77,7 @@ def test_public_settings_and_status_keep_raw_key_out(
 def test_browser_scope_harness_guards_same_kind_endpoint_changes_and_stale_turns():
     from app import config
 
-    fixture = config.BASE_DIR / "tests" / "fixtures" / (
-        "assistant-chat-scope-harness.js"
-    )
+    fixture = config.BASE_DIR / "tests" / "fixtures" / ("assistant-chat-scope-harness.js")
     result = subprocess.run(
         [
             "node",
@@ -94,9 +96,7 @@ def test_browser_scope_harness_guards_same_kind_endpoint_changes_and_stale_turns
 def test_real_chat_callers_hydrate_reconcile_and_keep_input_when_unavailable():
     from app import config
 
-    fixture = config.BASE_DIR / "tests" / "fixtures" / (
-        "assistant-chat-caller-harness.js"
-    )
+    fixture = config.BASE_DIR / "tests" / "fixtures" / ("assistant-chat-caller-harness.js")
     result = subprocess.run(
         [
             "node",

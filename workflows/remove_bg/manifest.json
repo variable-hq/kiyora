@@ -2,7 +2,7 @@
   "id": "remove_bg",
   "name": "Remove BG",
   "category": "Utility",
-  "description": "Remove the background · RGBA PNG",
+  "description": "Remove background · RGBA PNG",
   "kind": "image",
   "order": 80,
   "enabled": true,

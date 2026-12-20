@@ -6,7 +6,7 @@
   "kind": "video",
   "order": 131,
   "enabled": true,
-  "notes": "LightX2V LoRA pair baked in at CFG 1.0; lower size or frames instead of raising CFG.",
+  "notes": "Remote host: set filenames under Advanced → Weights → Custom. LightX2V LoRA pair baked in at CFG 1.0; lower size or frames instead of raising CFG.",
   "params": {
     "prompt": {
       "node": "89",

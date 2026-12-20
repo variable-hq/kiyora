@@ -2,7 +2,7 @@
   "id": "sdxl_fast",
   "name": "SDXL (Fast)",
   "category": "Image",
-  "description": "SDXL + Lightning · 1024² · fastest",
+  "description": "SDXL + Lightning · 4-step text-to-image · 1024²",
   "kind": "image",
   "order": 10,
   "enabled": true,

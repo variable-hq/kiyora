@@ -2,7 +2,7 @@
   "id": "upscale",
   "name": "Upscale",
   "category": "Utility",
-  "description": "Real-ESRGAN 2× or 4× upscale",
+  "description": "Real-ESRGAN · 2× or 4× upscale",
   "kind": "image",
   "order": 90,
   "enabled": true,

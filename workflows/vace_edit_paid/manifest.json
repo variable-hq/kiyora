@@ -2,11 +2,11 @@
   "id": "vace_edit_paid",
   "name": "Wan VACE 14B",
   "category": "Edit",
-  "description": "Wan 2.1 VACE 14B · restyle a clip · 480p–720p",
+  "description": "Wan 2.1 VACE 14B · video restyle · 480p–720p",
   "kind": "video",
   "order": 42,
   "enabled": true,
-  "notes": "Remote host; filenames under Advanced → Weights → Custom. fp16 wants 48 GB; fp8 and 480p fit 24 GB.",
+  "notes": "Remote host: set filenames under Advanced → Weights → Custom. fp16 needs 48 GB; fp8 at 480p fits 24 GB.",
   "input": {
     "node": "50",
     "input": "video",

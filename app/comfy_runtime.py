@@ -497,13 +497,41 @@ class RuntimeDetection:
         }
 
 
+def _safe_resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+_STAT_ERRORS = (OSError, RuntimeError, ValueError)
+
+
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except _STAT_ERRORS:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except _STAT_ERRORS:
+        return False
+
+
 def _nearest_existing(path: Path) -> Path | None:
     candidate = path
-    while not candidate.exists():
+    while True:
+        try:
+            if candidate.exists():
+                return candidate
+        except _STAT_ERRORS:
+            return None
         if candidate == candidate.parent:
             return None
         candidate = candidate.parent
-    return candidate
 
 
 def endpoint_identity(url: str) -> str:
@@ -549,8 +577,11 @@ def _native_absolute(path_value: str | Path) -> Path | None:
 
 
 def _contained(path: Path, root: Path) -> bool:
+    resolved_root = _safe_resolve(root)
+    if resolved_root is None:
+        return False
     try:
-        path.relative_to(root.resolve())
+        path.relative_to(resolved_root)
     except ValueError:
         return False
     return True
@@ -574,18 +605,26 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
             usable=False,
             reason_code="non_native_absolute_path",
         )
-    path = raw.resolve()
+    path = _safe_resolve(raw)
+    if path is None:
+        return FolderCandidate(
+            path=str(raw),
+            exists=False,
+            writable=None,
+            usable=False,
+            reason_code="path_unavailable",
+        )
     if not any(_contained(path, root) for root in authorized_roots):
         return FolderCandidate(
             path=str(path),
-            exists=path.exists(),
+            exists=_safe_exists(path),
             writable=None,
             usable=False,
             reason_code="outside_authority",
         )
     nearest = _nearest_existing(path)
-    exists = path.exists()
-    if nearest is None or not nearest.is_dir():
+    exists = _safe_exists(path)
+    if nearest is None or not _safe_is_dir(nearest):
         return FolderCandidate(
             path=str(path),
             exists=exists,
@@ -593,7 +632,10 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
             usable=False,
             reason_code="path_unavailable",
         )
-    writable = os.access(nearest, os.W_OK | os.X_OK)
+    try:
+        writable = os.access(nearest, os.W_OK | os.X_OK)
+    except OSError:
+        writable = False
     return FolderCandidate(
         path=str(path),
         exists=exists,
@@ -1190,10 +1232,45 @@ class ComfyRuntimeManager:
             for value in roots:
                 path = _native_reported_absolute(value) if isinstance(value, str) else None
                 if path is not None:
-                    valid_roots.append(path.resolve())
+                    resolved = _safe_resolve(path)
+                    if resolved is not None:
+                        valid_roots.append(resolved)
             self.authorized_adopted_roots = tuple(valid_roots)
             if len(valid_roots) == len(roots) and valid_roots:
                 authority = "verified_local"
+
+        # A local ComfyUI that reports folders inside Kiyora's explicitly
+        # configured models directory is using the directory Kiyora manages.
+        # Authorize that root so verify/install/repair can target it without
+        # requiring a separate adoption state file.
+        if (
+            kind == "adopted"
+            and authority != "verified_local"
+            and reachable
+            and self.models_root.is_dir()
+            and RuntimeDescriptor(kind="adopted", url=self.url).local_host
+        ):
+            configured_root = _safe_resolve(self.models_root)
+            if configured_root is not None:
+                for values in folders.values():
+                    matched = False
+                    for value in values:
+                        path = _native_reported_absolute(value)
+                        if path is None:
+                            continue
+                        resolved = _safe_resolve(path)
+                        if resolved is None:
+                            continue
+                        if (
+                            resolved == configured_root
+                            or configured_root in resolved.parents
+                        ):
+                            matched = True
+                            break
+                    if matched:
+                        self.authorized_adopted_roots = (configured_root,)
+                        authority = "verified_local"
+                        break
 
         return RuntimeDetection(
             kind=kind,

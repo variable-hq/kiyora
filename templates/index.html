@@ -112,7 +112,11 @@
           <span class="lbl">Profile</span>
           <select id="profile"></select>
         </label>
-        <p class="note hidden" id="profile-notes"></p>
+        <p class="note warn hidden" id="profile-warnings"></p>
+        <p class="note hidden" id="profile-notes">
+          <span id="profile-description"></span>
+          <span id="profile-tip"></span>
+        </p>
 
         <div class="field recipe-line" id="recipe-line">
           <span class="lbl">Recipe</span>
@@ -370,6 +374,9 @@
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-check"></use></svg>
             Select
           </button>
+          <a class="btn sm ghost" id="btn-see-all" data-token-link="/outputs"
+             href="/outputs" target="_blank" rel="noopener"
+             title="Browse every result in a new tab">See all</a>
         </div>
         <div class="history-bar selecting hidden" id="history-select-bar"
              role="toolbar" aria-label="Actions for selected results">
@@ -408,14 +415,16 @@
                 <option value="5" selected>5</option>
                 <option value="10">10</option>
                 <option value="15">15</option>
+                <option value="20">20</option>
               </select>
             </label>
-            <a class="btn sm ghost" id="btn-see-all" data-token-link="/outputs"
-               href="/outputs" target="_blank" rel="noopener"
-               title="Browse every result in a new tab">See all</a>
             <button class="ib sm" id="btn-refresh" type="button"
                     title="Refresh history" aria-label="Refresh history">
               <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-rerun"></use></svg>
+            </button>
+            <button class="ib sm" id="btn-history-first" type="button"
+                    title="First page" aria-label="First page" disabled>
+              <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-first"></use></svg>
             </button>
             <button class="ib sm" id="btn-history-prev" type="button"
                     title="Newer jobs" aria-label="Newer jobs" disabled>
@@ -1034,7 +1043,7 @@
             </button>
             <button class="primary small" id="btn-confirm-model-setup"
                     type="button" disabled aria-describedby="model-selection-summary">
-              Confirm setup
+              Install selected
             </button>
           </div>
           <label class="check hidden" id="model-over-spec-wrap">
@@ -1432,7 +1441,7 @@
       <div class="chat-head-meta">
         <div class="chat-head-meta-left">
           <span class="chat-warning hidden" id="chat-warning" role="status"></span>
-          <p class="tiny muted" id="chat-sub">Studio assistant · live UI and stack.</p>
+          <p class="tiny muted" id="chat-sub">Chat · Enhance</p>
         </div>
         <div class="chat-context-view" id="chat-context-view">
           <p class="tiny muted" id="chat-context"></p>
@@ -1446,8 +1455,7 @@
         <p><strong>Ask Kira about Kiyora.</strong></p>
         <p class="tiny muted">
           Bring a prompt, a failed job, or a rough idea. I can see the live UI,
-          diagnose the stack and start services. Admin adds read-only repo access;
-          Workspace adds a throwaway clone for edits.
+          diagnose the stack and start services.
         </p>
       </div>
     </div>
@@ -1485,7 +1493,7 @@
     <div class="sr-only" id="chat-announcer" role="status" aria-live="polite"
          aria-atomic="true"></div>
     <p class="tiny muted chat-foot" id="chat-foot">
-      Guide sees the live UI and stack only. Admin can read the repo; Workspace edits a throwaway clone.
+      Guide sees the live UI and stack only.
     </p>
   </aside>
 

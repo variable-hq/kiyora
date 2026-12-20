@@ -2,7 +2,7 @@
   "id": "flux3_edit",
   "name": "Flux 3 Klein (Ref)",
   "category": "Edit",
-  "description": "FLUX 3 Klein reference edit · up to 2 images",
+  "description": "FLUX 3 Klein · reference edit · 1–2 images",
   "kind": "image",
   "order": 26,
   "enabled": true,
@@ -11,7 +11,7 @@
     "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
     "vae/flux2-vae.safetensors"
   ],
-  "notes": "References drive composition. 16 steps, CFG 1; free memory before a large batch.",
+  "notes": "Ref 1 sets composition and canvas; 16 steps, CFG 1. Run kiyora free before a large batch.",
   "inputs": {
     "kind": "image",
     "required": true,

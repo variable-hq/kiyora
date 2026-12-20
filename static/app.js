@@ -20,6 +20,12 @@ const state = {
     operations: new Map(),
     rememberedOperations: new Set(),
     busy: false,
+    pollTimer: null,
+    polling: false,
+    operationVersions: new Map(),
+    activeControls: new Map(),
+    previewVersion: 0,
+    previewPending: 0,
   },
   setupRepair: {
     plan: null,
@@ -104,7 +110,7 @@ const state = {
   },
 };
 
-const HISTORY_PAGE_SIZES = [5, 10, 15];
+const HISTORY_PAGE_SIZES = [5, 10, 15, 20];
 const HISTORY_PAGE_SIZE = 5;
 const HISTORY_PAGE_STORAGE = "kiyora_history_page_size";
 const PROFILE_STORAGE = "kiyora_profile";
@@ -178,7 +184,7 @@ async function restoreModelOperation(entry) {
       return operation;
     } catch (error) {
       if (
-        !error.message.includes("OPERATION_NOT_FOUND")
+        !apiErrorCode(error, "OPERATION_NOT_FOUND")
         || kind === routes[routes.length - 1]
       ) {
         throw error;
@@ -186,6 +192,83 @@ async function restoreModelOperation(entry) {
     }
   }
   return null;
+}
+
+function modelOperationVersion(operationId) {
+  return state.modelManager.operationVersions.get(operationId) || 0;
+}
+
+function bumpModelOperationVersion(operationId) {
+  const version = modelOperationVersion(operationId) + 1;
+  state.modelManager.operationVersions.set(operationId, version);
+  return version;
+}
+
+function recordModelOperation(operation, { bump = false } = {}) {
+  if (!operation?.operation_id) return;
+  if (bump) bumpModelOperationVersion(operation.operation_id);
+  state.modelManager.operations.set(operation.operation_id, operation);
+  state.modelManager.rememberedOperations.add(operation.operation_id);
+  if (operation.kind !== "llm_setup" && operation.state === "ready") {
+    const variant = modelVariant(operation.variant_id);
+    if (variant) {
+      variant.installed = true;
+      variant.partially_installed = false;
+    }
+  }
+}
+
+async function refreshModelCatalogState() {
+  try {
+    state.modelManager.catalog = await api("/api/models");
+  } catch (error) {
+    console.warn("model catalog refresh failed", error);
+  }
+}
+
+function selectVariantForSetup(variant, message = "") {
+  state.modelManager.selected.clear();
+  state.modelManager.selected.add(variant.variant_id);
+  state.modelManager.selectionInitialized = true;
+  invalidateModelPreview();
+  renderModelSetup();
+  updateModelConfirm();
+  modelError(message);
+}
+
+function invalidateModelPreview() {
+  state.modelManager.previewVersion += 1;
+  state.modelManager.preview = null;
+}
+
+function modelPreviewInputs() {
+  return {
+    variantIds: Array.from(state.modelManager.selected),
+    overrideExceedsSpecs: Boolean($("#model-over-spec")?.checked),
+  };
+}
+
+function modelPreviewMatchesInputs(preview) {
+  if (!preview?.token) return false;
+  const inputIds = Array.isArray(preview.input_variant_ids)
+    ? preview.input_variant_ids
+    : preview.requested_variant_ids;
+  if (!Array.isArray(inputIds)) return false;
+  const current = modelPreviewInputs();
+  const previewIds = inputIds.map(String).sort();
+  const currentIds = [...current.variantIds].sort();
+  if (
+    previewIds.length !== currentIds.length
+    || previewIds.some((id, index) => id !== currentIds[index])
+  ) {
+    return false;
+  }
+  return Boolean(preview.override_exceeds_specs) === current.overrideExceedsSpecs;
+}
+
+function currentModelPreview() {
+  const preview = state.modelManager.preview;
+  return preview && modelPreviewMatchesInputs(preview) ? preview : null;
 }
 
 function setStatusIcon(target, status) {
@@ -387,7 +470,7 @@ function modelError(detail) {
 function renderModelSetup() {
   const catalog = state.modelManager.catalog;
   const list = $("#model-manager-list");
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   if (!catalog || !list) return;
   list.replaceChildren();
   const runtime = preview?.runtime || catalog.runtime || {};
@@ -454,7 +537,7 @@ function renderModelSetup() {
       } else {
         state.modelManager.selected.delete(variant.variant_id);
       }
-      state.modelManager.preview = null;
+      invalidateModelPreview();
       updateModelConfirm();
     });
     const main = document.createElement("span");
@@ -482,20 +565,54 @@ function renderModelSetup() {
     row.appendChild(selector);
     const maintenance = document.createElement("div");
     maintenance.className = "row";
-    for (const action of ["verify", "repair"]) {
+    const maintenanceActions = (
+      variant.installed || variant.partially_installed
+    )
+      ? ["verify", "repair"]
+      : ["verify", "install"];
+    for (const action of maintenanceActions) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost small";
       button.textContent = action[0].toUpperCase() + action.slice(1);
-      button.disabled = state.modelManager.busy;
+      const unsupportedAction = action !== "verify" && !variant.selectable;
+      button.disabled = state.modelManager.busy || unsupportedAction;
+      if (unsupportedAction) button.title = "Unsupported on this machine";
       button.setAttribute(
         "aria-label",
         `${button.textContent} ${variant.name}`,
       );
-      button.addEventListener("click", (event) => {
+      button.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
-        createModelOperation(variant, action);
+        if (
+          action === "install"
+          && variant.verdict === "exceeds_specs"
+          && !$("#model-over-spec")?.checked
+        ) {
+          selectVariantForSetup(
+            variant,
+            "This model exceeds detected specs. Tick “I understand this "
+            + "selection exceeds detected specs”, then click Install again.",
+          );
+          return;
+        }
+        if (
+          action === "install"
+          && variant.fit?.selected_variant_id
+          && variant.fit.selected_variant_id !== variant.variant_id
+        ) {
+          selectVariantForSetup(variant);
+          await reviewModelSetup();
+          if (state.modelManager.preview) {
+            modelError(
+              "This model resolves to a different variant on this machine. "
+              + "Review and confirm the resolved selection below.",
+            );
+          }
+          return;
+        }
+        await createModelOperation(variant, action);
       });
       maintenance.appendChild(button);
     }
@@ -518,7 +635,7 @@ function updateModelConfirm() {
   const overSpecCheck = $("#model-over-spec");
   if (overSpecWrap) overSpecWrap.classList.toggle("hidden", !overSpec);
   if (!overSpec && overSpecCheck) overSpecCheck.checked = false;
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   const review = $("#btn-review-model-setup");
   if (review) {
     review.disabled = state.modelManager.busy || ids.length === 0;
@@ -548,7 +665,7 @@ async function loadModels() {
   modelError("");
   try {
     state.modelManager.catalog = await api("/api/models");
-    state.modelManager.preview = null;
+    invalidateModelPreview();
     renderModelSetup();
     let savedIds = [];
     try {
@@ -576,11 +693,10 @@ async function loadModels() {
         try {
           const operation = await restoreModelOperation(entry);
           if (!operation) continue;
-          state.modelManager.operations.set(operationId, operation);
-          state.modelManager.rememberedOperations.add(operationId);
+          recordModelOperation(operation, { bump: true });
           profilesChanged = operation.state === "ready" || profilesChanged;
         } catch (error) {
-          if (error.message.includes("OPERATION_NOT_FOUND")) {
+          if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
             state.modelManager.operations.delete(operationId);
             state.modelManager.rememberedOperations.delete(operationId);
           } else {
@@ -603,32 +719,40 @@ async function loadModels() {
 
 async function reviewModelSetup() {
   const button = $("#btn-review-model-setup");
+  const inputs = modelPreviewInputs();
+  const requestVersion = ++state.modelManager.previewVersion;
+  state.modelManager.previewPending = requestVersion;
   button.disabled = true;
   state.modelManager.busy = true;
   modelError("");
   try {
-    state.modelManager.preview = await api("/api/setup/preview", {
+    const preview = await api("/api/setup/preview", {
       method: "POST",
       json: {
-        variant_ids: Array.from(state.modelManager.selected),
-        override_exceeds_specs: $("#model-over-spec").checked,
+        variant_ids: inputs.variantIds,
+        override_exceeds_specs: inputs.overrideExceedsSpecs,
       },
     });
-    renderModelSetup();
+    if (state.modelManager.previewVersion !== requestVersion) return;
+    if (!modelPreviewMatchesInputs(preview)) return;
+    state.modelManager.preview = preview;
   } catch (error) {
+    if (state.modelManager.previewVersion !== requestVersion) return;
     state.modelManager.preview = null;
     modelError(error.message);
-    updateModelConfirm();
   } finally {
-    state.modelManager.busy = false;
-    button.disabled = false;
+    if (state.modelManager.previewPending === requestVersion) {
+      state.modelManager.previewPending = 0;
+      state.modelManager.busy = false;
+      button.disabled = false;
+    }
     renderModelSetup();
     updateModelConfirm();
   }
 }
 
 async function confirmModelSetup() {
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   if (!preview?.token) return;
   state.modelManager.busy = true;
   modelError("");
@@ -644,16 +768,10 @@ async function confirmModelSetup() {
       },
     });
     for (const operation of result.operations || []) {
-      state.modelManager.operations.set(
-        operation.operation_id,
-        operation,
-      );
-      state.modelManager.rememberedOperations.add(operation.operation_id);
+      recordModelOperation(operation, { bump: true });
     }
     if (result.llm?.operation) {
-      const operation = result.llm.operation;
-      state.modelManager.operations.set(operation.operation_id, operation);
-      state.modelManager.rememberedOperations.add(operation.operation_id);
+      recordModelOperation(result.llm.operation, { bump: true });
     }
     saveModelOperationIds();
     state.modelManager.preview = null;
@@ -667,7 +785,7 @@ async function confirmModelSetup() {
       llmPartial ? "warn" : "ok",
     );
   } catch (error) {
-    if (error.message.includes("SETUP_PREVIEW_CHANGED")) {
+    if (apiErrorCode(error, "SETUP_PREVIEW_CHANGED")) {
       state.modelManager.preview = null;
       updateModelConfirm();
       modelError("The model plan changed. Review and confirm it again.");
@@ -862,14 +980,13 @@ function rememberSetupRepairOperations(operations) {
   for (const operation of operations || []) {
     if (!operation?.operation_id) continue;
     const kind = operation.kind || "model";
-    state.modelManager.rememberedOperations.add(operation.operation_id);
-    state.modelManager.operations.set(operation.operation_id, {
+    recordModelOperation({
       kind,
       operation_id: operation.operation_id,
       variant_id: operation.variant_id,
       state: "pending",
       allowed_actions: [],
-    });
+    }, { bump: true });
     changed = true;
   }
   if (changed) saveModelOperationIds();
@@ -921,7 +1038,7 @@ async function runSetupRepair() {
       box.classList.remove("hidden");
     }
     toast("Setup failed: " + error.message, "error");
-    if (error.message.includes("SETUP_REPAIR_PLAN_CHANGED")) {
+    if (apiErrorCode(error, "SETUP_REPAIR_PLAN_CHANGED")) {
       await refreshSetupRepair({ force: true });
     }
   } finally {
@@ -931,6 +1048,12 @@ async function runSetupRepair() {
       renderSetupRepairModal(state.setupRepair.plan || plan, outcome);
     }
   }
+}
+
+function modelVariant(variantId) {
+  return (state.modelManager.catalog?.variants || []).find(
+    (item) => item.variant_id === variantId,
+  ) || null;
 }
 
 function renderModelOperations() {
@@ -953,18 +1076,24 @@ function renderModelOperations() {
     head.append(title, stateLabel);
     const detail = document.createElement("p");
     detail.className = "tiny muted";
-    detail.textContent = operation.error?.message || (
-      operation.bytes_total
+    const progress = operation.action === "verify"
+      ? "Checking installed files…"
+      : operation.bytes_total
         ? `${formatBytes(operation.bytes_done)} / ${formatBytes(operation.bytes_total)}`
-        : "Waiting for I/O."
-    );
+        : "Waiting for I/O.";
+    detail.textContent = operation.error?.message || progress;
     const actions = document.createElement("div");
     actions.className = "row wrap";
+    const controlActive = state.modelManager.activeControls.has(
+      operation.operation_id,
+    );
     for (const action of operation.allowed_actions || []) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost small";
       button.textContent = action[0].toUpperCase() + action.slice(1);
+      button.disabled = controlActive;
+      if (controlActive) button.title = "Operation in progress";
       button.setAttribute(
         "aria-label",
         `${button.textContent} ${operation.variant_id || operation.operation_id}`,
@@ -975,12 +1104,44 @@ function renderModelOperations() {
       ));
       actions.appendChild(button);
     }
+    if (
+      operation.kind !== "llm_setup"
+      && operation.state === "failed"
+      && operation.action === "install"
+      && apiErrorCode(operation.error || {}, "DESTINATION_CONFLICT")
+    ) {
+      const repair = document.createElement("button");
+      repair.type = "button";
+      repair.className = "ghost small";
+      repair.textContent = "Repair";
+      const variant = modelVariant(operation.variant_id);
+      const unsupportedAction = Boolean(variant && !variant.selectable);
+      repair.disabled = unsupportedAction || controlActive;
+      if (unsupportedAction) repair.title = "Unsupported on this machine";
+      else if (controlActive) repair.title = "Operation in progress";
+      repair.setAttribute(
+        "aria-label",
+        `Repair ${operation.variant_id || operation.operation_id}`,
+      );
+      repair.addEventListener("click", () => createModelOperation(
+        operation,
+        "repair",
+      ));
+      actions.appendChild(repair);
+    }
     if (operation.state === "ready") {
+      const variant = modelVariant(operation.variant_id);
       for (const action of ["verify", "repair"]) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "ghost small";
         button.textContent = action[0].toUpperCase() + action.slice(1);
+        const unsupportedAction = (
+          action === "repair" && variant && !variant.selectable
+        );
+        button.disabled = Boolean(unsupportedAction) || controlActive;
+        if (unsupportedAction) button.title = "Unsupported on this machine";
+        else if (controlActive) button.title = "Operation in progress";
         button.setAttribute(
           "aria-label",
           `${button.textContent} ${operation.variant_id}`,
@@ -1007,9 +1168,108 @@ function renderModelOperations() {
     card.append(head, detail, actions);
     box.appendChild(card);
   }
+  syncModelOperationPolling();
+}
+
+const MODEL_ACTIVE_STATES = new Set([
+  "pending",
+  "downloading",
+  "verifying",
+  "running",
+]);
+
+function modelOperationsActive() {
+  return Array.from(state.modelManager.operations.values()).some(
+    (operation) => MODEL_ACTIVE_STATES.has(operation.state),
+  );
+}
+
+function stopModelOperationPolling() {
+  if (state.modelManager.pollTimer) {
+    clearInterval(state.modelManager.pollTimer);
+    state.modelManager.pollTimer = null;
+  }
+}
+
+function syncModelOperationPolling() {
+  if (!modelOperationsActive()) {
+    stopModelOperationPolling();
+    return;
+  }
+  if (!state.modelManager.pollTimer) {
+    state.modelManager.pollTimer = setInterval(pollModelOperations, 1200);
+  }
+}
+
+async function pollModelOperations() {
+  if (!modelOperationsActive()) {
+    stopModelOperationPolling();
+    return;
+  }
+  if (state.modelManager.polling) return;
+  state.modelManager.polling = true;
+  let profilesChanged = false;
+  let catalogChanged = false;
+  let refreshCatalog = false;
+  try {
+    for (const [operationId, existing] of Array.from(
+      state.modelManager.operations.entries(),
+    )) {
+      if (!MODEL_ACTIVE_STATES.has(existing.state)) continue;
+      const version = modelOperationVersion(operationId);
+      try {
+        const operation = await api(
+          existing?.kind === "llm_setup"
+            ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
+            : `/api/models/operations/${encodeURIComponent(operationId)}`,
+        );
+        if (modelOperationVersion(operationId) !== version) continue;
+        const current = state.modelManager.operations.get(operationId);
+        if (!current || !MODEL_ACTIVE_STATES.has(current.state)) continue;
+        const previousState = current.state;
+        recordModelOperation(operation);
+        if (operation.state !== previousState) {
+          if (operation.state === "ready") {
+            profilesChanged = true;
+            catalogChanged = true;
+          } else if (
+            operation.state === "failed"
+            || operation.state === "cancelled"
+          ) {
+            refreshCatalog = true;
+          }
+        }
+      } catch (error) {
+        if (modelOperationVersion(operationId) !== version) continue;
+        if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
+          state.modelManager.operations.delete(operationId);
+          state.modelManager.rememberedOperations.delete(operationId);
+          saveModelOperationIds();
+        }
+      }
+    }
+    if (refreshCatalog) {
+      await refreshModelCatalogState();
+      catalogChanged = true;
+    }
+    if (catalogChanged) renderModelSetup();
+    renderModelOperations();
+    if (profilesChanged) await refreshModelProfiles();
+  } finally {
+    state.modelManager.polling = false;
+  }
+}
+
+async function refreshModelProfiles() {
+  try {
+    await loadProfiles();
+  } catch (error) {
+    console.warn("profile refresh after model change failed", error);
+  }
 }
 
 async function refreshModelOperation(operationId) {
+  const version = bumpModelOperationVersion(operationId);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1017,13 +1277,25 @@ async function refreshModelOperation(operationId) {
         ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
         : `/api/models/operations/${encodeURIComponent(operationId)}`
     );
-    state.modelManager.operations.set(operationId, operation);
-    state.modelManager.rememberedOperations.add(operationId);
+    if (modelOperationVersion(operationId) !== version) return;
+    const previousState = existing?.state;
+    recordModelOperation(operation);
     saveModelOperationIds();
+    const ready = operation.state === "ready";
+    const refreshCatalog = ready
+      || (
+        previousState !== operation.state
+        && (operation.state === "failed" || operation.state === "cancelled")
+      );
+    if (refreshCatalog) {
+      await refreshModelCatalogState();
+      renderModelSetup();
+    }
     renderModelOperations();
-    if (operation.state === "ready") await loadProfiles();
+    if (ready) await refreshModelProfiles();
   } catch (error) {
-    if (error.message.includes("OPERATION_NOT_FOUND")) {
+    if (modelOperationVersion(operationId) !== version) return;
+    if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
       saveModelOperationIds();
@@ -1036,7 +1308,11 @@ async function refreshModelOperation(operationId) {
 }
 
 async function controlModelOperation(operationId, action) {
+  if (state.modelManager.activeControls.has(operationId)) return;
   modelError("");
+  const version = bumpModelOperationVersion(operationId);
+  state.modelManager.activeControls.set(operationId, version);
+  renderModelOperations();
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1045,25 +1321,39 @@ async function controlModelOperation(operationId, action) {
         : `/api/models/operations/${encodeURIComponent(operationId)}/${action}`,
       { method: "POST" },
     );
-    state.modelManager.operations.set(operationId, operation);
-    state.modelManager.rememberedOperations.add(operationId);
+    if (state.modelManager.activeControls.get(operationId) !== version) return;
+    state.modelManager.activeControls.delete(operationId);
+    bumpModelOperationVersion(operationId);
+    recordModelOperation(operation);
     saveModelOperationIds();
+    const ready = operation.state === "ready";
+    if (
+      ready
+      || operation.state === "failed"
+      || operation.state === "cancelled"
+    ) {
+      await refreshModelCatalogState();
+      renderModelSetup();
+    }
     renderModelOperations();
-    if (operation.state === "ready") await loadProfiles();
+    if (ready) await refreshModelProfiles();
   } catch (error) {
-    if (error.message.includes("OPERATION_NOT_FOUND")) {
+    if (state.modelManager.activeControls.get(operationId) !== version) return;
+    state.modelManager.activeControls.delete(operationId);
+    if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
       saveModelOperationIds();
       renderModelOperations();
       modelError("That remembered operation expired. Refresh the model row and retry.");
     } else {
+      renderModelOperations();
       modelError(error.message);
     }
   }
 }
 
-async function createModelOperation(operation, action) {
+async function createModelOperation(operation, action, options = {}) {
   modelError("");
   try {
     const created = await api("/api/models/operations", {
@@ -1072,13 +1362,33 @@ async function createModelOperation(operation, action) {
         action,
         bundle_id: operation.bundle_id,
         variant_id: operation.variant_id,
+        override_exceeds_specs: action === "install"
+          && Boolean(options.overrideExceedsSpecs || $("#model-over-spec")?.checked),
       },
     });
-    state.modelManager.operations.set(created.operation_id, created);
-    state.modelManager.rememberedOperations.add(created.operation_id);
+    recordModelOperation(created, { bump: true });
     saveModelOperationIds();
     renderModelOperations();
   } catch (error) {
+    if (
+      action === "install"
+      && (
+        apiErrorCode(error, "SETUP_REVIEW_REQUIRED")
+        || apiErrorCode(error, "RENDERER_NOT_READY")
+      )
+    ) {
+      const variant = modelVariant(operation.variant_id);
+      if (variant) {
+        selectVariantForSetup(variant);
+        await reviewModelSetup();
+        if (state.modelManager.preview) {
+          modelError(
+            `${error.message} Review and confirm the resolved selection below.`,
+          );
+        }
+        return;
+      }
+    }
     modelError(error.message);
   }
 }
@@ -1206,6 +1516,32 @@ function adoptJobMode(job) {
     .catch((error) => console.warn("mode switch failed", error));
 }
 
+function apiErrorDetail(data) {
+  if (typeof data === "string") return { message: data, code: "" };
+  const detail = data && data.detail;
+  if (typeof detail === "string") return { message: detail, code: "" };
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const message = typeof detail.message === "string" ? detail.message : "";
+    const code = typeof detail.code === "string" ? detail.code : "";
+    return { message: message || JSON.stringify(detail), code };
+  }
+  if (
+    data
+    && typeof data === "object"
+    && typeof data.message === "string"
+  ) {
+    return {
+      message: data.message,
+      code: typeof data.code === "string" ? data.code : "",
+    };
+  }
+  return { message: JSON.stringify(detail || data), code: "" };
+}
+
+function apiErrorCode(error, code) {
+  return error?.code === code || (error?.message || "").includes(code);
+}
+
 async function api(path, opts = {}) {
   const headers = new Headers(opts.headers || {});
   if (state.token) headers.set("X-API-Token", state.token);
@@ -1220,14 +1556,10 @@ async function api(path, opts = {}) {
   if (type.includes("application/json")) data = await response.json();
   else data = await response.text();
   if (!response.ok) {
-    const detail = data && data.detail;
-    const message = typeof data === "string"
-      ? data
-      : typeof detail === "string"
-        ? detail
-        : JSON.stringify(detail || data);
+    const { message, code } = apiErrorDetail(data);
     const error = new Error(message);
     error.status = response.status;
+    error.code = code;
     error.data = data;
     throw error;
   }
@@ -1541,8 +1873,16 @@ function renderProfileFields() {
   const weightWraps = [];
   if (!profile) {
     $("#profile-hint").replaceChildren();
+    const warnings = $("#profile-warnings");
+    if (warnings) {
+      warnings.textContent = "";
+      warnings.classList.add("hidden");
+    }
     const notes = $("#profile-notes");
-    notes.textContent = "";
+    for (const id of ["#profile-description", "#profile-tip"]) {
+      const el = $(id);
+      if (el) el.textContent = "";
+    }
     notes.classList.add("hidden");
     $("#presets-row").innerHTML = "";
     $("#lora-field").classList.add("hidden");
@@ -1552,23 +1892,28 @@ function renderProfileFields() {
   }
 
   renderProfileHint(profile);
+  const warningsEl = $("#profile-warnings");
   const notes = $("#profile-notes");
-  const messages = [];
-  if (!profile.available) messages.push("Missing models: " + (profile.missing_models || []).join(", "));
-  if (profile.notes) messages.push(profile.notes);
+  const warnings = [];
+  if (!profile.available) warnings.push("Missing models: " + (profile.missing_models || []).join(", "));
   if (profile.requires_input && !state.uploads.length) {
-    messages.push(
+    warnings.push(
       Number(profile.max_inputs) > 1
         ? `This profile needs 1–${profile.max_inputs} image references.`
         : "This profile needs an image input.",
     );
   }
-  if (messages.length) {
-    notes.textContent = messages.join(" ");
-    notes.classList.remove("hidden");
-  } else {
-    notes.classList.add("hidden");
+  if (warningsEl) {
+    warningsEl.textContent = warnings.join(" ");
+    warningsEl.classList.toggle("hidden", !warnings.length);
   }
+  const description = (profile.description || "").trim();
+  const helper = (profile.notes || "").trim();
+  const descriptionEl = $("#profile-description");
+  const tipEl = $("#profile-tip");
+  if (descriptionEl) descriptionEl.textContent = description;
+  if (tipEl) tipEl.textContent = helper;
+  notes.classList.toggle("hidden", !description && !helper);
 
   for (const field of profile.fields || []) {
     state.fields.push(field);
@@ -3194,6 +3539,7 @@ function renderHistoryPager() {
   const first = state.historyTotal ? state.historyPage * size + 1 : 0;
   const last = Math.min(state.historyTotal, (state.historyPage + 1) * size);
   label.textContent = `${first}–${last} of ${state.historyTotal}`;
+  $("#btn-history-first").disabled = state.historyPage <= 0;
   $("#btn-history-prev").disabled = state.historyPage <= 0;
   $("#btn-history-next").disabled = state.historyPage >= pages - 1;
 }
@@ -4390,6 +4736,24 @@ function assistantCapabilityLabels(capabilities) {
   if (values.session_context) labels.push("Session context");
   if (values.local_lifecycle) labels.push("Local runtime coordination");
   return labels;
+}
+
+function chatModeCapabilityLabels(workspace) {
+  const values = state.chat.capabilities || {};
+  const labels = [];
+  if (values.chat_stream) labels.push("Chat");
+  if (values.rewrite) labels.push("Enhance");
+  if (values.vision) labels.push("Vision");
+  if (values.repository_tools && state.chat.admin) {
+    labels.push(workspace ? "Edit" : "Inspect");
+  }
+  return labels;
+}
+
+function chatModeSubText() {
+  const workspace = state.chat.admin && state.chat.workspace;
+  const labels = chatModeCapabilityLabels(workspace);
+  return labels.join(" · ") || "Limited";
 }
 
 function assistantSettingsPayload() {
@@ -6759,7 +7123,7 @@ function chatEmptyMarkup() {
   return `
     <div class="chat-empty" id="chat-empty">
       <p><strong>Ask ${name} about Kiyora.</strong></p>
-      <p class="tiny muted">Bring a prompt, a failed job, or a rough idea. I can see the live UI, diagnose the stack and start services. Admin adds read-only repo access; Workspace adds a throwaway clone for edits.</p>
+      <p class="tiny muted">Bring a prompt, a failed job, or a rough idea. I can see the live UI, diagnose the stack and start services.</p>
     </div>`;
 }
 
@@ -6934,7 +7298,10 @@ function updateChatMode() {
     ? "Workspace: land this branch with kiyora kira land <session>. The real repo, data and models stay read-only."
     : admin
       ? "Admin · read-only: repo, data and models are readable; writes fail. Guide sees the live UI and stack only."
-      : "Guide: live UI and stack only. Admin adds read-only repo access; Workspace edits a throwaway clone.";
+      : "Guide: live UI and stack only.";
+  if (state.chat.statusLoaded && state.chat.enabled) {
+    $("#chat-sub").textContent = chatModeSubText();
+  }
   localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
   // Until the user picks a model explicitly, follow the mode default.
   if (!localStorage.getItem(CHAT_MODEL_STORAGE) && state.chat.models.length) {
@@ -7165,9 +7532,7 @@ function applyChatStatus(info) {
   }
   updateChatMode();
   $("#chat-sub").textContent = info.available
-    ? `${state.chat.providerName} · ${assistantCapabilityLabels(
-        state.chat.capabilities,
-      ).join(", ") || "limited capabilities"}.`
+    ? chatModeSubText()
     : `${state.chat.providerName} unavailable. ${info.provider_configure || "Open Settings to configure it."}`;
   state.chat.jobSuggestions = Array.isArray(info.suggestions)
     ? info.suggestions
@@ -8118,6 +8483,7 @@ function bind() {
   $("#btn-history-download").addEventListener("click", downloadHistorySelection);
   $("#btn-history-compare").addEventListener("click", compareHistorySelection);
   $("#btn-history-delete").addEventListener("click", deleteHistorySelection);
+  $("#btn-history-first").addEventListener("click", () => loadHistory(0));
   $("#btn-history-prev").addEventListener("click", () => loadHistory(state.historyPage - 1));
   $("#btn-history-next").addEventListener("click", () => loadHistory(state.historyPage + 1));
   $("#history-page-size").addEventListener("change", (event) => {
@@ -8321,7 +8687,7 @@ function bind() {
     $(selector).addEventListener("change", workflowImportInputsChanged);
   }
   $("#model-over-spec").addEventListener("change", () => {
-    state.modelManager.preview = null;
+    invalidateModelPreview();
     updateModelConfirm();
   });
   $("#btn-test-assistant").addEventListener("click", testAssistantProvider);

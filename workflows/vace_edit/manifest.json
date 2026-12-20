@@ -2,7 +2,7 @@
   "id": "vace_edit",
   "name": "Wan VACE (Edit)",
   "category": "Edit",
-  "description": "Wan 2.1 VACE 1.3B · restyle a short clip",
+  "description": "Wan 2.1 VACE 1.3B · video restyle",
   "kind": "video",
   "order": 41,
   "enabled": true,

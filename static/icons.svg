@@ -68,6 +68,9 @@
   <symbol id="icon-prev" viewBox="0 0 24 24">
     <path d="m15 18-6-6 6-6"/>
   </symbol>
+  <symbol id="icon-first" viewBox="0 0 24 24">
+    <path d="M5 6v12M19 18l-6-6 6-6M13 18l-6-6 6-6"/>
+  </symbol>
   <symbol id="icon-next" viewBox="0 0 24 24">
     <path d="m9 18 6-6-6-6"/>
   </symbol>
