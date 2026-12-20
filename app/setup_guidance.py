@@ -244,7 +244,7 @@ def variant_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
         return []
     hardware = plan.get("hardware")
     hardware = hardware if isinstance(hardware, Mapping) else {}
-    models_root = hardware.get("models_root")
+    fallback_models_root = hardware.get("models_root")
     blockers: list[dict[str, Any]] = []
     for item in plan.get("variants") or []:
         if not isinstance(item, Mapping):
@@ -255,12 +255,13 @@ def variant_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
         fit = item.get("fit")
         if not isinstance(fit, Mapping):
             continue
+        measured_root = item.get("models_root") or fallback_models_root
         for reason in fit.get("reasons") or []:
             if not isinstance(reason, Mapping) or not reason.get("blocking"):
                 continue
             enriched = dict(reason)
             if (
-                models_root
+                measured_root
                 and reason.get("code")
                 in {
                     "insufficient_destination_disk",
@@ -268,7 +269,7 @@ def variant_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
                 }
                 and not enriched.get("location")
             ):
-                enriched["location"] = str(models_root)
+                enriched["location"] = str(measured_root)
             enriched = with_remediation(enriched)
             enriched["variant_id"] = variant_id
             enriched["variant_name"] = item.get("name")

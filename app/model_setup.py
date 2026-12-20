@@ -831,7 +831,12 @@ class ModelSetupCoordinator:
                 item.get("disk") or {}
             ).get("destination_free_bytes") or 0,
         )
-        return {**base, "disk": selected["disk"]}
+        return {
+            **base,
+            "disk": selected["disk"],
+            "models_root": selected.get("models_root")
+            or base.get("models_root"),
+        }
 
     async def plan(self) -> dict[str, Any]:
         inputs = await self.inputs()
@@ -865,6 +870,7 @@ class ModelSetupCoordinator:
                 "disk_bytes": variant.disk_bytes_total,
                 "requires_override": fit["verdict"] == "exceeds_specs",
                 "selectable": fit["verdict"] != "unsupported",
+                "models_root": variant_hardware.get("models_root"),
                 "fit": fit,
             })
         defaults = [

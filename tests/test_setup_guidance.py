@@ -234,6 +234,20 @@ def _disk_blocked_plan() -> dict:
     }
 
 
+def test_variant_blockers_use_measured_destination():
+    plan = _disk_blocked_plan()
+    plan["hardware"]["models_root"] = "/default/models"
+    plan["variants"][0]["models_root"] = "/external/checkpoints"
+    plan["requested_variant_ids"] = ["starter-image-sdxl-4step"]
+
+    blockers = setup_guidance.variant_blockers(plan)
+
+    assert len(blockers) == 1
+    remediation = blockers[0]["remediation"]
+    assert "/external/checkpoints" in remediation
+    assert "/default/models" not in remediation
+
+
 def test_cli_surfaces_selected_model_fit_blockers(monkeypatch, capsys):
     plan = _disk_blocked_plan()
 

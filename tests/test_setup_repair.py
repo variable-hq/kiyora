@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,6 +149,56 @@ async def test_plan_offers_setup_for_incomplete_runtime_llm_and_models(tmp_path)
     assert model_setup.preview_calls == []
     assert model_setup.confirm_calls == []
     assert model_setup.llm_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_plan_lists_every_selected_variant_confirmation_may_fetch(
+    tmp_path,
+):
+    present = tmp_path / "models" / "checkpoints" / "b.safetensors"
+    present.parent.mkdir(parents=True)
+    present.write_bytes(b"12345")
+    bundle = SimpleNamespace(id="starter")
+    artifact_a = SimpleNamespace(
+        destination="checkpoints/a.safetensors",
+        source_bytes=5,
+    )
+    artifact_b = SimpleNamespace(
+        destination="checkpoints/b.safetensors",
+        source_bytes=5,
+    )
+    variant_a = SimpleNamespace(
+        id="variant-a",
+        name="Model A",
+        artifacts=(artifact_a,),
+    )
+    variant_b = SimpleNamespace(
+        id="variant-b",
+        name="Model B",
+        artifacts=(artifact_b,),
+    )
+    variants = {
+        "variant-a": (bundle, variant_a),
+        "variant-b": (bundle, variant_b),
+    }
+    catalog = SimpleNamespace(variant=lambda variant_id: variants.get(variant_id))
+    model_setup = FakeModelSetup(
+        tmp_path,
+        _plan(recommended=["variant-a", "variant-b"]),
+    )
+    service = SetupRepairService(
+        model_setup=model_setup,  # type: ignore[arg-type]
+        stack_manager=FakeStackManager(),  # type: ignore[arg-type]
+        catalog=catalog,
+    )
+
+    plan = await service.plan()
+
+    action = next(
+        item for item in plan["actions"] if item["id"] == "run_setup"
+    )
+    assert "Download or verify Model A" in action["steps"]
+    assert "Download or verify Model B" in action["steps"]
 
 
 @pytest.mark.asyncio
@@ -652,6 +703,70 @@ async def test_execute_keeps_queued_operations_when_followup_start_fails(
         "variant_id": "starter-image-sdxl-4step",
     }]
     assert "process exited immediately" in result["results"][0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_execute_keeps_queued_operations_when_launcher_raises(
+    tmp_path,
+):
+    runtime = {
+        "ready": False,
+        "blocked": False,
+        "install": True,
+        "state": "provisionable",
+        "actions": ["install_managed"],
+        "reasons": [],
+    }
+    service, _model_setup, stack_manager = _service(
+        tmp_path,
+        _plan(
+            runtime=runtime,
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        preview_result={
+            "token": "preview-token",
+            "input_variant_ids": ["starter-image-sdxl-4step"],
+            "requested_variant_ids": ["starter-image-sdxl-4step"],
+            "override_exceeds_specs": False,
+        },
+        confirm_result={
+            "confirmed": True,
+            "runtime": {"action": "install", "status": "ready"},
+            "renderer": None,
+            "operations": [{
+                "operation_id": "model-op-1",
+                "variant_id": "starter-image-sdxl-4step",
+            }],
+            "llm": {"ready": True, "operation": None},
+        },
+    )
+    stack_manager._status = {
+        "services": {
+            "comfy": {"id": "comfy", "state": "stopped"},
+            "llm": {"id": "llm", "state": "running"},
+        },
+        "on": True,
+        "ready": False,
+        "summary": "partial",
+    }
+    async def missing_launcher(service_id):
+        stack_manager.start_calls.append(service_id)
+        raise FileNotFoundError("missing-comfy executable not found")
+
+    stack_manager.start = missing_launcher  # type: ignore[method-assign]
+    plan = await service.plan()
+
+    result = await service.execute(confirmed=True, plan_token=plan["token"])
+
+    assert result["ok"] is False
+    assert stack_manager.start_calls == ["comfy"]
+    assert result["results"][0]["operations"] == [{
+        "kind": "model",
+        "operation_id": "model-op-1",
+        "variant_id": "starter-image-sdxl-4step",
+    }]
+    assert "missing-comfy executable not found" in result["results"][0]["message"]
+    assert "Check the configured start command" in result["results"][0]["message"]
 
 
 @pytest.mark.asyncio

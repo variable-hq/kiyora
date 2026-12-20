@@ -395,8 +395,10 @@ class SetupRepairService:
                         else "managed runtime"
                     )
                     steps.append(f"Start ComfyUI ({source_label})")
-            for item in missing_models:
-                steps.append(f"Download and verify {item['variant'].name}")
+            for variant_id in selected_variant_ids:
+                found = self.catalog.variant(variant_id)
+                name = found[1].name if found is not None else variant_id
+                steps.append(f"Download or verify {name}")
             if llm_needs_setup:
                 steps.append(
                     "Install and start Local Qwen"
@@ -652,9 +654,28 @@ class SetupRepairService:
         }
 
     async def _start_service(self, service_id: str) -> dict[str, Any]:
-        status = await self.stack_manager.start(service_id)
         service = stack.SERVICES.get(service_id)
         label = service.label if service is not None else service_id
+        try:
+            status = await self.stack_manager.start(service_id)
+        except SetupRepairError:
+            raise
+        except Exception as exc:
+            detail = (
+                getattr(exc, "message", None)
+                or str(exc)
+                or exc.__class__.__name__
+            )
+            message = f"{label} did not start: {detail}"
+            if isinstance(exc, OSError):
+                message += (
+                    ". Check the configured start command and executable path."
+                )
+            raise SetupRepairError(
+                "SERVICE_START_FAILED",
+                message,
+                status_code=409,
+            ) from exc
         payload = status if isinstance(status, dict) else {}
         state = str(payload.get("state") or "unknown")
         if state not in {"running", "starting"}:
@@ -789,13 +810,15 @@ class SetupRepairService:
             if not renderer and result.get("runtime"):
                 try:
                     started = await self._start_service("comfy")
-                except (SetupRepairError, stack.StackError) as exc:
+                except Exception as exc:
                     if isinstance(exc, SetupRepairError):
                         error = exc
                     else:
                         error = SetupRepairError(
                             "SERVICE_START_FAILED",
-                            getattr(exc, "message", None) or str(exc),
+                            getattr(exc, "message", None)
+                            or str(exc)
+                            or exc.__class__.__name__,
                             status_code=409,
                         )
                     error.operations = list(operations)
