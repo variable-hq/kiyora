@@ -262,7 +262,7 @@ const baseInventory = {
     {
       name: "diffusion_models",
       path: "/srv/comfy/models/diffusion_models",
-      sources: ["comfyui"],
+      sources: ["reported"],
       authority: "unknown",
       exists: true,
       writable: false,
