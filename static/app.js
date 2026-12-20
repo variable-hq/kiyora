@@ -1539,7 +1539,7 @@ function renderCustomModelsFolders(inventory) {
     }
     if (folder.truncated) details.push("truncated");
     row.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
-    if (!verified && (folder.sources || []).includes("comfyui")) {
+    if (!verified && (folder.sources || []).includes("reported")) {
       row.appendChild(customModelsEl(
         "p",
         "tiny muted",

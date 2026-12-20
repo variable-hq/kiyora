@@ -125,7 +125,10 @@ and [kira.md](guides/kira.md).
   `#param-<field>` inputs and notifiers) and `#btn-generate`. Paid profiles put
   model filenames behind `#weights-mode` (Default / Custom, built in
   `static/app.js`); `#weights-inputs` holds the inputs and Default sends no
-  overrides.
+  overrides. When the selected profile's models are missing, `#profile-warnings`
+  renders a structured **Missing models** warning with exact filenames and
+  **Copy required filenames**, **Open models folder**, **Reload profiles** and
+  **Ask Kira** actions.
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
   `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
@@ -166,8 +169,19 @@ and [kira.md](guides/kira.md).
     the **Generation** (`#default-enhance`, `#studio-notes`), **Notifications**,
     **Workflows** (`#btn-import-workflow`) and **Policy** (rated-overlay
     consent) sections.
-  - **Models**: the Model Manager with fit labels, downloads, verify and repair
-    (`#btn-refresh-models`).
+  - **Models**: the **Custom models** read-only onboarding card
+    (`#custom-models-card`, root `#custom-models-root`, folders
+    `#custom-models-folders`, warnings `#custom-models-warnings`, missing
+    profiles `#custom-models-missing`, inventory `#custom-models-inventory`,
+    near misses `#custom-models-near-misses`, operations
+    `#custom-models-operations`) with **Copy path**
+    (`#btn-custom-models-copy`), **Open folder**
+    (`#btn-custom-models-open`), **Reload profiles**
+    (`#btn-custom-models-reload`), **Read model guide**
+    (`#btn-custom-models-guide`), **Review workflow import**
+    (`#btn-custom-models-import`) and **Refresh inventory**
+    (`#btn-custom-models-refresh`); then the Model Manager with fit labels,
+    downloads, verify and repair (`#btn-refresh-models`).
   - **Assistant**: `#assistant-provider`, `#assistant-model`,
     `#assistant-endpoint`, `#assistant-api-key-env`, `#btn-test-assistant`,
     `#assistant-status`, `#assistant-capabilities` and `#enhance-engine`
@@ -238,6 +252,8 @@ load and the address bar stays in sync as panels open:
 - `/?panel=studio&tab=recipes` — opens the Create Recipes tab (legacy link).
 - `/?job=<job_id>` — load that job in the Result panel and watch it if running.
 - `/?chat=1` — open the Assistant drawer.
+- `/?chat=1&ask=<text>` — open the Assistant drawer with the text prefilled in
+  `#chat-input` without sending it.
 
 Prefer these over describing a click path in answers.
 

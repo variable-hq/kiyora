@@ -136,7 +136,8 @@ the Admin and Workspace toggles are stored in settings (`chat_admin`,
 `chat_workspace`) so they survive reloads and restarts.
 Answers may deep-link to `/?panel=settings&tab=services`,
 `/?view=studio&project=<id>`, `/?panel=studio&tab=recipes` (opens the Create
-recipes tray), `/?job=<id>` and `/?chat=1`; the UI applies these
+recipes tray), `/?job=<id>`, `/?chat=1` and `/?chat=1&ask=<text>` (prefills the
+drawer without sending); the UI applies these
 on load and keeps the address bar in sync.
 
 The drawer shows measured context usage and a **Compact** action. OpenCode's
