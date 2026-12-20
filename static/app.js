@@ -1553,21 +1553,24 @@ function renderProfileFields() {
 
   renderProfileHint(profile);
   const notes = $("#profile-notes");
-  const messages = [];
-  if (!profile.available) messages.push("Missing models: " + (profile.missing_models || []).join(", "));
-  if (profile.notes) messages.push(profile.notes);
+  const warnings = [];
+  if (!profile.available) warnings.push("Missing models: " + (profile.missing_models || []).join(", "));
   if (profile.requires_input && !state.uploads.length) {
-    messages.push(
+    warnings.push(
       Number(profile.max_inputs) > 1
         ? `This profile needs 1–${profile.max_inputs} image references.`
         : "This profile needs an image input.",
     );
   }
+  const messages = [...warnings];
+  if (profile.notes) messages.push(profile.notes);
   if (messages.length) {
     notes.textContent = messages.join(" ");
     notes.classList.remove("hidden");
+    notes.classList.toggle("warn", warnings.length > 0);
   } else {
     notes.classList.add("hidden");
+    notes.classList.remove("warn");
   }
 
   for (const field of profile.fields || []) {

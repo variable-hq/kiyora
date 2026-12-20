@@ -513,12 +513,17 @@ button.chip:hover { filter: brightness(1.15); }
 .note {
   padding: 6px 8px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--warn);
+  border: 1px solid var(--line);
   border-left-width: 3px;
-  background: var(--warn-tint);
-  color: var(--text);
+  background: var(--inset);
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
+}
+.note.warn {
+  border-color: var(--warn);
+  background: var(--warn-tint);
+  color: var(--text);
 }
 .field-error { color: var(--danger); font-size: 12px; }
 .error {

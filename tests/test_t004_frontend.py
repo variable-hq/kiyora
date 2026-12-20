@@ -85,6 +85,17 @@ def test_history_controls_support_first_page_twenty_results_and_inline_see_all()
     assert ".pane.r" in css and "align-self: start" in css
 
 
+def test_profile_helper_text_is_neutral_and_warnings_stay_amber():
+    css = (ROOT / "static/app.css").read_text()
+    js = (ROOT / "static/app.js").read_text()
+
+    note = css[css.index(".note {") : css.index(".field-error")]
+    assert "border: 1px solid var(--line)" in note
+    assert "background: var(--inset)" in note
+    assert ".note.warn" in note
+    assert 'notes.classList.toggle("warn", warnings.length > 0)' in js
+
+
 def test_create_tabs_support_arrow_home_and_end_navigation():
     js = (ROOT / "static/app.js").read_text()
 
