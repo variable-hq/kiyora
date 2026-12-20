@@ -2,8 +2,8 @@
 
 Six proposals in three sets, each with a dark and a light variant. They are
 **proposals**: nothing in the app has been changed to match them. They are static
-HTML pages that open directly in a browser (no server, no build, no network) and
-reuse the committed media in [`studio/samples/`](../../../studio/samples/).
+HTML pages that open directly in a browser (no server, no build, no network). Media
+areas are drawn as placeholders because no sample images are committed.
 
 Start with the [current-state baseline](../current-state.html) and the
 [baseline section of `BRANDS.md`](../../../BRANDS.md#pre-tide-baseline-historical).

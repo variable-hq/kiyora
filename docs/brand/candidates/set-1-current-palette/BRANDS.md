@@ -7,7 +7,7 @@ Two candidates for the Kiyora brand that **keep the app's colour scheme and sema
 | **Afterglow** | Dark | Cinematic, media-first "screening room" | [dark.html](dark.html) |
 | **Daybreak** | Light | Editorial, calm "contact-sheet desk" | [light.html](light.html) |
 
-Both pages are self-contained static HTML (inline CSS, one tiny optional script that previews the Paid scope toggle). They use only the committed sample media under `studio/samples/`, name the product **Kiyora** and the assistant **Kira**, and show the same demo content (Steel warrior project, SDXL (Fast) job, Kira exchange, Paid specimen, destructive and warning specimens).
+Both pages are self-contained static HTML (inline CSS, one tiny optional script that previews the Paid scope toggle). They draw media as placeholders (no sample images are committed), name the product **Kiyora** and the assistant **Kira**, and show the same demo content (Steel warrior project, SDXL (Fast) job, Kira exchange, Paid specimen, destructive and warning specimens).
 
 ## Set intent
 

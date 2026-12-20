@@ -657,7 +657,7 @@ button.chip { cursor: pointer; }
           <div class="lb-stage">
             <div class="lb-tl"><span class="chip run"><svg class="ic"><use href="#i-run"/></svg>Generating</span><span class="chip neutral hide-s">SDXL (Fast)</span></div>
             <button class="ib bd lb-nav p" aria-label="Previous result"><svg class="ic"><use href="#i-prev"/></svg></button>
-            <div class="media busy"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Preview of the three-quarter warrior sprite while it samples"></div>
+            <div class="media busy"></div>
             <button class="ib bd lb-nav n" aria-label="Next result"><svg class="ic"><use href="#i-next"/></svg></button>
           </div>
           <div class="lb-prog"><div class="row"><span>sampling · 8 / 16 · 24 s left</span><span class="faint">50 %</span></div><div class="prog" role="progressbar" aria-label="Sampling progress" aria-valuemin="0" aria-valuemax="16" aria-valuenow="8"><i></i></div></div>
@@ -671,13 +671,13 @@ button.chip { cursor: pointer; }
         <section aria-label="History">
           <div class="strip-h"><span><span class="micro">History</span> <span class="mono faint">· 12 jobs</span></span><span class="r"><button class="btn sm ghost">See all</button><button class="ib sm" aria-label="Refresh history"><svg class="ic"><use href="#i-rerun"/></svg></button><button class="ib sm" aria-label="Previous page"><svg class="ic"><use href="#i-prev"/></svg></button><button class="ib sm" aria-label="Next page"><svg class="ic"><use href="#i-next"/></svg></button></span></div>
           <ul class="strip" data-allow-scroll tabindex="0" aria-label="Job history, scrollable">
-            <li class="frame sel"><div class="th"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Three-quarter, running"><span class="tag run"><svg class="ic"><use href="#i-run"/></svg>8 / 16</span></div><div><b>Three-quarter</b><small>SDXL (Fast)</small></div></li>
-            <li class="frame"><div class="th dim"><img src="../../../../studio/samples/character/back.jpg" alt="Back view, queued"><span class="tag q"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div><div><b>Back view</b><small>SDXL (Fast)</small></div></li>
-            <li class="frame"><div class="th"><img src="../../../../studio/samples/character/front.jpg" alt="Front view, succeeded"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>38 s</span></div><div><b>Front view</b><small>SDXL (Fast)</small></div></li>
-            <li class="frame"><div class="th"><img src="../../../../studio/samples/character/expression-sheet.jpg" alt="Expression sheet, succeeded"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>41 s</span></div><div><b>Expression sheet</b><small>SDXL (Fast)</small></div></li>
-            <li class="frame"><div class="th bad"><img src="../../../../studio/samples/animation/walk.jpg" alt="Walk cycle poster, failed" style="opacity:.35"><span class="tag bad"><svg class="ic"><use href="#i-fail"/></svg>Failed</span></div><div><b>Walk cycle</b><small>out of VRAM · <a href="#create">Retry</a></small></div></li>
-            <li class="frame"><div class="th"><img src="../../../../studio/samples/character/profile.jpg" alt="Profile view, succeeded"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>36 s</span></div><div><b>Profile</b><small>SDXL (Fast)</small></div></li>
-            <li class="frame"><div class="th"><img src="../../../../studio/samples/animation/idle.jpg" alt="Idle poster, succeeded"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>52 s</span></div><div><b>Idle loop</b><small>Wan 2.2 (T2V)</small></div></li>
+            <li class="frame sel"><div class="th"><span class="tag run"><svg class="ic"><use href="#i-run"/></svg>8 / 16</span></div><div><b>Three-quarter</b><small>SDXL (Fast)</small></div></li>
+            <li class="frame"><div class="th dim"><span class="tag q"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div><div><b>Back view</b><small>SDXL (Fast)</small></div></li>
+            <li class="frame"><div class="th"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>38 s</span></div><div><b>Front view</b><small>SDXL (Fast)</small></div></li>
+            <li class="frame"><div class="th"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>41 s</span></div><div><b>Expression sheet</b><small>SDXL (Fast)</small></div></li>
+            <li class="frame"><div class="th bad"><span class="tag bad"><svg class="ic"><use href="#i-fail"/></svg>Failed</span></div><div><b>Walk cycle</b><small>out of VRAM · <a href="#create">Retry</a></small></div></li>
+            <li class="frame"><div class="th"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>36 s</span></div><div><b>Profile</b><small>SDXL (Fast)</small></div></li>
+            <li class="frame"><div class="th"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>52 s</span></div><div><b>Idle loop</b><small>Wan 2.2 (T2V)</small></div></li>
           </ul>
         </section>
 
@@ -700,7 +700,7 @@ button.chip { cursor: pointer; }
               <div class="body"><div class="field"><label for="l-neg">Negative prompt</label><input class="in" id="l-neg" value="blurry, anti-aliased, gradient"></div>
               <div class="field"><span class="lbl">LoRA · pixel-art-xl <span class="mono">0.9</span></span><input type="range" min="0" max="1" step=".1" value=".9" aria-label="LoRA weight"></div></div></details>
             <div class="bot">
-              <div class="l"><span class="chip neutral" style="height:36px;padding-right:6px"><img src="../../../../studio/samples/character/front.jpg" alt="Reference warrior-front.png" style="width:24px;height:24px;border-radius:6px;object-fit:cover;image-rendering:pixelated">warrior-front.png<button type="button" class="ib sm" aria-label="Remove reference"><svg class="ic"><use href="#i-x"/></svg></button></span>
+              <div class="l"><span class="chip neutral" style="height:36px;padding-right:6px">warrior-front.png<button type="button" class="ib sm" aria-label="Remove reference"><svg class="ic"><use href="#i-x"/></svg></button></span>
                 <button type="button" class="enh"><span class="bead" style="--s:24px" aria-hidden="true"></span>Enhance prompt</button></div>
               <button type="button" class="btn primary lg">Generate</button>
             </div>
@@ -768,22 +768,22 @@ button.chip { cursor: pointer; }
             <li class="cur" aria-current="step"><span class="n">3</span><span><b>Produce</b><small>2 of 5 accepted</small></span></li>
           </ol>
           <div class="duo">
-            <div class="panelc anchor"><img src="../../../../studio/samples/character/front.jpg" alt="Locked direction: front view of the steel warrior">
+            <div class="panelc anchor">
               <div><span class="micro" style="color:var(--lime-text)">Locked direction</span><p>16-bit pixel art game sprite of a warrior in steel plate armor with a red cape, holding a sword, full body, plain light grey background, crisp square pixels, limited palette</p><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="mono faint">SDXL (Fast) · still · edit reference</span><button class="btn sm">Add to cast</button></div></div></div>
             <div class="panelc"><div class="field"><label for="l-desc">Project brief</label><textarea class="in" id="l-desc" rows="2">A 16-bit pixel-art warrior in steel plate, built for consistent views and expressions.</textarea></div>
-              <div class="pins"><span class="lbl" style="width:100%">Pinned references</span><img src="../../../../studio/samples/character/back.jpg" alt="Pinned reference: back view"><img src="../../../../studio/samples/character/profile.jpg" alt="Pinned reference: profile view"><button class="btn sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-pin"/></svg>Add reference</button></div></div>
+              <div class="pins"><span class="lbl" style="width:100%">Pinned references</span><button class="btn sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-pin"/></svg>Add reference</button></div></div>
           </div>
           <ul class="cards" aria-label="Board items">
-            <li class="scard"><div class="im"><img src="../../../../studio/samples/character/front.jpg" alt="Front view, accepted anchor"><span class="no">01</span><span class="st chip sig"><svg class="ic"><use href="#i-lock"/></svg>Anchor</span></div><div class="cap"><h3>Front</h3><small>1 take</small></div></li>
-            <li class="scard sel"><div class="im"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Three-quarter view, generating" style="filter:saturate(.7) brightness(.92)"><span class="no">02</span><span class="st chip run"><svg class="ic"><use href="#i-run"/></svg>Generating</span><div class="ov"><span>sampling · 8 / 16 · 24 s left</span><div class="prog"><i></i></div></div></div><div class="cap"><h3>Three-quarter</h3><small>1 take</small></div></li>
-            <li class="scard"><div class="im"><img src="../../../../studio/samples/character/back.jpg" alt="Back view, accepted"><span class="no">03</span><span class="st chip ok"><svg class="ic"><use href="#i-ok"/></svg>Accepted</span></div><div class="cap"><h3>Back</h3><small>1 take</small></div></li>
-            <li class="scard"><div class="im"><img src="../../../../studio/samples/character/profile.jpg" alt="Profile view, accepted"><span class="no">04</span><span class="st chip ok"><svg class="ic"><use href="#i-ok"/></svg>Accepted</span></div><div class="cap"><h3>Profile</h3><small>3 takes</small></div></li>
-            <li class="scard"><div class="im dim"><img src="../../../../studio/samples/character/expression-sheet.jpg" alt="Expression sheet, queued"><span class="no">05</span><span class="st chip queued"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div><div class="cap"><h3>Expression sheet</h3><small>0 takes</small></div></li>
+            <li class="scard"><div class="im"><span class="no">01</span><span class="st chip sig"><svg class="ic"><use href="#i-lock"/></svg>Anchor</span></div><div class="cap"><h3>Front</h3><small>1 take</small></div></li>
+            <li class="scard sel"><div class="im"><span class="no">02</span><span class="st chip run"><svg class="ic"><use href="#i-run"/></svg>Generating</span><div class="ov"><span>sampling · 8 / 16 · 24 s left</span><div class="prog"><i></i></div></div></div><div class="cap"><h3>Three-quarter</h3><small>1 take</small></div></li>
+            <li class="scard"><div class="im"><span class="no">03</span><span class="st chip ok"><svg class="ic"><use href="#i-ok"/></svg>Accepted</span></div><div class="cap"><h3>Back</h3><small>1 take</small></div></li>
+            <li class="scard"><div class="im"><span class="no">04</span><span class="st chip ok"><svg class="ic"><use href="#i-ok"/></svg>Accepted</span></div><div class="cap"><h3>Profile</h3><small>3 takes</small></div></li>
+            <li class="scard"><div class="im dim"><span class="no">05</span><span class="st chip queued"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div><div class="cap"><h3>Expression sheet</h3><small>0 takes</small></div></li>
             <li class="scard add"><svg class="ic" style="width:24px;height:24px"><use href="#i-plus"/></svg><span>Add item</span></li>
           </ul>
           <div class="exports"><span class="micro" style="margin-right:8px">Export</span><button class="btn sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-export"/></svg>Sprite sheet</button><button class="btn sm">ZIP</button><button class="btn sm">Slideshow MP4</button><button class="btn sm disabled" disabled title="Video projects only">Stitch clips</button></div>
           <div><div class="micro" style="margin-bottom:10px">Start from</div>
-            <div class="tpls"><a class="tpl" href="#studio"><img src="../../../../studio/samples/character/front.jpg" alt="Character Sprites template preview"><span><b>Character Sprites</b><small>Image · 5 items</small></span></a><a class="tpl" href="#studio"><img src="../../../../studio/samples/animation/idle.jpg" alt="Sprite Animation template preview"><span><b>Sprite Animation</b><small>Video · clips</small></span></a><a class="tpl" href="#studio"><span class="ph"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Create Your Own</b><small>Empty board</small></span></a></div></div>
+            <div class="tpls"><a class="tpl" href="#studio"><span><b>Character Sprites</b><small>Image · 5 items</small></span></a><a class="tpl" href="#studio"><span><b>Sprite Animation</b><small>Video · clips</small></span></a><a class="tpl" href="#studio"><span class="ph"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Create Your Own</b><small>Empty board</small></span></a></div></div>
         </section>
 
         <aside class="slide" aria-label="Inspector slide-over">
@@ -798,7 +798,7 @@ button.chip { cursor: pointer; }
             <details class="fold"><summary>References <span class="chip sq neutral">2</span><svg class="ic"><use href="#i-chev"/></svg></summary></details>
             <div><div class="micro" style="margin-bottom:8px">Takes · 2</div>
               <div style="display:grid;gap:10px">
-                <div class="take cur"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Take 1 of three-quarter"><div><div class="row"><b>Take 1</b><span class="chip ok"><svg class="ic"><use href="#i-ok"/></svg>Done</span></div><small class="mono faint">38 s · seed 482913</small></div>
+                <div class="take cur"><div><div class="row"><b>Take 1</b><span class="chip ok"><svg class="ic"><use href="#i-ok"/></svg>Done</span></div><small class="mono faint">38 s · seed 482913</small></div>
                   <div class="btns"><button class="btn sm primary">Accept</button><button class="btn sm">To cast</button><button class="btn sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-compare"/></svg>Compare</button><button class="btn sm">Lock this</button><button class="ib sm" aria-label="Pin take"><svg class="ic"><use href="#i-pin"/></svg></button><button class="ib sm" aria-label="Save take"><svg class="ic"><use href="#i-save"/></svg></button><button class="ib sm danger" aria-label="Delete take"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
                 <div class="take bad"><span class="ph"><svg class="ic"><use href="#i-fail"/></svg></span><div><div class="row"><b>Take 2</b><span class="chip fail"><svg class="ic"><use href="#i-fail"/></svg>Failed</span></div><small class="mono faint">Out of VRAM</small></div><div class="btns"><button class="btn sm">Retry</button><button class="ib sm danger" aria-label="Delete take"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
               </div></div>
@@ -906,7 +906,7 @@ button.chip { cursor: pointer; }
     <article class="card c4"><h3>Queued · completed</h3>
       <div class="stack">
         <div class="hrow"><span class="ph"><svg class="ic"><use href="#i-clock"/></svg></span><div><b>Back view</b><small>Position 2</small></div><span class="chip queued"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div>
-        <div class="hrow"><img src="../../../../studio/samples/character/front.jpg" alt="Front view, completed"><div><b>Front view</b><small>38 s · seed 118204</small></div><span class="chip ok"><svg class="ic"><use href="#i-ok"/></svg>Succeeded</span></div>
+        <div class="hrow"><div><b>Front view</b><small>38 s · seed 118204</small></div><span class="chip ok"><svg class="ic"><use href="#i-ok"/></svg>Succeeded</span></div>
         <div class="wrap"><button class="btn sm">Use as input</button><button class="btn sm">Upscale ×2</button><button class="btn sm">Save as recipe</button></div>
       </div></article>
 
@@ -918,7 +918,7 @@ button.chip { cursor: pointer; }
 
     <article class="card c6"><h3>Compare · A/B modal</h3>
       <div class="scrim"><div class="dialog" role="dialog" aria-label="Compare takes" style="width:min(480px,100%)">
-        <div class="ab"><figure><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Take A: three-quarter, seed 482913"><figcaption class="mono muted">A · seed 482913</figcaption></figure><figure><img src="../../../../studio/samples/character/front.jpg" alt="Take B: front, seed 118204"><figcaption class="mono muted">B · seed 118204</figcaption></figure></div>
+        <div class="ab"><figure><figcaption class="mono muted">A · seed 482913</figcaption></figure><figure><figcaption class="mono muted">B · seed 118204</figcaption></figure></div>
         <div class="wrap" style="justify-content:space-between"><button class="btn ghost">Close</button><span class="wrap"><button class="btn primary">Accept A</button><button class="btn primary">Accept B</button></span></div></div></div></article>
 
     <article class="card c12 paid-demo"><h3>Paid scope · header &amp; Generate</h3>
@@ -941,15 +941,15 @@ button.chip { cursor: pointer; }
         <span style="display:flex;align-items:center;gap:6px"><span class="pill gen" role="status"><svg class="ic"><use href="#i-run"/></svg></span><button class="kbtn" style="padding:0 6px" aria-label="Kira assistant"><span class="bead" style="--s:22px" aria-hidden="true"></span></button></span></div>
       <div class="body">
         <section class="lightbox" aria-label="Result">
-          <div class="lb-stage"><div class="lb-tl" style="left:12px;top:12px"><span class="chip run"><svg class="ic"><use href="#i-run"/></svg>Generating</span></div><div class="media busy"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Three-quarter warrior sprite while sampling"></div></div>
+          <div class="lb-stage"><div class="lb-tl" style="left:12px;top:12px"><span class="chip run"><svg class="ic"><use href="#i-run"/></svg>Generating</span></div><div class="media busy"></div></div>
           <div class="lb-prog"><div class="row"><span>sampling · 8 / 16</span><span class="faint">24 s</span></div><div class="prog"><i></i></div></div>
           <div class="lb-cap"><div><h3>Three-quarter</h3><p class="meta">seed 482913 · 1024×1536</p></div><div class="acts"><button class="ib" aria-label="Download"><svg class="ic"><use href="#i-download"/></svg></button><button class="ib danger" aria-label="Delete"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
         </section>
         <ul class="strip" data-allow-scroll tabindex="0" aria-label="History, scrollable" style="padding-bottom:4px">
-          <li class="frame sel" style="width:88px"><div class="th"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Three-quarter, running"><span class="tag run"><svg class="ic"><use href="#i-run"/></svg>8/16</span></div></li>
-          <li class="frame" style="width:88px"><div class="th dim"><img src="../../../../studio/samples/character/back.jpg" alt="Back view, queued"><span class="tag q"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div></li>
-          <li class="frame" style="width:88px"><div class="th"><img src="../../../../studio/samples/character/front.jpg" alt="Front view, succeeded"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>38 s</span></div></li>
-          <li class="frame" style="width:88px"><div class="th bad"><img src="../../../../studio/samples/animation/walk.jpg" alt="Walk cycle, failed" style="opacity:.35"><span class="tag bad"><svg class="ic"><use href="#i-fail"/></svg>Failed</span></div></li>
+          <li class="frame sel" style="width:88px"><div class="th"><span class="tag run"><svg class="ic"><use href="#i-run"/></svg>8/16</span></div></li>
+          <li class="frame" style="width:88px"><div class="th dim"><span class="tag q"><svg class="ic"><use href="#i-clock"/></svg>Queued</span></div></li>
+          <li class="frame" style="width:88px"><div class="th"><span class="tag ok"><svg class="ic"><use href="#i-ok"/></svg>38 s</span></div></li>
+          <li class="frame" style="width:88px"><div class="th bad"><span class="tag bad"><svg class="ic"><use href="#i-fail"/></svg>Failed</span></div></li>
         </ul>
       </div>
       <div class="dock">
@@ -968,8 +968,8 @@ button.chip { cursor: pointer; }
       <div class="body">
         <h3 class="disp" style="font-size:34px;line-height:1.05">Steel warrior</h3>
         <ul class="cards" style="grid-template-columns:1fr 1fr;gap:12px" aria-label="Board items">
-          <li class="scard"><div class="im"><img src="../../../../studio/samples/character/front.jpg" alt="Front, anchor"><span class="no">01</span></div><div class="cap" style="padding:10px 12px;flex-direction:column;gap:4px"><h3 style="font-size:20px">Front</h3><span class="chip sig"><svg class="ic"><use href="#i-lock"/></svg>Anchor</span></div></li>
-          <li class="scard sel"><div class="im"><img src="../../../../studio/samples/character/three-quarter.jpg" alt="Three-quarter, generating" style="filter:saturate(.7) brightness(.92)"><span class="no">02</span></div><div class="cap" style="padding:10px 12px;flex-direction:column;gap:4px"><h3 style="font-size:20px">Three-quarter</h3><span class="chip run"><svg class="ic"><use href="#i-run"/></svg>8 / 16</span></div></li>
+          <li class="scard"><div class="im"><span class="no">01</span></div><div class="cap" style="padding:10px 12px;flex-direction:column;gap:4px"><h3 style="font-size:20px">Front</h3><span class="chip sig"><svg class="ic"><use href="#i-lock"/></svg>Anchor</span></div></li>
+          <li class="scard sel"><div class="im"><span class="no">02</span></div><div class="cap" style="padding:10px 12px;flex-direction:column;gap:4px"><h3 style="font-size:20px">Three-quarter</h3><span class="chip run"><svg class="ic"><use href="#i-run"/></svg>8 / 16</span></div></li>
         </ul>
       </div>
       <div class="sheet" role="region" aria-label="Inspector sheet">
