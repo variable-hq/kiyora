@@ -94,53 +94,73 @@ and [kira.md](guides/kira.md).
 
 ## UI map (`templates/index.html`, `static/app.js`)
 
-- Header: the `#btn-cmdk` command bar, `#view-switch` with `#view-create-btn` /
-  `#view-studio-btn`, `#btn-chat` and `#btn-docs` as icon buttons, the settings
-  gear (`#btn-settings`), the read-only `#kiyora-status` pill (`#kiyora-dot`,
-  `#kiyora-label`; Ready/Generating/Starting/Partial/Offline/Error; it names the
-  other scope when only that scope is busy), `#brand-home`.
-  There is no scope switch: a Paid profile shows a gold coin chip and Generate
-  carries its estimate; `state.mode` and `?mode=` follow the selected profile. The view toggle follows `?view=` and
-  replaces the old Studio button and back link.
-- Create panel: `#profile`, `#prompt`, `#negative`, `#lora-mode`,
-  `#btn-enhance`, `#btn-generate`, preset chips, `#param-<field>` advanced
-  inputs, and the collapsible `#recipes-tray` with `#recipe-list`,
-  `#btn-save-recipe`, `#btn-import-recipe` and `#btn-refresh-recipes`.
-  Paid profiles put model filenames behind `#weights-mode` (Default / Custom);
-  the inputs live in `#weights-inputs` and Default sends no overrides.
-- Result panel: `#result-media`, `#result-error`, `#result-actions`,
+- Header: `#brand-home`, the `#btn-cmdk` command bar (opens `#cmdk`, with
+  `#cmdk-input` and `#cmdk-list`; ⌘K / Ctrl+K), `#view-switch` with
+  `#view-create-btn` / `#view-studio-btn` (follows `?view=`), the read-only
+  `#kiyora-status` pill (`#kiyora-dot`, `#kiyora-label`; Ready / Generating /
+  Starting / Partial / Offline / Error), and the icon buttons `#btn-chat` (Kira),
+  `#btn-theme`, `#btn-docs` and `#btn-settings`. There is no Local / Paid scope
+  switch: a Paid profile shows a gold coin chip and Generate carries its
+  estimate; `state.mode` and `?mode=` follow the selected profile. At 700 px and
+  below the nav moves to the bottom bar `#phone-tabs` (Create, Studio, History,
+  Kira).
+- Create is three panes in `#view-create`. The **Composer** (left) holds
+  `#profile`, the recipe line (`#recipe-line`, `#recipe-active`,
+  `#btn-recipes-tab`), `#prompt` with `#btn-enhance`, the reference dropzone,
+  preset chips, the collapsible Advanced group (`#negative`, `#lora-mode`,
+  `#param-<field>` inputs and notifiers) and `#btn-generate`. Paid profiles put
+  model filenames behind `#weights-mode` (Default / Custom, built in
+  `static/app.js`); `#weights-inputs` holds the inputs and Default sends no
+  overrides.
+- Result (centre, `#monitor`): the state chip `#monitor-job-status`,
+  `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
+  `#result-error`, `#result-count` (n / N), `#result-actions`,
   `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
   `#result-icon-group` with `#btn-download`, `#btn-open-folder`, `#btn-delete`
   and `#btn-retry`, plus `#btn-use-input`, `#btn-upscale-2`,
   `#btn-compare-parent`, `#btn-compare-reference`, `#btn-cancel`,
-  `#btn-describe-prompt`, `#btn-stop-decode` (centered under the output).
+  `#btn-describe-prompt`, `#btn-save-result-recipe`, `#btn-stop-decode`
+  (under the output). The status bar `#create-status-bar` below it holds
+  `#metrics-resources` (GPU / VRAM / RAM meters), `#statusbar-stats` and
+  `#btn-free-memory`.
   **Details** has `#btn-reuse`, the prompt box + `#btn-copy-prompt`, and
   `#result-negative-text` + `#btn-copy-negative`. **Revise** is the folded
   `#revise-block` with `#revise-profile`, `#revise-input`, `#revise-refs`,
   `#btn-add-revise-ref`, `#revise-compare` and `#btn-revise-submit`.
 - Compare modal/tray: `#compare-modal`, overlay/side-by-side/difference modes,
   slots A and B, metadata diff; compare items can be results or references.
-- History: `#history-list` (12 per page), `#history-pager`, `#btn-history-prev`,
-  `#btn-history-next`, `#history-page`, `#btn-refresh`, `#btn-see-all`
-  (opens `/outputs`). `#btn-history-select` starts select mode
-  (`#history-select-bar`: `#btn-history-download`, `#btn-history-compare`,
-  `#btn-history-delete`, `#btn-history-select-done`).
-- Metrics pane (above Result): `#metrics-panel`, `#job-status` (clickable
-  last-run chip: status + age/progress; failed opens the error log),
-  `#metrics-cards` (today + success rate, avg, queue, then P95 in Local or the
-  settled spend in Paid),
-  `#metrics-resources`, `#btn-free-memory`;
-  `#btn-metrics-open` links to `/metrics`.
-- Settings modal: `#settings-modal`, sections **Services**, **Generation**,
-  **Notifications**, **Paid** (global, visible in both scopes), **Policy**
-  (adult/NSFW flag). **Paid** holds
-  `#paid-backend-list` (per-backend dot, URL, NSFW/token flags and a **Test**
-  button), `#paid-confirm`, and `#paid-ledger` (last five rows). Paths and
-  intake moved to Docs. **Settings → Services** holds the inline
-  `#stack-toggle`, `#comfy-svc` and `#llm-svc` pills plus `#btn-restart-kiyora`
-  and red `#btn-stop-kiyora` on the service-status row (`#kiyora-stopped` is the
-  full-page stopped notice); `#btn-free-memory` moved to the Metrics pane;
-  `#enhance-engine`, `#default-enhance` and `#studio-notes` are in **Generation**.
+- Right pane, tabs `#create-tab-history`, `#create-tab-metrics` and
+  `#create-tab-recipes` with panels `#create-panel-history`,
+  `#create-panel-metrics` and `#create-panel-recipes`.
+  - History: `#history-list`, `#history-pager`, `#history-page`,
+    `#history-page-size` (5, 10 or 15 per page), `#btn-history-prev`,
+    `#btn-history-next`, `#btn-refresh`, `#btn-see-all` (opens `/outputs`).
+    `#btn-history-select` starts select mode (`#history-select-bar`,
+    `#history-select-all`: `#btn-history-download`, `#btn-history-compare`,
+    `#btn-history-delete`, `#btn-history-select-done`).
+  - Metrics: `#job-status` (clickable last-run chip: status + age / progress;
+    failed opens the error log) and `#metrics-cards` (today + success rate, avg,
+    queue, then P95 in Local or the settled spend in Paid); `#btn-metrics-open`
+    links to `/metrics`.
+  - Recipes: `#recipe-list`, `#btn-save-recipe`, `#btn-import-recipe` and
+    `#btn-refresh-recipes`.
+- Settings modal `#settings-modal`, tabs `services`, `models`, `assistant` and
+  `paid` (`data-settings-tab`; `#btn-save-settings` saves).
+  - **Services** holds the inline `#stack-toggle`, `#comfy-svc` and `#llm-svc`
+    pills, `#btn-restart-kiyora` and red `#btn-stop-kiyora` on the
+    service-status row (`#kiyora-stopped` is the full-page stopped notice), then
+    the **Generation** (`#default-enhance`, `#studio-notes`), **Notifications**,
+    **Workflows** (`#btn-import-workflow`) and **Policy** (rated-overlay
+    consent) sections.
+  - **Models**: the Model Manager with fit labels, downloads, verify and repair
+    (`#btn-refresh-models`).
+  - **Assistant**: `#assistant-provider`, `#assistant-model`,
+    `#assistant-endpoint`, `#assistant-api-key-env`, `#btn-test-assistant`,
+    `#assistant-status`, `#assistant-capabilities` and `#enhance-engine`
+    (stored metadata only; the provider decides Enhance).
+  - **Paid** (global) holds `#paid-backend-list` (per-backend dot, URL, flags and
+    a **Test** button), `#paid-confirm` and `#paid-ledger` (last five rows).
+  Paths and inbound intake live in the Docs modal.
 - Docs modal: `#docs-modal`, tabs `guide` (README) and `paths`; `#btn-docs` in the
   header; `#btn-see-all` in History opens the `/outputs` gallery.
 - Studio view: `#view-studio` (the Create view is `#view-create`), with
@@ -171,8 +191,8 @@ and [kira.md](guides/kira.md).
   `#studio-cast-role`, `#studio-cast-prompt`, `#studio-cast-negative`,
   `#studio-cast-delete`) saves a take, the anchor or a prompt-only member and
   edits it later.
-- Recipe modals: `#recipe-form-modal` and `#recipe-import-modal`, opened from
-  the Create recipes tray.
+- Recipe modals: `#recipe-form-modal`, `#recipe-import-modal` and
+  `#recipe-view-modal`, opened from the Create Recipes tab.
 - Kira drawer: `#chat-drawer`, `#chat-log`, `#chat-input`, `#chat-admin`,
   `#chat-workspace`, `#chat-workspace-wrap`, `#chat-model`, `#chat-context`
   (amber at 60%, red at 85%) inside `#chat-context-view`, whose hover/focus
@@ -194,14 +214,14 @@ views (`#view-create`, `#view-studio`), and `#settings-modal`,
 All are plain URLs on the Kiyora root; they open the matching panel or result on
 load and the address bar stays in sync as panels open:
 
-- `/?mode=paid` — switch the studio to the Paid scope (Local is the default).
-- `/?mode=paid&job=<job_id>` — open a job and switch to its scope.
+- `/?mode=paid` — prefer Paid profiles when the page loads (Local is the default).
+- `/?mode=paid&job=<job_id>` — open a job; its mode follows the backend it ran on.
 
 - `/?panel=settings` — Settings; add `&tab=services|models|assistant|paid` (legacy `content`, `notifications`, `workflows` and `policy` map into Services)
   to scroll to that section.
 - `/?view=studio&project=<id>` — open a Studio project (omit `project` to open
   the most recent one). `&item=<id>` selects an item.
-- `/?panel=studio&tab=recipes` — opens the Create recipes tray (legacy link).
+- `/?panel=studio&tab=recipes` — opens the Create Recipes tab (legacy link).
 - `/?job=<job_id>` — load that job in the Result panel and watch it if running.
 - `/?chat=1` — open the Assistant drawer.
 
