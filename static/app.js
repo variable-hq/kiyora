@@ -20,6 +20,8 @@ const state = {
     operations: new Map(),
     rememberedOperations: new Set(),
     busy: false,
+    pollTimer: null,
+    polling: false,
   },
   setupRepair: {
     plan: null,
@@ -482,7 +484,10 @@ function renderModelSetup() {
     row.appendChild(selector);
     const maintenance = document.createElement("div");
     maintenance.className = "row";
-    for (const action of ["verify", "repair"]) {
+    const maintenanceActions = variant.selectable
+      ? ["install", "verify", "repair"]
+      : ["verify"];
+    for (const action of maintenanceActions) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost small";
@@ -495,6 +500,22 @@ function renderModelSetup() {
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        if (
+          action === "install"
+          && variant.verdict === "exceeds_specs"
+          && !$("#model-over-spec")?.checked
+        ) {
+          state.modelManager.selected.clear();
+          state.modelManager.selected.add(variant.variant_id);
+          state.modelManager.selectionInitialized = true;
+          renderModelSetup();
+          updateModelConfirm();
+          modelError(
+            "This model exceeds detected specs. Tick “I understand this "
+            + "selection exceeds detected specs”, then click Install again.",
+          );
+          return;
+        }
         createModelOperation(variant, action);
       });
       maintenance.appendChild(button);
@@ -933,6 +954,12 @@ async function runSetupRepair() {
   }
 }
 
+function modelVariant(variantId) {
+  return (state.modelManager.catalog?.variants || []).find(
+    (item) => item.variant_id === variantId,
+  ) || null;
+}
+
 function renderModelOperations() {
   const box = $("#model-operation-list");
   if (!box) return;
@@ -953,11 +980,12 @@ function renderModelOperations() {
     head.append(title, stateLabel);
     const detail = document.createElement("p");
     detail.className = "tiny muted";
-    detail.textContent = operation.error?.message || (
-      operation.bytes_total
+    const progress = operation.action === "verify"
+      ? "Checking installed files…"
+      : operation.bytes_total
         ? `${formatBytes(operation.bytes_done)} / ${formatBytes(operation.bytes_total)}`
-        : "Waiting for I/O."
-    );
+        : "Waiting for I/O.";
+    detail.textContent = operation.error?.message || progress;
     const actions = document.createElement("div");
     actions.className = "row wrap";
     for (const action of operation.allowed_actions || []) {
@@ -976,7 +1004,9 @@ function renderModelOperations() {
       actions.appendChild(button);
     }
     if (operation.state === "ready") {
+      const variant = modelVariant(operation.variant_id);
       for (const action of ["verify", "repair"]) {
+        if (action === "repair" && variant && !variant.selectable) continue;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "ghost small";
@@ -1006,6 +1036,73 @@ function renderModelOperations() {
     actions.appendChild(refresh);
     card.append(head, detail, actions);
     box.appendChild(card);
+  }
+  syncModelOperationPolling();
+}
+
+const MODEL_ACTIVE_STATES = new Set([
+  "pending",
+  "downloading",
+  "verifying",
+  "running",
+]);
+
+function modelOperationsActive() {
+  return Array.from(state.modelManager.operations.values()).some(
+    (operation) => MODEL_ACTIVE_STATES.has(operation.state),
+  );
+}
+
+function stopModelOperationPolling() {
+  if (state.modelManager.pollTimer) {
+    clearInterval(state.modelManager.pollTimer);
+    state.modelManager.pollTimer = null;
+  }
+}
+
+function syncModelOperationPolling() {
+  if (!modelOperationsActive()) {
+    stopModelOperationPolling();
+    return;
+  }
+  if (!state.modelManager.pollTimer) {
+    state.modelManager.pollTimer = setInterval(pollModelOperations, 1200);
+  }
+}
+
+async function pollModelOperations() {
+  if (!modelOperationsActive()) {
+    stopModelOperationPolling();
+    return;
+  }
+  if (state.modelManager.polling) return;
+  state.modelManager.polling = true;
+  let profilesChanged = false;
+  try {
+    for (const [operationId, existing] of Array.from(
+      state.modelManager.operations.entries(),
+    )) {
+      if (!MODEL_ACTIVE_STATES.has(existing.state)) continue;
+      try {
+        const operation = await api(
+          existing?.kind === "llm_setup"
+            ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
+            : `/api/models/operations/${encodeURIComponent(operationId)}`,
+        );
+        state.modelManager.operations.set(operationId, operation);
+        if (operation.state === "ready") profilesChanged = true;
+      } catch (error) {
+        if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
+          state.modelManager.operations.delete(operationId);
+          state.modelManager.rememberedOperations.delete(operationId);
+          saveModelOperationIds();
+        }
+      }
+    }
+    if (profilesChanged) await loadProfiles();
+    renderModelOperations();
+  } finally {
+    state.modelManager.polling = false;
   }
 }
 
@@ -1063,7 +1160,7 @@ async function controlModelOperation(operationId, action) {
   }
 }
 
-async function createModelOperation(operation, action) {
+async function createModelOperation(operation, action, options = {}) {
   modelError("");
   try {
     const created = await api("/api/models/operations", {
@@ -1072,6 +1169,8 @@ async function createModelOperation(operation, action) {
         action,
         bundle_id: operation.bundle_id,
         variant_id: operation.variant_id,
+        override_exceeds_specs: action === "install"
+          && Boolean(options.overrideExceedsSpecs || $("#model-over-spec")?.checked),
       },
     });
     state.modelManager.operations.set(created.operation_id, created);

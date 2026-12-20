@@ -2065,6 +2065,21 @@ class ModelSetupCoordinator:
                     "The selected model folder is not safely available for setup.",
                     status_code=409,
                 ) from exc
+        if action == "repair":
+            repair_fit = self._sanitize_fit(
+                self._fit_for_use(
+                    inputs.hardware,
+                    selected_variant,
+                    allow_provisionable=False,
+                ),
+                fallback_allowed=True,
+            )
+            if repair_fit["verdict"] == "unsupported":
+                raise SetupModelError(
+                    "MODEL_UNSUPPORTED",
+                    "This model is unsupported on this machine and cannot be repaired.",
+                    status_code=409,
+                )
         if selected_bundle != bundle_id:
             raise SetupModelError(
                 "VARIANT_NOT_IN_BUNDLE",

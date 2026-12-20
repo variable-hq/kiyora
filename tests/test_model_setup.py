@@ -1096,6 +1096,45 @@ async def test_exact_maintenance_api_never_returns_fallback_variant(
     assert repair.json()["variant_id"] == "starter-image"
 
 
+@pytest.mark.asyncio
+async def test_repair_rejects_unsupported_variant_while_verify_remains_allowed(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    coordinator, _ = _coordinator(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        coordinator,
+        "_fit",
+        lambda facts, variant: {
+            "verdict": "unsupported",
+            "selected_variant_id": None,
+            "fallback_variant_ids": [],
+            "reasons": [{
+                "code": "platform_unsupported",
+                "blocking": True,
+                "message": "Unsupported platform.",
+            }],
+            "metrics": {},
+            "evaluated_variant_id": variant.id,
+        },
+    )
+
+    verify = await coordinator.operation(
+        "verify",
+        "starter",
+        "starter-image",
+    )
+    assert verify["action"] == "verify"
+    with pytest.raises(SetupModelError) as exc:
+        await coordinator.operation(
+            "repair",
+            "starter",
+            "starter-image",
+        )
+    assert exc.value.code == "MODEL_UNSUPPORTED"
+
+
 def test_standalone_install_api_respects_override_and_hard_block(
     temp_db_for_api,
     tmp_path,

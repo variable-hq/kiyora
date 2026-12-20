@@ -131,6 +131,14 @@ const apiData = {
       fit_label: "Exceeds detected specs",
       selectable: true,
       fit: { reasons: [] },
+    }, {
+      bundle_id: "starter",
+      variant_id: "starter-unsupported",
+      name: "Unsupported image",
+      verdict: "unsupported",
+      fit_label: "Unsupported",
+      selectable: false,
+      fit: { reasons: [] },
     }],
   },
 };
@@ -320,7 +328,8 @@ const context = {
   fetch,
   localStorage,
   navigator: {},
-  setInterval() {},
+  setInterval() { return 1; },
+  clearInterval() {},
   setTimeout,
   window: null,
 };
@@ -341,11 +350,25 @@ const harness = context.modelManagerHarness;
 async function main() {
   await harness.loadModels();
   assert.equal(harness.state.modelManager.selected.has("starter-image"), true);
-  assert.equal(bySelector("#model-manager-list").children.length, 2);
+  assert.equal(bySelector("#model-manager-list").children.length, 3);
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[0].children[1].children.map((button) => button.textContent),
+    ["Install", "Verify", "Repair"],
+  );
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[2].children[1].children.map((button) => button.textContent),
+    ["Verify"],
+  );
   assert.equal(
-    bySelector("#model-manager-list").children.every(
+    bySelector("#model-manager-list").children.slice(0, 2).every(
       (row) => row.children[0].children[0].disabled === false,
     ),
+    true,
+  );
+  assert.equal(
+    bySelector("#model-manager-list").children[2].children[0].children[0].disabled,
     true,
   );
   const firstCheckbox = bySelector("#model-manager-list")
@@ -367,9 +390,13 @@ async function main() {
   );
   assert.equal(bySelector("#btn-confirm-model-setup").disabled, false);
   assert.equal(
-    bySelector("#model-manager-list").children.every(
+    bySelector("#model-manager-list").children.slice(0, 2).every(
       (row) => row.children[0].children[0].disabled === false,
     ),
+    true,
+  );
+  assert.equal(
+    bySelector("#model-manager-list").children[2].children[0].children[0].disabled,
     true,
   );
   assert.match(
