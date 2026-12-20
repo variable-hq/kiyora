@@ -55,6 +55,7 @@ from . import (
     editor_inpaint,
     exports,
     media,
+    model_inventory,
     naming,
     notifiers,
     output_capabilities,
@@ -2834,11 +2835,57 @@ def _studio_project_brief(project: dict) -> dict:
     return brief
 
 
+def _inventory_profiles() -> list:
+    """Public profiles in registry order for the read-only model inventory."""
+    try:
+        return [
+            registry.profiles[item["id"]]
+            for item in registry.public_list()
+            if item.get("id") in registry.profiles
+        ]
+    except Exception as exc:
+        log.warning(
+            "models_inventory_profiles_failed error=%s",
+            exc.__class__.__name__,
+        )
+        return []
+
+
+def _recent_model_operations() -> list[dict]:
+    try:
+        return model_setup.recent_operations(limit=model_inventory.MAX_OPERATIONS)
+    except Exception as exc:
+        log.warning(
+            "models_inventory_operations_failed error=%s",
+            exc.__class__.__name__,
+        )
+        return []
+
+
+def _chat_models_block(max_files: int) -> dict:
+    """Build the bounded models block for Kira's chat snapshots."""
+    try:
+        inventory = model_inventory.build_inventory(
+            profiles=_inventory_profiles(),
+            models_root=config.MODELS_DIR,
+            operations=_recent_model_operations(),
+            max_files=max_files,
+        )
+        return model_inventory.chat_models_snapshot(inventory, max_files=max_files)
+    except Exception as exc:
+        log.warning(
+            "chat_models_snapshot_failed error=%s",
+            exc.__class__.__name__,
+        )
+        return model_inventory.empty_chat_models_snapshot(config.MODELS_DIR)
+
+
 def _write_chat_catalog() -> Path:
     """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "profiles": registry.public_list(),
+        "models": _chat_models_block(model_inventory.CHAT_CATALOG_MAX_FILES),
         "loras": lora_registry.public_list(),
         "recipes": _allowed_recipes(),
         "studio_templates": [
@@ -3198,6 +3245,10 @@ async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
         "services": stack_state["services"],
         "stack": {"on": stack_state["on"], "ready": stack_state["ready"]},
         "profiles": profiles,
+        "models": await asyncio.to_thread(
+            _chat_models_block,
+            model_inventory.CHAT_UI_MAX_FILES,
+        ),
         "recent_jobs": recent,
         "counts": counts,
         "settings": {
@@ -4638,6 +4689,87 @@ async def model_catalog_status(operation_id: str | None = None):
         return await model_setup.catalog_public(operation_id=operation_id)
     except SetupModelError as exc:
         raise _setup_model_error(exc) from exc
+
+
+@app.get("/api/models/inventory")
+async def models_inventory():
+    """Read-only inventory of configured and ComfyUI-reported model folders."""
+    detection = None
+    try:
+        managed = await model_setup._managed_process_owned()
+        detection = await asyncio.wait_for(
+            model_setup.runtime_manager.detect(managed_process_owned=managed),
+            timeout=2.0,
+        )
+    except Exception as exc:
+        log.warning(
+            "models_inventory_detection_failed error=%s",
+            exc.__class__.__name__,
+        )
+    reported = (
+        detection.model_folders
+        if detection is not None and getattr(detection, "reachable", False)
+        else {}
+    )
+    authority = (
+        getattr(detection, "filesystem_authority", "unknown")
+        if detection is not None
+        else "unknown"
+    )
+    return await asyncio.to_thread(
+        model_inventory.build_inventory,
+        profiles=_inventory_profiles(),
+        models_root=config.MODELS_DIR,
+        reported_folders=reported,
+        reported_authority=authority,
+        operations=_recent_model_operations(),
+    )
+
+
+@app.post("/api/models/open")
+async def open_models_folder(payload: dict | None = None):
+    """Open the configured models root or one known model folder."""
+    if payload is not None and not isinstance(payload, dict):
+        raise HTTPException(
+            400,
+            {"code": "INVALID_FOLDER", "message": "The request body must be an object."},
+        )
+    raw = payload.get("folder") if isinstance(payload, dict) else None
+    try:
+        folder = model_inventory.validate_folder_name(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            400,
+            {"code": "INVALID_FOLDER", "message": str(exc)},
+        ) from exc
+    root = config.MODELS_DIR
+    if not model_inventory.safe_is_dir(root):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "MODELS_ROOT_MISSING",
+                "message": "The configured models folder does not exist.",
+                "path": str(root),
+            },
+        )
+    requested_path = root / folder if folder else None
+    path = (
+        requested_path
+        if requested_path is not None and model_inventory.safe_is_dir(requested_path)
+        else root
+    )
+    _spawn_folder(path)
+    event(
+        "models_folder_opened",
+        path=str(path),
+        requested_path=str(requested_path) if requested_path else None,
+        folder=folder,
+    )
+    return {
+        "opened": True,
+        "path": str(path),
+        "requested_path": str(requested_path) if requested_path else None,
+    }
 
 
 @app.post("/api/models/operations")

@@ -709,6 +709,37 @@ class ModelDownloadService:
         with self._lock:
             return self._snapshot(self._get(operation_id))
 
+    def recent_operations(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Bounded read-only summary of active and recently failed model operations."""
+        maximum = max(1, min(int(limit), 10))
+        with self._lock:
+            operations = [
+                operation
+                for operation in self._operations.values()
+                if operation.state
+                in {"pending", "downloading", "verifying", "paused", "failed"}
+            ]
+            operations.sort(
+                key=lambda operation: (
+                    operation.updated_at,
+                    operation.operation_id,
+                ),
+                reverse=True,
+            )
+            result: list[dict[str, Any]] = []
+            for operation in operations[:maximum]:
+                error = operation.error
+                result.append({
+                    "operation_id": operation.operation_id,
+                    "kind": "model",
+                    "variant_id": operation.variant.id,
+                    "state": operation.state,
+                    "action": operation.action,
+                    "error_code": error.code if error else None,
+                    "error_message": error.message[:300] if error else None,
+                })
+            return result
+
     def verified_file_identities(
         self,
         operation_id: str,

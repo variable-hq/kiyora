@@ -67,7 +67,8 @@ environment, so Kira repairs services itself without a shell. `stop` and
 `stack.start()` runs `ensure-models.sh` when the model disk is missing, so a
 detached VHDX is re-attached before the health check.
 
-The plugin also registers the Studio/generation tools, fetched per turn from
+The plugin also registers the Studio/generation and model-onboarding tools,
+fetched per turn from
 `GET /api/chat/action/tools` (token-gated). They are defined once in
 `app/agent_tools.py`, shared with `kiyora mcp`, and run as `POST /api/chat/action`
 with `{op: "kiyora_<tool>", args: {...}}`, in-process over `httpx.ASGITransport`
@@ -75,6 +76,13 @@ so they hit the same public API. Kira's limits (`actions.KIRA_TOOL_SETTINGS`): n
 paid profiles, queue cap 8, waits capped at 120 s, `source="kira"`. Guide and Admin
 both get them; delete, settings, uploads and stack stop/restart are not tools. When
 adding a tool, add its name to `kira-guide.md` permissions (a test enforces it).
+
+Model onboarding is read-only and uses `kiyora_models_status`,
+`kiyora_model_requirements`, `kiyora_find_model_file` and
+`kiyora_reload_profiles`. They report the configured models root, reported
+folders, missing profile paths, near-misses and reload results; they never
+download weights, move or link files, write profiles or accept arbitrary paths.
+`kiyora_reload_profiles` is marked as a write so MCP read-only mode hides it.
 
 `kiyora ask` uses the same Guide agent and is therefore UI-only; `kiyora ask --admin`
 is the terminal path that can read the repo.
@@ -91,10 +99,13 @@ the personality; only capability and caution change.
 
 Three project skills load on demand: `prompt-craft` (styles, lighting, lens,
 profile patterns, Studio sequences and cast), `comfy-troubleshooting` (failures,
-OOM, LoRA mismatches) and `model-selection` (profiles, LoRAs, presets, recipes).
+OOM, LoRA mismatches) and `model-selection` (profiles, LoRAs, presets, recipes,
+missing/custom model files).
 `data/chat/catalog.json` is regenerated before each message with the full
-profile fields/defaults, LoRA catalogue, saved recipes, and the Studio templates
-plus a bounded summary of recent projects (stage, anchor, board counts, cast);
+profile fields/defaults, a bounded `models` inventory block (configured root,
+reported folders, missing profiles, warnings, files/near-misses and recent failed
+operations), LoRA catalogue, saved recipes, and the Studio templates plus a
+bounded summary of recent projects (stage, anchor, board counts, cast);
 `settings.studio_notes` is the owner's stable preference list.
 
 `docs/assistant-map.md` is a curated module/API/UI index loaded through
@@ -110,7 +121,8 @@ stored `prompt_enhance_engine` value is metadata only and does not choose a
 provider.
 
 Both agents receive live UI state from `data/chat/ui-state.json` (including
-`settings.nsfw_enabled`) and optional user-shared images: a screen capture, a
+`settings.nsfw_enabled` and a smaller bounded `models` inventory block) and
+optional user-shared images: a screen capture, a
 pasted image, or an attached JPEG/PNG/WebP file. Reusable prompts and commands
 are emitted in fenced code blocks; the drawer adds a **Copy** button that writes
 the exact text, preserving spacing and newlines. The snapshot also carries a

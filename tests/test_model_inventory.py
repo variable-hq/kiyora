@@ -1,0 +1,417 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from app import model_inventory
+
+
+def _profile(
+    profile_id: str,
+    requires: list[str] | None = None,
+    *,
+    name: str | None = None,
+    kind: str = "image",
+    enabled: bool = True,
+):
+    return SimpleNamespace(
+        id=profile_id,
+        name=name or profile_id,
+        kind=kind,
+        requires_models=list(requires or []),
+        enabled=enabled,
+    )
+
+
+def _snapshot_tree(root: Path) -> list[tuple[str, int]]:
+    if not root.exists():
+        return []
+    return sorted(
+        (str(path.relative_to(root)), path.stat().st_mtime_ns) for path in root.rglob("*")
+    )
+
+
+def test_inventory_reports_configured_root_files_and_references_without_writing(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "sdxl_fast.safetensors").write_bytes(b"fast")
+    (checkpoints / "foo.safetensors").write_bytes(b"orphan")
+    (root / "diffusion_models").mkdir()
+    (root / "diffusion_models" / "other.safetensors").write_bytes(b"other")
+    (root / "custom_folder").mkdir()
+    (root / "custom_folder" / "extra.safetensors").write_bytes(b"extra")
+
+    before = _snapshot_tree(root)
+    profiles = [
+        _profile("sdxl_fast", ["checkpoints/sdxl_fast.safetensors"]),
+        _profile(
+            "sdxl_photo",
+            ["checkpoints/juggernaut.safetensors"],
+            name="SDXL (Juggernaut)",
+        ),
+    ]
+    inventory = model_inventory.build_inventory(
+        profiles=profiles,
+        models_root=root,
+        generated_at="2026-12-21T12:00:00Z",
+    )
+
+    assert _snapshot_tree(root) == before
+    assert inventory["schema_version"] == 1
+    assert inventory["generated_at"] == "2026-12-21T12:00:00Z"
+    assert inventory["models_root"] == {
+        "path": str(root),
+        "exists": True,
+        "writable": True,
+        "source": "configured",
+    }
+    folders = {item["name"]: item for item in inventory["folders"]}
+    for name in model_inventory.KNOWN_FOLDERS:
+        assert name in folders
+    assert folders["checkpoints"]["exists"] is True
+    assert folders["checkpoints"]["file_count"] == 2
+    assert folders["checkpoints"]["authority"] == "verified_local"
+    assert folders["checkpoints"]["sources"] == ["configured"]
+    assert folders["custom_folder"]["exists"] is True
+    assert folders["custom_folder"]["file_count"] == 1
+    assert folders["vae"]["exists"] is False
+
+    profiles_by_id = {item["id"]: item for item in inventory["profiles"]}
+    assert profiles_by_id["sdxl_fast"]["available"] is True
+    assert profiles_by_id["sdxl_fast"]["missing_models"] == []
+    assert profiles_by_id["sdxl_photo"]["available"] is False
+    assert profiles_by_id["sdxl_photo"]["missing_models"] == ["checkpoints/juggernaut.safetensors"]
+
+    files = {item["relative_path"]: item for item in inventory["files"]}
+    fast = files["checkpoints/sdxl_fast.safetensors"]
+    assert fast["referenced_by"] == ["sdxl_fast"]
+    assert fast["orphan"] is False
+    assert fast["partial"] is False
+    assert fast["broken_symlink"] is False
+    assert fast["size_bytes"] == 4
+    assert isinstance(fast["mtime"], int)
+    assert fast["source"] == "configured"
+    assert files["checkpoints/foo.safetensors"]["orphan"] is True
+    assert files["custom_folder/extra.safetensors"]["folder"] == "custom_folder"
+
+    assert inventory["limits"] == {
+        "max_files": 2000,
+        "max_folders": 32,
+        "truncated": False,
+    }
+    assert inventory["warnings"] == []
+    assert inventory["operations"] == []
+
+
+def test_inventory_missing_root_and_unwritable_root(tmp_path, monkeypatch):
+    missing = tmp_path / "missing_models"
+    inventory = model_inventory.build_inventory(
+        profiles=[_profile("sdxl_fast", ["checkpoints/a.safetensors"])],
+        models_root=missing,
+    )
+    assert not missing.exists()
+    assert inventory["models_root"]["exists"] is False
+    assert inventory["models_root"]["writable"] is False
+    assert any(
+        warning["code"] == "models_root_missing" and warning["path"] == str(missing)
+        for warning in inventory["warnings"]
+    )
+    assert inventory["files"] == []
+    assert all(folder["exists"] is False for folder in inventory["folders"])
+    assert inventory["profiles"][0]["available"] is False
+
+    root = tmp_path / "models"
+    root.mkdir()
+    monkeypatch.setattr(model_inventory.os, "access", lambda path, mode: False)
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+    )
+    assert inventory["models_root"]["exists"] is True
+    assert inventory["models_root"]["writable"] is False
+    assert any(warning["code"] == "models_root_not_writable" for warning in inventory["warnings"])
+
+
+def test_inventory_reported_external_folder_is_read_only_context(tmp_path):
+    root = tmp_path / "models"
+    root.mkdir()
+    external = tmp_path / "external_models" / "checkpoints"
+    external.mkdir(parents=True)
+    (external / "external.safetensors").write_bytes(b"external")
+
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(external),)},
+        reported_authority="unknown",
+    )
+    folder = next(item for item in inventory["folders"] if item["path"] == str(external))
+    assert folder["name"] == "checkpoints"
+    assert folder["sources"] == ["reported"]
+    assert folder["authority"] == "unknown"
+    assert folder["exists"] is True
+    assert folder["file_count"] == 1
+    assert any(
+        warning["code"] == "reported_folder_unverified" and warning["path"] == str(external)
+        for warning in inventory["warnings"]
+    )
+    file = next(
+        item
+        for item in inventory["files"]
+        if item["relative_path"] == "checkpoints/external.safetensors"
+    )
+    assert file["source"] == "reported"
+    assert file["path"] == str(external / "external.safetensors")
+
+    verified = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(external),)},
+        reported_authority="verified_local",
+    )
+    verified_folder = next(item for item in verified["folders"] if item["path"] == str(external))
+    assert verified_folder["authority"] == "verified_local"
+    assert not any(
+        warning["code"] == "reported_folder_unverified" for warning in verified["warnings"]
+    )
+
+    merged = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(root / "checkpoints"),)},
+    )
+    configured = next(
+        item for item in merged["folders"] if item["path"] == str(root / "checkpoints")
+    )
+    assert configured["sources"] == ["configured", "reported"]
+    assert configured["authority"] == "verified_local"
+
+
+def test_inventory_handles_broken_symlinks_and_loops_without_failing(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "good.safetensors").write_bytes(b"good")
+    (checkpoints / "broken.safetensors").symlink_to("missing-target")
+    (checkpoints / "loop.safetensors").symlink_to("loop.safetensors")
+
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    files = {item["relative_path"]: item for item in inventory["files"]}
+    assert files["checkpoints/good.safetensors"]["broken_symlink"] is False
+    assert files["checkpoints/broken.safetensors"]["broken_symlink"] is True
+    assert files["checkpoints/loop.safetensors"]["broken_symlink"] is True
+    warning_paths = {
+        warning["path"] for warning in inventory["warnings"] if warning["code"] == "broken_symlink"
+    }
+    assert "checkpoints/broken.safetensors" in warning_paths
+    assert "checkpoints/loop.safetensors" in warning_paths
+
+
+def test_inventory_contains_permission_errors_per_entry(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    loras = root / "loras"
+    checkpoints.mkdir(parents=True)
+    loras.mkdir()
+    (checkpoints / "denied.safetensors").write_bytes(b"denied")
+    (loras / "visible.safetensors").write_bytes(b"visible")
+
+    real_scandir = model_inventory.os.scandir
+
+    def guarded_scandir(path):
+        if Path(path) == checkpoints:
+            raise PermissionError("denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(model_inventory.os, "scandir", guarded_scandir)
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    assert any(
+        warning["code"] == "folder_unavailable" and warning["path"] == str(checkpoints)
+        for warning in inventory["warnings"]
+    )
+    assert any(item["relative_path"] == "loras/visible.safetensors" for item in inventory["files"])
+
+    monkeypatch.setattr(model_inventory.os, "scandir", real_scandir)
+    real_lstat = model_inventory._safe_lstat
+
+    def guarded_lstat(path):
+        if Path(path).name == "denied.safetensors":
+            return None
+        return real_lstat(path)
+
+    monkeypatch.setattr(model_inventory, "_safe_lstat", guarded_lstat)
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    assert any(
+        warning["code"] == "folder_unavailable"
+        and warning["path"] == "checkpoints/denied.safetensors"
+        for warning in inventory["warnings"]
+    )
+    assert any(item["relative_path"] == "loras/visible.safetensors" for item in inventory["files"])
+
+
+def test_inventory_partial_and_slow_mount_warnings(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "foo.safetensors.part").write_bytes(b"partial")
+
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    partial = next(
+        item
+        for item in inventory["files"]
+        if item["relative_path"] == "checkpoints/foo.safetensors.part"
+    )
+    assert partial["partial"] is True
+    assert partial["orphan"] is True
+    assert any(
+        warning["code"] == "partial_file" and warning["path"] == "checkpoints/foo.safetensors.part"
+        for warning in inventory["warnings"]
+    )
+
+    slow_root = Path("/mnt/c/kiyora/models")
+    slow = model_inventory.build_inventory(profiles=[], models_root=slow_root)
+    assert any(
+        warning["code"] == "slow_mount" and warning["path"] == str(slow_root)
+        for warning in slow["warnings"]
+    )
+
+
+def test_inventory_near_misses_cover_wrong_folder_case_extension_and_similar_name(
+    tmp_path,
+):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    diffusion = root / "diffusion_models"
+    checkpoints.mkdir(parents=True)
+    diffusion.mkdir()
+    (diffusion / "juggernaut.safetensors").write_bytes(b"wrong folder")
+    (checkpoints / "casemodel.safetensors").write_bytes(b"case")
+    (checkpoints / "ext.ckpt").write_bytes(b"extension")
+    (checkpoints / "similar_model_v2.safetensors").write_bytes(b"similar")
+    (checkpoints / "used.safetensors").write_bytes(b"used")
+
+    profiles = [
+        _profile("wrong_folder", ["checkpoints/juggernaut.safetensors"]),
+        _profile("case", ["checkpoints/CaseModel.safetensors"]),
+        _profile("extension", ["checkpoints/ext.safetensors"]),
+        _profile("similar", ["checkpoints/similar_model.safetensors"]),
+        _profile("referenced", ["checkpoints/used.safetensors"]),
+    ]
+    inventory = model_inventory.build_inventory(profiles=profiles, models_root=root)
+    near = {(item["expected"], item["found"]): item for item in inventory["near_misses"]}
+    wrong = near[
+        (
+            "checkpoints/juggernaut.safetensors",
+            "diffusion_models/juggernaut.safetensors",
+        )
+    ]
+    assert wrong["reason"] == "wrong_folder"
+    assert "models/checkpoints/juggernaut.safetensors" in wrong["suggestion"]
+    case = near[
+        (
+            "checkpoints/CaseModel.safetensors",
+            "checkpoints/casemodel.safetensors",
+        )
+    ]
+    assert case["reason"] == "case_mismatch"
+    extension = near[("checkpoints/ext.safetensors", "checkpoints/ext.ckpt")]
+    assert extension["reason"] == "extension_mismatch"
+    similar = near[
+        (
+            "checkpoints/similar_model.safetensors",
+            "checkpoints/similar_model_v2.safetensors",
+        )
+    ]
+    assert similar["reason"] == "similar_name"
+    assert all(item["found"] != "checkpoints/used.safetensors" for item in inventory["near_misses"])
+
+
+def test_inventory_bounds_files_folders_and_near_misses(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    for index in range(5):
+        (checkpoints / f"model_{index}.safetensors").write_bytes(b"x")
+
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        max_files=2,
+        max_folders=2,
+    )
+    assert len(inventory["files"]) == 2
+    assert len(inventory["folders"]) == 2
+    assert inventory["limits"]["max_files"] == 2
+    assert inventory["limits"]["max_folders"] == 2
+    assert inventory["limits"]["truncated"] is True
+    assert any(warning["code"] == "inventory_truncated" for warning in inventory["warnings"])
+    assert any(folder["truncated"] for folder in inventory["folders"])
+
+    expected = [f"checkpoints/missing_{index}.safetensors" for index in range(20)]
+    files = [
+        {
+            "folder": f"folder_{index}",
+            "name": f"missing_{index % 20}.safetensors",
+            "relative_path": f"folder_{index}/missing_{index % 20}.safetensors",
+            "orphan": True,
+            "partial": False,
+            "broken_symlink": False,
+        }
+        for index in range(60)
+    ]
+    near = model_inventory._near_misses(expected, files, limit=50)
+    assert len(near) <= 50
+
+
+def test_chat_models_snapshot_is_bounded_and_compact(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    for index in range(4):
+        (checkpoints / f"m{index}.safetensors").write_bytes(b"x")
+    inventory = model_inventory.build_inventory(
+        profiles=[_profile("missing", ["checkpoints/nope.safetensors"])],
+        models_root=root,
+        operations=[
+            {
+                "operation_id": "op-1",
+                "kind": "model",
+                "variant_id": "starter-image",
+                "state": "failed",
+                "action": "install",
+                "error_code": "DESTINATION_CONFLICT",
+                "error_message": "conflict",
+                "hidden": "secret",
+            }
+        ],
+    )
+    snapshot = model_inventory.chat_models_snapshot(
+        inventory,
+        max_files=2,
+        max_warnings=1,
+        max_near_misses=1,
+    )
+    assert snapshot["models_root"] == {
+        "path": str(root),
+        "exists": True,
+        "writable": True,
+    }
+    assert snapshot["missing"] == [
+        {
+            "profile_id": "missing",
+            "paths": ["checkpoints/nope.safetensors"],
+        }
+    ]
+    assert len(snapshot["inventory"]["files"]) == 2
+    assert set(snapshot["inventory"]["files"][0]) == {
+        "relative_path",
+        "size_bytes",
+        "referenced_by",
+        "orphan",
+        "partial",
+    }
+    assert snapshot["inventory"]["truncated"] is True
+    assert snapshot["operations"][0]["operation_id"] == "op-1"
+    assert "hidden" not in snapshot["operations"][0]
+    assert len(snapshot["folders"]) <= 32
