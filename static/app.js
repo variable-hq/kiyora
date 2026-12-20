@@ -4393,6 +4393,24 @@ function assistantCapabilityLabels(capabilities) {
   return labels;
 }
 
+function chatModeCapabilityLabels(workspace) {
+  const values = state.chat.capabilities || {};
+  const labels = [];
+  if (values.chat_stream) labels.push("Chat");
+  if (values.rewrite) labels.push("Enhance");
+  if (values.vision) labels.push("Vision");
+  if (values.repository_tools && state.chat.admin) {
+    labels.push(workspace ? "Edit" : "Inspect");
+  }
+  return labels;
+}
+
+function chatModeSubText() {
+  const workspace = state.chat.admin && state.chat.workspace;
+  const labels = chatModeCapabilityLabels(workspace);
+  return labels.join(" · ") || "Limited";
+}
+
 function assistantSettingsPayload() {
   const provider = $("#assistant-provider").value;
   return {
@@ -6760,7 +6778,7 @@ function chatEmptyMarkup() {
   return `
     <div class="chat-empty" id="chat-empty">
       <p><strong>Ask ${name} about Kiyora.</strong></p>
-      <p class="tiny muted">Bring a prompt, a failed job, or a rough idea. I can see the live UI, diagnose the stack and start services. Admin adds read-only repo access; Workspace adds a throwaway clone for edits.</p>
+      <p class="tiny muted">Bring a prompt, a failed job, or a rough idea. I can see the live UI, diagnose the stack and start services.</p>
     </div>`;
 }
 
@@ -6935,7 +6953,10 @@ function updateChatMode() {
     ? "Workspace: land this branch with kiyora kira land <session>. The real repo, data and models stay read-only."
     : admin
       ? "Admin · read-only: repo, data and models are readable; writes fail. Guide sees the live UI and stack only."
-      : "Guide: live UI and stack only. Admin adds read-only repo access; Workspace edits a throwaway clone.";
+      : "Guide: live UI and stack only.";
+  if (state.chat.statusLoaded && state.chat.enabled) {
+    $("#chat-sub").textContent = chatModeSubText();
+  }
   localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
   // Until the user picks a model explicitly, follow the mode default.
   if (!localStorage.getItem(CHAT_MODEL_STORAGE) && state.chat.models.length) {
@@ -7166,9 +7187,7 @@ function applyChatStatus(info) {
   }
   updateChatMode();
   $("#chat-sub").textContent = info.available
-    ? `${state.chat.providerName} · ${assistantCapabilityLabels(
-        state.chat.capabilities,
-      ).join(", ") || "limited capabilities"}.`
+    ? chatModeSubText()
     : `${state.chat.providerName} unavailable. ${info.provider_configure || "Open Settings to configure it."}`;
   state.chat.jobSuggestions = Array.isArray(info.suggestions)
     ? info.suggestions
