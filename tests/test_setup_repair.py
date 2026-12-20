@@ -149,7 +149,15 @@ async def test_plan_offers_setup_for_incomplete_runtime_llm_and_models(tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_blocked_runtime_still_offers_local_qwen_setup(tmp_path):
+async def test_blocked_runtime_still_offers_local_qwen_setup(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        setup_repair.setup_guidance.platform,
+        "system",
+        lambda: "Darwin",
+    )
     runtime = {
         "ready": False,
         "blocked": True,
@@ -337,7 +345,11 @@ async def test_execute_runs_confirmed_run_setup_actions(tmp_path):
     }
     service, model_setup, _stack = _service(
         tmp_path,
-        _plan(runtime=runtime, llm=llm),
+        _plan(
+            runtime=runtime,
+            llm=llm,
+            recommended=["starter-image-sdxl-4step"],
+        ),
         preview_result=preview_result,
         confirm_result=confirm_result,
     )
@@ -348,7 +360,7 @@ async def test_execute_runs_confirmed_run_setup_actions(tmp_path):
     result = await service.execute(confirmed=True, plan_token=plan["token"])
 
     assert model_setup.preview_calls == [{
-        "variant_ids": None,
+        "variant_ids": ["starter-image-sdxl-4step"],
         "override_exceeds_specs": False,
     }]
     assert model_setup.confirm_calls == [{
@@ -363,6 +375,33 @@ async def test_execute_runs_confirmed_run_setup_actions(tmp_path):
         "model-op-1",
         "llm-op-1",
     ]
+
+
+@pytest.mark.asyncio
+async def test_execute_rejects_changed_variant_selection_with_same_issue_codes(
+    tmp_path,
+):
+    service, model_setup, _stack = _service(
+        tmp_path,
+        _plan(recommended=["starter-image-sdxl-4step"]),
+    )
+    plan = await service.plan()
+
+    model_setup._plan["recommended"] = ["starter-video-wan22-t2v-14b"]
+    changed = await service.plan()
+
+    assert [action["id"] for action in changed["actions"]] == [
+        action["id"] for action in plan["actions"]
+    ]
+    assert [issue["code"] for issue in changed["issues"]] == [
+        issue["code"] for issue in plan["issues"]
+    ]
+    assert changed["token"] != plan["token"]
+    with pytest.raises(SetupRepairError, match="changed") as exc:
+        await service.execute(confirmed=True, plan_token=plan["token"])
+    assert exc.value.code == "SETUP_REPAIR_PLAN_CHANGED"
+    assert model_setup.preview_calls == []
+    assert model_setup.confirm_calls == []
 
 
 @pytest.mark.asyncio
@@ -401,6 +440,58 @@ async def test_execute_runs_confirmed_llm_setup(tmp_path):
         "operation_id": "llm-op-2",
     }]
     assert "Local Qwen setup started" in result["summary"]
+
+
+@pytest.mark.asyncio
+async def test_execute_starts_non_mps_runtime_after_install(tmp_path):
+    runtime = {
+        "ready": False,
+        "blocked": False,
+        "install": True,
+        "state": "provisionable",
+        "actions": ["install_managed"],
+        "reasons": [],
+    }
+    service, model_setup, stack_manager = _service(
+        tmp_path,
+        _plan(runtime=runtime, recommended=[]),
+        preview_result={
+            "token": "preview-token",
+            "input_variant_ids": [],
+            "requested_variant_ids": [],
+            "override_exceeds_specs": False,
+        },
+        confirm_result={
+            "confirmed": True,
+            "runtime": {"action": "install", "status": "ready"},
+            "renderer": None,
+            "operations": [],
+            "llm": {"ready": True, "operation": None},
+        },
+    )
+    stack_manager._status = {
+        "services": {
+            "comfy": {"id": "comfy", "state": "stopped"},
+            "llm": {"id": "llm", "state": "running"},
+        },
+        "on": True,
+        "ready": False,
+        "summary": "partial",
+    }
+    plan = await service.plan()
+    action = plan["actions"][0]
+    assert action["id"] == "run_setup"
+    assert any("Install and start" in step for step in action["steps"])
+
+    result = await service.execute(confirmed=True, plan_token=plan["token"])
+
+    assert model_setup.preview_calls == [{
+        "variant_ids": None,
+        "override_exceeds_specs": False,
+    }]
+    assert stack_manager.start_calls == ["comfy"]
+    assert result["ok"] is True
+    assert "ComfyUI start requested (starting)" in result["summary"]
 
 
 @pytest.mark.asyncio
@@ -512,6 +603,69 @@ async def test_execute_reports_action_failure_and_continues(tmp_path):
     assert result["results"][0]["ok"] is False
 
 
+@pytest.mark.asyncio
+async def test_execute_reports_service_returned_failure_status(
+    tmp_path,
+    monkeypatch,
+):
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "action": "reuse_managed",
+        "actions": ["reuse_managed"],
+        "reasons": [],
+    }
+    llm = {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+    service, _model_setup, stack_manager = _service(
+        tmp_path,
+        _plan(runtime=runtime, llm=llm),
+    )
+    stack_manager._status = {
+        "services": {
+            "comfy": {"id": "comfy", "state": "stopped"},
+            "llm": {"id": "llm", "state": "running"},
+        },
+        "on": True,
+        "ready": False,
+        "summary": "partial",
+    }
+    monkeypatch.setitem(
+        setup_repair.stack.SERVICES,
+        "comfy",
+        dataclasses.replace(
+            setup_repair.stack.SERVICES["comfy"],
+            command=("comfy-start",),
+        ),
+    )
+    async def failed_start(service_id):
+        stack_manager.start_calls.append(service_id)
+        return {
+            "id": service_id,
+            "state": "error",
+            "detail": "process exited with code 1",
+        }
+
+    stack_manager.start = failed_start  # type: ignore[method-assign]
+    plan = await service.plan()
+    assert [action["id"] for action in plan["actions"]] == ["start_comfy"]
+
+    result = await service.execute(confirmed=True, plan_token=plan["token"])
+
+    assert result["ok"] is False
+    assert result["results"][0]["ok"] is False
+    assert "state: error" in result["results"][0]["message"]
+    assert "process exited with code 1" in result["results"][0]["message"]
+    assert "process exited with code 1" in result["summary"]
+
+
 def test_setup_repair_api_endpoints(temp_db_for_api, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -559,6 +713,17 @@ def test_setup_repair_api_endpoints(temp_db_for_api, tmp_path, monkeypatch):
             "/api/setup/repair",
             json={"confirmed": False, "plan_token": plan_response.json()["token"]},
         )
+        invalid_confirmations = [
+            client.post(
+                "/api/setup/repair",
+                json={
+                    "confirmed": value,
+                    "plan_token": plan_response.json()["token"],
+                },
+            )
+            for value in ("false", "true", 1, None, {}, [])
+        ]
+        assert stack_manager.start_calls == []
         stale = client.post(
             "/api/setup/repair",
             json={"confirmed": True, "plan_token": "stale"},
@@ -575,6 +740,9 @@ def test_setup_repair_api_endpoints(temp_db_for_api, tmp_path, monkeypatch):
     assert plan_response.json()["actions"][0]["id"] == "start_comfy"
     assert rejected.status_code == 409
     assert rejected.json()["detail"]["code"] == "CONFIRMATION_REQUIRED"
+    for response in invalid_confirmations:
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "CONFIRMATION_REQUIRED"
     assert stale.status_code == 409
     assert stale.json()["detail"]["code"] == "SETUP_REPAIR_PLAN_CHANGED"
     assert accepted.status_code == 200

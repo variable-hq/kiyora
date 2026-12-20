@@ -54,7 +54,8 @@ def _blocked_plan() -> dict:
     }
 
 
-def test_remediation_explains_missing_prerequisites():
+def test_remediation_explains_missing_prerequisites(monkeypatch):
+    monkeypatch.setattr(setup_guidance.platform, "system", lambda: "Darwin")
     python = {
         "code": "python_unavailable",
         "blocking": True,
@@ -88,7 +89,10 @@ def test_remediation_explains_missing_prerequisites():
         "required": 4096,
     })
     assert disk is not None
-    assert "4096 bytes" in disk
+    assert "1024 bytes available" in disk
+    assert "4096 bytes required" in disk
+    assert "managed ComfyUI runtime destination" in disk
+    assert "Free space at 1024" not in disk
 
 
 def test_remediation_adapts_to_platform_and_requested_version(monkeypatch):

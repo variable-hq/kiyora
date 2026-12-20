@@ -737,32 +737,49 @@ def _print_setup_plan(
 def _cmd_setup(args: argparse.Namespace) -> int:
     coordinator = _model_coordinator()
 
-    async def run() -> dict[str, Any]:
-        plan = await coordinator.preview(
-            variant_ids=args.variant or None,
-            override_exceeds_specs=args.override_exceeds_specs,
+    def blocked_error(plan: dict[str, Any]) -> CLIError:
+        blockers = setup_guidance.plan_blockers(plan)
+        if blockers:
+            first = (
+                blockers[0].get("message")
+                or blockers[0].get("code")
+                or "runtime or disk requirements"
+            )
+            extra = (
+                f" (+{len(blockers) - 1} more; see above)"
+                if len(blockers) > 1
+                else ""
+            )
+            return CLIError(f"Setup is blocked: {first}{extra}")
+        return CLIError(
+            "Setup is blocked: no compatible starter model was selected; "
+            "see above or run `kiyora setup --plan`."
         )
+
+    async def run() -> dict[str, Any]:
+        try:
+            plan = await coordinator.preview(
+                variant_ids=args.variant or None,
+                override_exceeds_specs=args.override_exceeds_specs,
+            )
+        except SetupModelError as exc:
+            if exc.code != "RENDERER_BLOCKED":
+                raise
+            plan = await coordinator.plan()
+            plan["requested_variant_ids"] = list(
+                args.variant
+                or plan.get("recommended")
+                or []
+            )
+            if args.plan:
+                return {"plan": plan}
+            _print_setup_plan(plan, stream=sys.stderr)
+            raise blocked_error(plan) from exc
         if args.plan:
             return {"plan": plan}
         if plan["blocked"]:
-            blockers = setup_guidance.plan_blockers(plan)
             _print_setup_plan(plan, stream=sys.stderr)
-            if blockers:
-                first = (
-                    blockers[0].get("message")
-                    or blockers[0].get("code")
-                    or "runtime or disk requirements"
-                )
-                extra = (
-                    f" (+{len(blockers) - 1} more; see above)"
-                    if len(blockers) > 1
-                    else ""
-                )
-                raise CLIError(f"Setup is blocked: {first}{extra}")
-            raise CLIError(
-                "Setup is blocked: no compatible starter model was selected; "
-                "see above or run `kiyora setup --plan`."
-            )
+            raise blocked_error(plan)
         if not args.yes and not sys.stdin.isatty():
             raise CLIError(
                 "Setup requires one confirmation; rerun interactively or pass --yes"

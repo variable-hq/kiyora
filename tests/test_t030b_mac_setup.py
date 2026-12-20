@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app import config, model_downloads, stack
+from app import cli, config, model_downloads, stack
 from app.comfy_runtime import (
     MACOS_MPS_RUNTIME_SPEC,
     RuntimeDetection,
@@ -1853,6 +1853,33 @@ def test_cli_setup_plan_names_exact_managed_action():
     assert "Local Qwen: managed provision + start" in text
     assert "Local Qwen transfer: 123 bytes; disk: 456 bytes" in text
     assert f"Selected: {MAC_VARIANT}" in text
+
+
+def test_cli_setup_preserves_selected_renderer_blocker_guidance(
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    coordinator, _runtime, _transfer, _updates = _coordinator(
+        tmp_path,
+        action=None,
+        installed=False,
+        running=True,
+        external=True,
+    )
+    monkeypatch.setattr(cli, "_model_coordinator", lambda: coordinator)
+
+    assert cli.main(["setup", "--variant", MAC_VARIANT, "--plan"]) == 0
+    planned = capsys.readouterr()
+    assert "mps_external_runtime_unverified" in planned.out
+    assert "Stop the unverified renderer" in planned.out
+    assert f"Selected: {MAC_VARIANT}" in planned.out
+
+    assert cli.main(["setup", "--variant", MAC_VARIANT, "--yes"]) == 1
+    blocked = capsys.readouterr()
+    assert "mps_external_runtime_unverified" in blocked.err
+    assert "Stop the unverified renderer" in blocked.err
+    assert "Setup is blocked:" in blocked.err
 
 
 @pytest.mark.asyncio

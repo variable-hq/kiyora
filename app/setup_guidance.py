@@ -102,9 +102,12 @@ def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
     if code == "git_unavailable":
         return "Install git and make sure it is on PATH."
     if code == "insufficient_runtime_disk":
-        target = format_value(detected) if detected is not None else "the managed runtime destination"
-        needed = format_value(required) if required is not None else "the required"
-        return f"Free space at {target} so at least {needed} bytes are available."
+        available = format_value(detected) if detected is not None else "unknown"
+        needed = format_value(required) if required is not None else "required"
+        return (
+            "Free space at the managed ComfyUI runtime destination: "
+            f"{available} bytes available, at least {needed} bytes required."
+        )
     if code in {"runtime_destination_unavailable", "runtime_destination_not_writable"}:
         target = format_value(detected) if detected is not None else "the managed runtime directory"
         return f"Ensure the parent directory of {target} exists and is writable."

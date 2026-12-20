@@ -141,11 +141,69 @@ class SetupRepairService:
         }
 
     @staticmethod
-    def _token(plan: dict[str, Any]) -> str:
+    def _token(plan: dict[str, Any], setup_plan: dict[str, Any]) -> str:
+        runtime = setup_plan.get("runtime")
+        runtime = runtime if isinstance(runtime, dict) else {}
+        llm = setup_plan.get("llm")
+        llm = llm if isinstance(llm, dict) else None
+        runtime_keys = (
+            "ready",
+            "blocked",
+            "install",
+            "state",
+            "action",
+            "actions",
+            "completion_ready",
+            "runtime_id",
+            "contract",
+            "kind",
+        )
+        llm_keys = (
+            "ready",
+            "blocked",
+            "state",
+            "action",
+            "actions",
+            "partial",
+            "runtime_id",
+            "contract",
+            "kind",
+            "completion_ready",
+        )
         payload = {
-            "actions": [action["id"] for action in plan["actions"]],
-            "issues": [issue["code"] for issue in plan["issues"]],
+            "actions": [
+                {
+                    "id": action.get("id"),
+                    "kind": action.get("kind"),
+                    "service": action.get("service"),
+                    "title": action.get("title"),
+                    "steps": list(action.get("steps") or []),
+                }
+                for action in plan.get("actions") or []
+            ],
+            "issues": [
+                {
+                    "code": issue.get("code"),
+                    "variant_id": issue.get("variant_id"),
+                    "details": list(issue.get("details") or []),
+                    "severity": issue.get("severity"),
+                    "fixable": issue.get("fixable"),
+                }
+                for issue in plan.get("issues") or []
+            ],
             "blocked": bool(plan.get("blocked")),
+            "variant_ids": [
+                str(item) for item in plan.get("variant_ids") or []
+            ],
+            "recommended": [
+                str(item) for item in setup_plan.get("recommended") or []
+            ],
+            "runtime": {key: runtime.get(key) for key in runtime_keys},
+            "llm": (
+                {key: llm.get(key) for key in llm_keys}
+                if llm is not None
+                else None
+            ),
         }
         return hashlib.sha256(
             json.dumps(
@@ -436,10 +494,13 @@ class SetupRepairService:
             "blocked": plan_blocked,
             "summary": summary,
             "confirm_label": "Run repair" if label == "Repair" else "Run setup",
+            "variant_ids": [
+                str(item) for item in setup_plan.get("recommended") or []
+            ],
             "issues": issues,
             "actions": actions,
         }
-        plan["token"] = self._token(plan)
+        plan["token"] = self._token(plan, setup_plan)
         return plan
 
     async def execute(
@@ -468,7 +529,7 @@ class SetupRepairService:
         results: list[dict[str, Any]] = []
         for action in actions:
             try:
-                outcome = await self._execute_action(action)
+                outcome = await self._execute_action(action, plan=plan)
                 results.append({
                     "id": action["id"],
                     "title": action["title"],
@@ -516,21 +577,50 @@ class SetupRepairService:
             "plan": refreshed,
         }
 
+    async def _start_service(self, service_id: str) -> dict[str, Any]:
+        status = await self.stack_manager.start(service_id)
+        service = stack.SERVICES.get(service_id)
+        label = service.label if service is not None else service_id
+        payload = status if isinstance(status, dict) else {}
+        state = str(payload.get("state") or "unknown")
+        if state not in {"running", "starting"}:
+            detail = payload.get("detail") or payload.get("message")
+            message = f"{label} did not start (state: {state})"
+            if detail:
+                message += f": {detail}"
+            raise SetupRepairError(
+                "SERVICE_START_FAILED",
+                message,
+                status_code=409,
+            )
+        return {"label": label, "state": state}
+
     async def _execute_action(
         self,
         action: dict[str, Any],
+        *,
+        plan: dict[str, Any],
     ) -> dict[str, Any]:
         action_id = str(action.get("id") or "")
         if action_id == "run_setup":
+            reviewed_ids = [
+                str(item) for item in plan.get("variant_ids") or []
+            ]
             preview = await self.model_setup.preview(
-                variant_ids=None,
+                variant_ids=reviewed_ids or None,
                 override_exceeds_specs=False,
             )
-            selected = (
-                preview.get("input_variant_ids")
-                or preview.get("requested_variant_ids")
-                or None
+            selected = preview.get("input_variant_ids") or preview.get(
+                "requested_variant_ids"
             )
+            resolved = [str(item) for item in selected or []]
+            if reviewed_ids and resolved and resolved != reviewed_ids:
+                raise SetupRepairError(
+                    "SETUP_REPAIR_PLAN_CHANGED",
+                    "The selected models changed after preview; review the "
+                    "setup plan again.",
+                )
+            selected = resolved or reviewed_ids or None
             result = await self.model_setup.confirm(
                 variant_ids=list(selected) if selected else None,
                 override_exceeds_specs=bool(
@@ -571,6 +661,11 @@ class SetupRepairService:
                     "ComfyUI runtime action "
                     + str(renderer_action).replace("_", " ")
                 )
+            if not renderer and result.get("runtime"):
+                started = await self._start_service("comfy")
+                parts.append(
+                    f"ComfyUI start requested ({started['state']})"
+                )
             model_operations = sum(
                 1 for item in operations if item["kind"] == "model"
             )
@@ -609,15 +704,11 @@ class SetupRepairService:
                 action.get("service")
                 or ("comfy" if action_id == "start_comfy" else "llm")
             )
-            status = await self.stack_manager.start(service_id)
-            service = stack.SERVICES.get(service_id)
-            label = service.label if service is not None else service_id
-            state = str((status or {}).get("state") or "starting")
-            if state in {"running", "starting"}:
-                message = f"{label} is {state}."
-            else:
-                message = f"{label} start requested ({state})."
-            return {"message": message, "operations": []}
+            started = await self._start_service(service_id)
+            return {
+                "message": f"{started['label']} is {started['state']}.",
+                "operations": [],
+            }
         raise SetupRepairError(
             "UNKNOWN_REPAIR_ACTION",
             f"Unsupported setup action: {action_id}",

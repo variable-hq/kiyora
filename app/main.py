@@ -4577,9 +4577,20 @@ async def setup_repair_plan():
 
 @app.post("/api/setup/repair")
 async def setup_repair_execute(payload: dict):
+    if payload.get("confirmed") is not True:
+        raise HTTPException(
+            409,
+            {
+                "code": "CONFIRMATION_REQUIRED",
+                "message": (
+                    "Review and confirm the setup or repair plan before "
+                    "running it."
+                ),
+            },
+        )
     try:
         result = await setup_repair.execute(
-            confirmed=bool(payload.get("confirmed")),
+            confirmed=payload.get("confirmed"),
             plan_token=str(payload.get("plan_token") or "") or None,
         )
     except SetupRepairError as exc:
