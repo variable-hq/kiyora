@@ -18,7 +18,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -4688,17 +4688,42 @@ async def update_settings(data: SettingsUpdate):
     return settings_public()
 
 
-@app.get("/api/docs")
-async def docs():
-    """README text plus runtime paths for the Docs panel."""
-    readme_path = config.ASSETS_DIR / "README.md"
+def _doc_file(name: str | None) -> Path | None:
+    """Resolve a handbook page: the README or a Markdown file under docs/."""
+    if not name or name == "README.md":
+        return config.ASSETS_DIR / "README.md"
+    parts = PurePosixPath(name).parts
+    if (
+        len(parts) < 2
+        or parts[0] != "docs"
+        or ".." in parts
+        or "\\" in name
+        or not name.endswith(".md")
+    ):
+        return None
+    root = (config.ASSETS_DIR / "docs").resolve()
+    path = (config.ASSETS_DIR / PurePosixPath(*parts)).resolve()
     try:
-        readme = readme_path.read_text(encoding="utf-8")
+        path.relative_to(root)
+    except ValueError:
+        return None
+    return path
+
+
+@app.get("/api/docs")
+async def docs(doc: str | None = None):
+    """The README (or another shipped guide) plus runtime paths for the Docs panel."""
+    path = _doc_file(doc)
+    if path is None or (doc and not path.is_file()):
+        raise HTTPException(404, "Unknown document")
+    try:
+        text = path.read_text(encoding="utf-8")
     except OSError:
-        readme = "# Kiyora\n\nThe README is not available in this checkout."
+        text = "# Kiyora\n\nThe README is not available in this checkout."
     return {
-        "readme": readme,
-        "source": str(readme_path),
+        "doc": doc or "README.md",
+        "readme": text,
+        "source": str(path),
         "paths": paths_public(),
     }
 

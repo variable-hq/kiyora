@@ -11,6 +11,9 @@ from urllib.parse import urlparse
 from . import config
 
 MANIFEST_VERSION = 1
+# The one plugin contract: a module-level `API_VERSION = 1` and a synchronous
+# `register(api)` that adds routes to `api.router`.
+PLUGIN_API_VERSION = 1
 _ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _MANIFEST_KEYS = {
     "schema_version",
@@ -46,6 +49,9 @@ class Overlay:
     models: Path | None
     backends: Path | None
     plugin: Path | None = None
+    # Declaration problems are reported by the doctor and the plugin loader per
+    # overlay; they must not stop data overlays from loading.
+    plugin_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,10 +160,15 @@ def load_overlay(root: str | Path) -> Overlay:
             raise _fail(manifest, f"{resource} path must be a directory")
         paths[resource] = path
     plugin: Path | None = None
+    plugin_error: str | None = None
     if data.get("plugin") is not None:
-        plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
-        if plugin.suffix != ".py" or not plugin.is_file():
-            raise _fail(manifest, "plugin must name an existing .py file")
+        try:
+            plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
+        except OverlayError as exc:
+            plugin_error = str(exc)
+        else:
+            if plugin.suffix != ".py" or not plugin.is_file():
+                plugin_error = f"{manifest}: plugin must name an existing .py file"
     return Overlay(
         id=overlay_id,
         name=name,
@@ -165,6 +176,7 @@ def load_overlay(root: str | Path) -> Overlay:
         requires_core=None if required is None else str(required).strip(),
         root=overlay_root,
         plugin=plugin,
+        plugin_error=plugin_error,
         **paths,
     )
 
@@ -376,29 +388,51 @@ def validate_resource(plan: OverlayPlan, resource: str) -> None:
 
 
 def validate_plugin(overlay: Overlay) -> None:
-    """Check a plugin's shape from its source; the doctor never imports it."""
+    """Check a plugin's declaration and shape from its source.
+
+    The doctor never imports the plugin, so it can only verify what the source says:
+    a literal `API_VERSION` matching this core and a synchronous top-level
+    `register(api)`. Anything else is rejected by the loader at startup.
+    """
+    if overlay.plugin_error:
+        raise OverlayError(overlay.plugin_error)
     if overlay.plugin is None:
         return
     try:
         tree = ast.parse(overlay.plugin.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError) as exc:
         raise _fail(overlay.plugin, f"plugin cannot be parsed: {exc}") from exc
-    names = {
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-    }
-    if "register" not in names:
-        raise _fail(overlay.plugin, "plugin must define register(api)")
-    assigned = {
-        target.id
+    versions = [
+        node.value
         for node in tree.body
         if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
-    if "API_VERSION" not in assigned:
+        and any(isinstance(t, ast.Name) and t.id == "API_VERSION" for t in node.targets)
+    ]
+    if not versions:
         raise _fail(overlay.plugin, "plugin must set API_VERSION")
+    last = versions[-1]
+    if not (
+        isinstance(last, ast.Constant)
+        and type(last.value) is int
+        and last.value == PLUGIN_API_VERSION
+    ):
+        raise _fail(
+            overlay.plugin,
+            f"plugin API_VERSION must be the integer literal {PLUGIN_API_VERSION}",
+        )
+    register = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "register"
+    ]
+    if not register:
+        raise _fail(overlay.plugin, "plugin must define register(api)")
+    node = register[-1]
+    if isinstance(node, ast.AsyncFunctionDef):
+        raise _fail(overlay.plugin, "plugin register(api) must be a synchronous function")
+    args = node.args
+    if len(args.posonlyargs) + len(args.args) != 1:
+        raise _fail(overlay.plugin, "plugin register must take exactly one argument, api")
 
 
 def validate_plan(plan: OverlayPlan | None = None) -> dict[str, Any]:

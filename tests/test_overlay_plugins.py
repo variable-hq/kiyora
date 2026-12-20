@@ -67,21 +67,68 @@ def test_opted_in_plugin_serves_routes_and_a_broken_one_is_isolated(tmp_path, mo
 
 
 @pytest.mark.parametrize("plugin", ["../plugin.py", "plugin.txt", "missing.py"])
-def test_manifest_rejects_unsafe_or_missing_plugin_paths(tmp_path, plugin):
-    root = _overlay(tmp_path / "o", "o", GOOD, plugin=plugin)
-    (root / "plugin.txt").write_text("x", encoding="utf-8")
+def test_bad_plugin_declaration_never_blocks_the_overlay_or_the_server(
+    tmp_path, monkeypatch, plugin
+):
+    bad = _overlay(tmp_path / "bad", "bad", GOOD, plugin=plugin)
+    (bad / "plugin.txt").write_text("x", encoding="utf-8")
+    good = _overlay(tmp_path / "good", "good", GOOD)
 
+    plan = overlays.load_plan((bad, good))
+    assert plan.overlays[0].plugin_error
     with pytest.raises(overlays.OverlayError):
-        overlays.load_overlay(root)
+        overlays.validate_plugin(plan.overlays[0])
+
+    app, report = _mount(monkeypatch, [bad, good], allowed=False)
+    assert report == [
+        {"overlay": "bad", "state": "disabled"},
+        {"overlay": "good", "state": "disabled"},
+    ]
+    app, report = _mount(monkeypatch, [bad, good], allowed=True)
+    assert [item["state"] for item in report] == ["failed", "loaded"]
+    assert TestClient(app).get("/api/plugins/good/ping").json() == {"overlay": "good"}
 
 
-@pytest.mark.parametrize("source", ["API_VERSION = 1\n", "def register(api):\n    pass\n"])
-def test_validation_checks_plugin_shape_without_running_it(tmp_path, source):
+LIFESPAN = """\
+API_VERSION = 1
+
+
+def register(api):
+    def boom():
+        raise RuntimeError("startup")
+
+    api.router.on_startup.append(boom)
+"""
+ASYNC_REGISTER = "API_VERSION = 1\n\n\nasync def register(api):\n    pass\n"
+
+
+def test_plugins_cannot_attach_lifecycle_hooks_or_async_registration(tmp_path, monkeypatch):
+    hook = _overlay(tmp_path / "hook", "hook", LIFESPAN)
+    asynchronous = _overlay(tmp_path / "asyn", "asyn", ASYNC_REGISTER)
+
+    app, report = _mount(monkeypatch, [hook, asynchronous], allowed=True)
+
+    assert [item["state"] for item in report] == ["failed", "failed"]
+    with TestClient(app) as client:  # a startup hook would raise here
+        assert client.get("/api/plugins/hook/ping").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "API_VERSION = 1\n",
+        "def register(api):\n    pass\n",
+        "API_VERSION = 9\ndef register(api):\n    pass\n",
+        "API_VERSION = '1'\ndef register(api):\n    pass\n",
+        "API_VERSION = 1\nasync def register(api):\n    pass\n",
+        "API_VERSION = 1\ndef register():\n    pass\n",
+    ],
+)
+def test_validation_rejects_what_the_loader_would_reject_without_running_it(tmp_path, source):
     root = _overlay(tmp_path / "o", "o", source + "\nraise SystemExit('executed')\n")
-    overlay = overlays.load_overlay(root)
 
-    with pytest.raises(overlays.OverlayError, match="plugin must"):
-        overlays.validate_plugin(overlay)
+    with pytest.raises(overlays.OverlayError, match="plugin"):
+        overlays.validate_plugin(overlays.load_overlay(root))
 
     overlays.validate_plugin(overlays.load_overlay(_overlay(tmp_path / "ok", "ok", GOOD)))
     assert not (tmp_path / "ok" / "imported").exists()

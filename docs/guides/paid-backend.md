@@ -161,18 +161,20 @@ and `/view` download path at zero cost; disable it once `paid-gpu` is live. The
 paid route logs `paid_reserved`, `paid_settled`, `paid_refused`,
 `remote_*` and `backend_probe` events to the resolved state log directory.
 
-Select it under **Run on** in the composer after switching the header to
-**Paid**. Paid runs ask for confirmation with the estimate; turn that off with
+Pick a Paid profile (gold coin chip) in the composer. **Run on** appears only
+when more than one backend can serve the selected profile; choose the backend
+there. Paid runs ask for confirmation with the estimate; turn that off with
 **Ask before each paid run** in Settings → Paid.
 
 ### Budget
 
-**Settings → Paid** is global and visible in both scopes. It defaults to a
+**Settings → Paid** is global. It defaults to a
 **$10 monthly pool** and a **$1 per-job cap**, lists each paid backend with a
 health dot and a **Test** button (ComfyUI version, GPU, VRAM, latency), shows
 the last five ledger rows with links to their jobs, and holds the **Ask before
-each paid run** toggle. The toggle is a UI preference: API callers and Kira's
-typed retry are still bounded by the cap and pool, but do not show a dialog.
+each paid run** toggle. The toggle is a UI preference: API callers are still bounded by the cap and pool,
+but do not show a dialog. Kira's typed tools, including retry, run Local-only and
+cannot enqueue Paid jobs.
 The worker:
 
 1. reserves the estimate before queueing,

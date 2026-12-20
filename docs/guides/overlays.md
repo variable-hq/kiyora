@@ -48,10 +48,43 @@ Merge units are stable IDs:
 Entries marked `rating: nsfw` remain disabled by default. An explicit advanced
 server-side opt-in can admit only caller-supplied overlay entries; core and
 environment-selected entries never become rated by that switch, and setup never
-offers them. T009 never executes plugins; a plugin field
-is rejected as an unknown manifest key. Invalid JSON, IDs, versions, paths,
+offers them. Invalid JSON, IDs, versions, paths,
 explicit ratings, missing files and repository shape fail
 `kiyora doctor --overlay`. Omitted ratings default to `public`.
+
+## Plugins (opt-in)
+
+A manifest may add an optional `"plugin": "plugin.py"`, a safe relative path to a
+Python file inside the overlay root. Plugins are off by default. They load only when
+`allow_overlay_plugins = true` under `[security]` in `kiyora.toml`, or
+`KIYORA_ALLOW_OVERLAY_PLUGINS=1`, is set.
+
+**Enabling plugins runs the overlay's Python code inside the Kiyora process with its
+full permissions.** It is not inside Kira's chat sandbox. Enable it only for overlays
+you wrote or fully trust.
+
+The contract has one version:
+
+```python
+API_VERSION = 1            # must be the integer literal 1
+
+
+def register(api):         # synchronous, exactly one argument
+    @api.router.get("/ping")
+    async def ping():
+        return {"overlay": api.overlay_id}
+```
+
+- `api.router` serves under `/api/plugins/<overlay-id>/` behind the same UI token as
+  the rest of the API. Plugins register routes only: lifecycle hooks (`on_startup`,
+  `on_shutdown`, a custom lifespan) and an `async def register` are rejected.
+- A plugin that fails to import or register is logged (`overlay_plugin_failed`) and
+  skipped. It never stops Kiyora or the other overlays, and a bad `plugin` declaration
+  only affects that overlay's plugin, not its data.
+- `kiyora doctor --overlay` does not import the plugin. It parses the source and
+  checks the path, a literal `API_VERSION = 1` and a synchronous
+  `register(api)` with one argument, and lists each plugin with whether it is enabled.
+  Anything it cannot see statically, such as lifecycle hooks, is rejected at startup.
 
 `kiyora doctor` alone continues to report package health. Add `--overlay` to
 validate all configured overlay roots and their content. The command performs no

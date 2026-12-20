@@ -710,3 +710,10 @@ def test_packaged_guide_links_only_point_at_shipped_files():
                 continue
             resolved = posixpath.normpath(posixpath.join(Path(doc).parent.as_posix(), target))
             assert shipped(resolved, sdist), f"{doc} links to unpackaged {target}"
+
+    # The README is what the in-app Docs panel opens; every guide it links must ship.
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    for target in link.findall(readme):
+        if target.startswith("docs/"):
+            assert shipped(target, sdist), f"README.md links to unpackaged {target}"
+            assert (repo / target).is_file(), f"README.md links to a missing {target}"

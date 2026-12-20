@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -10,7 +11,7 @@ from fastapi import APIRouter, FastAPI
 from . import config, overlays
 from .logging_setup import event
 
-API_VERSION = 1
+API_VERSION = overlays.PLUGIN_API_VERSION
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ def mount(app: FastAPI) -> list[dict[str, Any]]:
         return []
     report: list[dict[str, Any]] = []
     for overlay in plan.overlays:
-        if overlay.plugin is None:
+        if overlay.plugin is None and overlay.plugin_error is None:
             continue
         entry = {"overlay": overlay.id, "state": "disabled"}
         report.append(entry)
@@ -43,6 +44,8 @@ def mount(app: FastAPI) -> list[dict[str, Any]]:
             event("overlay_plugin_disabled", overlay=overlay.id)
             continue
         try:
+            if overlay.plugin_error:
+                raise ImportError(overlay.plugin_error)
             _load(app, overlay)
             entry["state"] = "loaded"
             event("overlay_plugin_loaded", overlay=overlay.id)
@@ -69,10 +72,22 @@ def _load(app: FastAPI, overlay: overlays.Overlay) -> None:
         if declared != API_VERSION:
             raise ValueError(f"plugin API_VERSION {declared!r} is not {API_VERSION}")
         register = getattr(module, "register", None)
-        if not callable(register):
-            raise ValueError("plugin must define register(api)")
+        if not callable(register) or inspect.iscoroutinefunction(register):
+            raise ValueError("plugin must define a synchronous register(api)")
         router = APIRouter(prefix=f"/api/plugins/{overlay.id}")
-        register(PluginAPI(overlay.id, API_VERSION, router))
+        outcome = register(PluginAPI(overlay.id, API_VERSION, router))
+        if inspect.isawaitable(outcome):
+            if inspect.iscoroutine(outcome):
+                outcome.close()
+            raise ValueError("register(api) must not be asynchronous")
+        # Including a router would also attach its lifespan to the app, where a
+        # startup error would stop Kiyora; the contract is route registration only.
+        if (
+            router.on_startup
+            or router.on_shutdown
+            or not isinstance(router.lifespan_context, type(APIRouter().lifespan_context))
+        ):
+            raise ValueError("plugins may register routes only, not lifecycle hooks")
         app.include_router(router)
     except Exception:
         sys.modules.pop(name, None)

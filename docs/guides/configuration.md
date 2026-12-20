@@ -83,6 +83,7 @@ admin = true
 [security]
 webhook_secret = "replace-me"
 allow_private_callbacks = false
+allow_overlay_plugins = false   # true runs overlay Python in this process
 ```
 
 ## Settings reference
@@ -130,6 +131,7 @@ variables below; a repository `.env` is not loaded implicitly.
 | `KIYORA_PUBLIC_URL` | *(empty)* | absolute media URLs for callbacks |
 | `KIYORA_WEBHOOK_SECRET` | *(empty)* | HMAC signing secret |
 | `KIYORA_ALLOW_PRIVATE_CALLBACKS` | `1` | allow private-address callbacks |
+| `KIYORA_ALLOW_OVERLAY_PLUGINS` | `0` | run overlay plugins (`[security].allow_overlay_plugins`); trusted Python, outside the Kira sandbox |
 | `TELEGRAM_BOT_TOKEN` | *(empty)* | bot token |
 | `TELEGRAM_CHAT_ID` | *(empty)* | target chat |
 | `KIYORA_TELEGRAM_INBOUND` | `0` | enable inbound polling |

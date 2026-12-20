@@ -5471,6 +5471,22 @@ function docsSlug(text) {
     .replace(/\s+/g, "-");
 }
 
+// The page being rendered; relative guide links resolve against its folder.
+let docsBase = "README.md";
+
+function resolveDocsLink(href) {
+  const [file, anchor = ""] = href.split("#");
+  if (!/\.md$/.test(file) || /^[a-z]+:/i.test(file) || file.startsWith("/")) return null;
+  const parts = docsBase.split("/").slice(0, -1);
+  for (const part of file.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const target = parts.join("/");
+  if (target !== "README.md" && !target.startsWith("docs/")) return null;
+  return { target, anchor };
+}
+
 function renderDocsInline(text) {
   let html = String(text);
   html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -5480,6 +5496,10 @@ function renderDocsInline(text) {
       return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     }
     if (href.startsWith("#")) return `<a href="${href}">${label}</a>`;
+    const page = resolveDocsLink(href);
+    if (page) {
+      return `<a href="#" data-doc="${page.target}" data-anchor="${page.anchor}">${label}</a>`;
+    }
     return label;
   });
   html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
@@ -5500,11 +5520,12 @@ function renderDocsMarkdown(text) {
   const out = [];
   const paragraph = [];
   let list = null;
+  let itemText = "";
   let index = 0;
 
   const flushParagraph = () => {
     if (!paragraph.length) return;
-    out.push("<p>" + paragraph.map(renderDocsInline).join(" ") + "</p>");
+    out.push("<p>" + renderDocsInline(paragraph.join(" ")) + "</p>");
     paragraph.length = 0;
   };
   const closeList = () => {
@@ -5513,7 +5534,12 @@ function renderDocsMarkdown(text) {
     list = null;
   };
   const tableCells = (row) =>
-    row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+    row
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/(?<!\\)\|$/, "")
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.replace(/\\\|/g, "|").trim());
 
   while (index < lines.length) {
     const raw = lines[index];
@@ -5596,7 +5622,15 @@ function renderDocsMarkdown(text) {
         out.push("<" + kind + ">");
         list = kind;
       }
-      out.push("<li>" + renderDocsInline((bullet || numbered)[1]) + "</li>");
+      itemText = (bullet || numbered)[1];
+      out.push("<li>" + renderDocsInline(itemText) + "</li>");
+      index += 1;
+      continue;
+    }
+    if (list && /^\s+\S/.test(raw)) {
+      // An indented line continues the previous list item.
+      itemText += " " + line;
+      out[out.length - 1] = "<li>" + renderDocsInline(itemText) + "</li>";
       index += 1;
       continue;
     }
@@ -5623,11 +5657,31 @@ function renderDocsPaths(paths) {
   }
 }
 
-async function loadDocs() {
-  const data = await api("/api/docs");
+async function loadDocs(doc = "README.md", anchor = "") {
+  const data = await api(
+    "/api/docs" + (doc === "README.md" ? "" : "?doc=" + encodeURIComponent(doc))
+  );
   const guide = $("#docs-guide");
-  if (guide) guide.innerHTML = renderDocsMarkdown(data.readme || "");
+  if (guide) {
+    docsBase = doc;
+    const back = doc === "README.md"
+      ? ""
+      : '<p><a href="#" data-doc="README.md" data-anchor="">← Handbook</a></p>';
+    guide.innerHTML = back + renderDocsMarkdown(data.readme || "");
+    const body = $("#docs-modal .modal-body");
+    const heading = anchor ? document.getElementById(anchor) : null;
+    if (heading) heading.scrollIntoView();
+    else if (body) body.scrollTop = 0;
+  }
   renderDocsPaths(data.paths);
+}
+
+async function openDocPage(link) {
+  try {
+    await loadDocs(link.dataset.doc, link.dataset.anchor || "");
+  } catch (error) {
+    toast("Could not load that page: " + error.message, "error");
+  }
 }
 
 function setDocsTab(name) {
@@ -7892,6 +7946,12 @@ function bind() {
       updateUrl({ panel: "docs", tab: tab.dataset.docsTab });
     });
   }
+  $("#docs-guide").addEventListener("click", (event) => {
+    const link = event.target.closest("a[data-doc]");
+    if (!link) return;
+    event.preventDefault();
+    openDocPage(link);
+  });
   $("#docs-modal").addEventListener("click", (event) => {
     if (event.target === $("#docs-modal")) closeDocs();
   });

@@ -104,8 +104,8 @@ workspaces), and models live under `KIYORA_MODELS_DIR`. **Settings** and the **D
 tab show the resolved paths. Keep models on a native disk. On WSL, never put them on
 `/mnt/c` or `/mnt/e`, where loads are about 100× slower.
 
-More: `docs/guides/operations.md` (services, WSL and macOS notes),
-`docs/reference/storage-and-metrics.md` (data, metrics and logs).
+More: [docs/guides/operations.md](docs/guides/operations.md) (services, WSL and macOS notes),
+[docs/reference/storage-and-metrics.md](docs/reference/storage-and-metrics.md) (data, metrics and logs).
 
 ---
 
@@ -142,7 +142,7 @@ verify and repair), **Assistant** (provider, endpoint, model) and **Paid** (back
 budget, ledger). **Docs** shows this handbook with a **Paths** tab. The theme follows
 your system, or you can choose Tide (dark) or Mist (light).
 
-More: `docs/guides/interface-details.md` covers results, history, compare, metrics and
+More: [docs/guides/interface-details.md](docs/guides/interface-details.md) covers results, history, compare, metrics and
 revising in full.
 
 ---
@@ -163,7 +163,7 @@ backend that you configure. Mode follows the backend a job actually ran on.
 - Kira's tools cannot start paid jobs, and inbound Telegram captions stay on Local
   profiles.
 
-More: `docs/guides/paid-backend.md`.
+More: [docs/guides/paid-backend.md](docs/guides/paid-backend.md).
 
 ---
 
@@ -180,7 +180,7 @@ grouped **Image / Edit / Video / Utility**.
 | Utility | Remove BG, Upscale ×2 / ×4 |
 
 A profile is available when every model it requires is present. Adding a profile needs
-only two JSON files. See `docs/guides/profiles.md`.
+only two JSON files. See [docs/guides/profiles.md](docs/guides/profiles.md).
 
 **Models and setup.** `kiyora setup` and **Settings → Models** detect your hardware and
 label each choice **Recommended**, **Runs slower**, **Exceeds detected specs** or
@@ -193,7 +193,7 @@ suggests a lighter fallback and estimates the RAM a CPU-offload run would need.
 - **Enhance prompt** rewrites a short prompt with the assistant provider you chose
   (local Qwen by default). A failure keeps your prompt; nothing falls back silently.
 - **Presets and Advanced** cover quality, aspect, creativity, steps, CFG, size and seed.
-- **LoRAs** can be picked, weighted and suggested per profile (`docs/guides/generation.md`).
+- **LoRAs** can be picked, weighted and suggested per profile ([docs/guides/generation.md](docs/guides/generation.md)).
 - **Revise** re-runs a result with an added direction, or edits it through an edit profile.
 - **Compare** shows two results as an overlay, side by side or as a difference blend.
 - **Recipes** save a configuration without the prompt, so a look is repeatable.
@@ -206,11 +206,11 @@ the reference, then **produce** items against it. The accepted take of each item
 the continuity reference for the next. Video projects animate or restyle a locked clip and
 **Stitch clips** joins them. Batch add turns a list of prompts into board items, and Batch
 Edit applies one instruction to many images. Projects export as bundles. See
-`docs/guides/recipes-and-studio.md`.
+[docs/guides/recipes-and-studio.md](docs/guides/recipes-and-studio.md).
 
 **Connections.** Discord and Telegram notifications, signed webhooks, HTTP and Telegram
-intake, and an MCP server so other agents can drive Kiyora (`docs/guides/integrations.md`,
-`docs/guides/mcp.md`).
+intake, and an MCP server so other agents can drive Kiyora ([docs/guides/integrations.md](docs/guides/integrations.md),
+[docs/guides/mcp.md](docs/guides/mcp.md)).
 
 ---
 
@@ -236,7 +236,7 @@ the error and does not switch providers.
 **Confinement.** With bubblewrap and `KIYORA_CHAT_SANDBOX` at `auto` (default) or
 `strict`, interactive OpenCode chat runs in a filesystem sandbox. Without bubblewrap,
 `auto` applies no filesystem boundary and `strict` refuses to run. One-shot Enhance is a
-tool-free call outside the sandbox. Details and limits are in `docs/guides/kira.md`.
+tool-free call outside the sandbox. Details and limits are in [docs/guides/kira.md](docs/guides/kira.md).
 
 ---
 
@@ -254,7 +254,7 @@ environment variables; a repository `.env` is not loaded implicitly. The most co
 | `KIYORA_OVERLAYS` | — | Private overlay directories (workflows, models, backends) |
 | `KIYORA_UI_TOKEN` | — | Require a token for `/api/*` (set it if you bind beyond localhost) |
 
-The full list, the TOML layout and precedence are in `docs/guides/configuration.md`.
+The full list, the TOML layout and precedence are in [docs/guides/configuration.md](docs/guides/configuration.md).
 
 ---
 
@@ -272,7 +272,7 @@ Kiyora is a **single-user, localhost tool** with no accounts or roles.
   only from your own overlay, behind an explicit advanced opt-in that the server enforces
   on every route. It gates entries, not generated pixels. Use Kiyora lawfully.
 
-More: `docs/guides/security.md`.
+More: [docs/guides/security.md](docs/guides/security.md).
 
 ---
 
@@ -292,7 +292,7 @@ More: `docs/guides/security.md`.
 | Port 7860 in use | Stop the old process, or start with `kiyora start -p PORT` |
 | Video is very slow | Normal on 8 GB. Use the 480p draft, fewer frames and steps |
 
-More symptoms and fixes: `docs/guides/troubleshooting.md`.
+More symptoms and fixes: [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md).
 
 ---
 
@@ -314,14 +314,14 @@ This handbook is the quick path. The detail is in `docs/`:
 
 | Need | Read |
 |---|---|
-| Commands, services, host notes | `docs/guides/operations.md` |
-| Config, paths, every setting | `docs/guides/configuration.md` |
-| Profiles, LoRAs, presets, post-processing | `docs/guides/profiles.md`, `docs/guides/generation.md` |
-| Recipes and Studio | `docs/guides/recipes-and-studio.md` |
-| Kira, MCP, integrations | `docs/guides/kira.md`, `docs/guides/mcp.md`, `docs/guides/integrations.md` |
-| Paid backends, security, overlays | `docs/guides/paid-backend.md`, `docs/guides/security.md`, `docs/guides/overlays.md` |
-| API, data, job lifecycle | `docs/reference/api.md`, `docs/reference/storage-and-metrics.md`, `docs/reference/job-lifecycle.md` |
-| Everything else | `docs/README.md` |
+| Commands, services, host notes | [docs/guides/operations.md](docs/guides/operations.md) |
+| Config, paths, every setting | [docs/guides/configuration.md](docs/guides/configuration.md) |
+| Profiles, LoRAs, presets, post-processing | [docs/guides/profiles.md](docs/guides/profiles.md), [docs/guides/generation.md](docs/guides/generation.md) |
+| Recipes and Studio | [docs/guides/recipes-and-studio.md](docs/guides/recipes-and-studio.md) |
+| Kira, MCP, integrations | [docs/guides/kira.md](docs/guides/kira.md), [docs/guides/mcp.md](docs/guides/mcp.md), [docs/guides/integrations.md](docs/guides/integrations.md) |
+| Paid backends, security, overlays | [docs/guides/paid-backend.md](docs/guides/paid-backend.md), [docs/guides/security.md](docs/guides/security.md), [docs/guides/overlays.md](docs/guides/overlays.md) |
+| API, data, job lifecycle | [docs/reference/api.md](docs/reference/api.md), [docs/reference/storage-and-metrics.md](docs/reference/storage-and-metrics.md), [docs/reference/job-lifecycle.md](docs/reference/job-lifecycle.md) |
+| Everything else | [docs/README.md](docs/README.md) |
 
 Contributing, tests and CI are in `CONTRIBUTING.md`; the visual and verbal identity is in
 `BRANDS.md`.

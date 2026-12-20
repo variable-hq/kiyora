@@ -983,6 +983,25 @@ def test_docs_route_serves_readme_and_paths(temp_db_for_api):
     assert "comfy_url" in data["paths"]
 
 
+def test_docs_route_serves_only_shipped_markdown_pages(temp_db_for_api):
+    from app.main import app
+
+    with TestClient(app) as client:
+        guide = client.get("/api/docs", params={"doc": "docs/guides/operations.md"})
+        assert guide.status_code == 200
+        assert guide.json()["doc"] == "docs/guides/operations.md"
+        assert guide.json()["readme"].startswith("# Operations")
+        for refused in (
+            "docs/../AGENTS.md",
+            "AGENTS.md",
+            "docs/guides/missing.md",
+            "docs/guides/operations.txt",
+            "/etc/passwd",
+            "docs\\guides\\operations.md",
+        ):
+            assert client.get("/api/docs", params={"doc": refused}).status_code == 404, refused
+
+
 def test_outputs_gallery_lists_files_and_threads_the_token(temp_db_for_api, monkeypatch):
     from app import config
     from app.main import app

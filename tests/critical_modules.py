@@ -10,7 +10,7 @@ from __future__ import annotations
 CRITICAL_MODULES = frozenset({
     "test_api", "test_agent_policy", "test_agent_tools", "test_ci_applicability", "test_assistant_provider_selection", "test_assistant_provider_wiring",
     "test_assistant_providers", "test_backends", "test_chat_actions", "test_chat_phase1",
-    "test_chat_phase3", "test_comfy_runtime", "test_config_t003", "test_db",
+    "test_chat_phase3", "test_comfy_runtime", "test_config_t003", "test_db", "test_docs_panel",
     "test_editor_contract", "test_editor_inpaint", "test_gallery", "test_hardware",
     "test_job_actions", "test_job_inputs", "test_job_runtime", "test_loras",
     "test_mcp_server", "test_model_catalog", "test_model_downloads", "test_naming",
