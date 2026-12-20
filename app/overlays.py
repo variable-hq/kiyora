@@ -164,13 +164,12 @@ def load_overlay(root: str | Path) -> Overlay:
     if data.get("plugin") is not None:
         try:
             plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
-        except OverlayError as exc:
-            plugin_error = str(exc)
-        except (OSError, RuntimeError) as exc:
-            plugin_error = f"{manifest}: plugin path cannot be resolved: {exc}"
-        else:
             if plugin.suffix != ".py" or not plugin.is_file():
                 plugin_error = f"{manifest}: plugin must name an existing .py file"
+        except OverlayError as exc:
+            plugin_error = str(exc)
+        except (OSError, RuntimeError, ValueError) as exc:
+            plugin_error = f"{manifest}: plugin path cannot be used: {exc}"
     return Overlay(
         id=overlay_id,
         name=name,

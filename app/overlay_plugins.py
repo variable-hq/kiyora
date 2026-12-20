@@ -86,18 +86,19 @@ def _load(app: FastAPI, overlay: overlays.Overlay) -> None:
             raise ValueError(f"register must accept exactly one argument, api: {exc}") from exc
         router = APIRouter(prefix=f"/api/plugins/{overlay.id}")
         outcome = register(PluginAPI(overlay.id, API_VERSION, router))
-        if inspect.isawaitable(outcome):
-            if inspect.iscoroutine(outcome):
+        if inspect.isawaitable(outcome) or inspect.isgenerator(outcome) or inspect.isasyncgen(outcome):
+            if hasattr(outcome, "close"):
                 outcome.close()
-            raise ValueError("register(api) must not be asynchronous")
+            raise ValueError("register(api) must run to completion, not return an awaitable or generator")
         # Including a router would also attach its lifespan to the app, where a
-        # startup error would stop Kiyora; the contract is route registration only.
+        # startup error would stop Kiyora. Nested routers also wrap that lifespan and
+        # cannot be told apart from a custom one, so routes go directly on api.router.
         if (
             router.on_startup
             or router.on_shutdown
             or not isinstance(router.lifespan_context, type(APIRouter().lifespan_context))
         ):
-            raise ValueError("plugins may register routes only, not lifecycle hooks")
+            raise ValueError("plugins must register routes directly on api.router: no lifecycle hooks or nested routers")
         app.include_router(router)
     except (Exception, SystemExit):
         sys.modules.pop(name, None)

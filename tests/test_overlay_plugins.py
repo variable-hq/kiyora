@@ -155,15 +155,32 @@ def test_loader_rejects_the_same_sources_before_importing_them(tmp_path, monkeyp
 
 def test_runtime_checks_cover_what_source_cannot_show(tmp_path, monkeypatch):
     decorated = (
-        "import functools\nAPI_VERSION = 1\n\n\n"
-        "def wrap(fn):\n    return functools.partial(fn)\n\n\n"
-        "@wrap\ndef register(api, extra):\n    pass\n"
+        "API_VERSION = 1\n\n\n"
+        "def wrap(fn):\n    return lambda api, extra: None\n\n\n"
+        "@wrap\ndef register(api):\n    pass\n"
     )
-    roots = [_overlay(tmp_path / "dec", "dec", decorated), _overlay(tmp_path / "good", "good", GOOD)]
+    delegated = (
+        "API_VERSION = 1\n\n\n"
+        "def routes(api):\n    yield\n\n\n"
+        "def register(api):\n    return routes(api)\n"
+    )
+    nested = (
+        "from fastapi import APIRouter\n\nAPI_VERSION = 1\n\n\n"
+        "def register(api):\n    sub = APIRouter()\n    api.router.include_router(sub)\n"
+    )
+    roots = [
+        _overlay(tmp_path / "dec", "dec", decorated),
+        _overlay(tmp_path / "del", "del", delegated),
+        _overlay(tmp_path / "nest", "nest", nested),
+        _overlay(tmp_path / "good", "good", GOOD),
+    ]
 
+    # Each source passes the static check; only the runtime guards can reject them.
+    for root in roots:
+        overlays.validate_plugin(overlays.load_overlay(root))
     _, report = _mount(monkeypatch, roots, allowed=True)
 
-    assert [item["state"] for item in report] == ["failed", "loaded"]
+    assert [item["state"] for item in report] == ["failed", "failed", "failed", "loaded"]
 
 
 def test_plugin_exit_is_contained_and_later_plugins_still_mount(tmp_path, monkeypatch):
@@ -190,3 +207,29 @@ def test_an_unresolvable_plugin_path_is_a_declaration_error_not_a_crash(tmp_path
     assert [item.id for item in overlays.load_plan().overlays] == ["loop", "good"]
     _, report = _mount(monkeypatch, [root, good], allowed=True)
     assert [item["state"] for item in report] == ["failed", "loaded"]
+
+
+def test_unusable_plugin_paths_only_fail_the_plugin(tmp_path, monkeypatch):
+    nul = _overlay(tmp_path / "nul", "nul", GOOD)
+    manifest = json.loads((nul / "overlay.json").read_text(encoding="utf-8"))
+    manifest["plugin"] = "plug\x00in.py"
+    (nul / "overlay.json").write_text(json.dumps(manifest), encoding="utf-8")
+    denied = _overlay(tmp_path / "denied", "denied", GOOD)
+    good = _overlay(tmp_path / "good", "good", GOOD)
+
+    real_is_file = Path.is_file
+
+    def is_file(self):
+        if self == denied / "plugin.py":
+            raise PermissionError("denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(config, "OVERLAY_ROOTS", (nul, denied, good))
+
+    plan = overlays.load_plan()
+    assert [item.id for item in plan.overlays] == ["nul", "denied", "good"]
+    assert all(item.plugin_error for item in plan.overlays[:2])
+    assert plan.overlays[2].plugin_error is None
+    _, report = _mount(monkeypatch, [nul, denied, good], allowed=True)
+    assert [item["state"] for item in report] == ["failed", "failed", "loaded"]
