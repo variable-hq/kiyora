@@ -500,8 +500,25 @@ class RuntimeDetection:
 def _safe_resolve(path: Path) -> Path | None:
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None
+
+
+_STAT_ERRORS = (OSError, RuntimeError, ValueError)
+
+
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except _STAT_ERRORS:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except _STAT_ERRORS:
+        return False
 
 
 def _nearest_existing(path: Path) -> Path | None:
@@ -510,8 +527,8 @@ def _nearest_existing(path: Path) -> Path | None:
         try:
             if candidate.exists():
                 return candidate
-        except OSError:
-            pass
+        except _STAT_ERRORS:
+            return None
         if candidate == candidate.parent:
             return None
         candidate = candidate.parent
@@ -600,14 +617,14 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
     if not any(_contained(path, root) for root in authorized_roots):
         return FolderCandidate(
             path=str(path),
-            exists=path.exists(),
+            exists=_safe_exists(path),
             writable=None,
             usable=False,
             reason_code="outside_authority",
         )
     nearest = _nearest_existing(path)
-    exists = path.exists()
-    if nearest is None or not nearest.is_dir():
+    exists = _safe_exists(path)
+    if nearest is None or not _safe_is_dir(nearest):
         return FolderCandidate(
             path=str(path),
             exists=exists,
@@ -615,7 +632,10 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
             usable=False,
             reason_code="path_unavailable",
         )
-    writable = os.access(nearest, os.W_OK | os.X_OK)
+    try:
+        writable = os.access(nearest, os.W_OK | os.X_OK)
+    except OSError:
+        writable = False
     return FolderCandidate(
         path=str(path),
         exists=exists,

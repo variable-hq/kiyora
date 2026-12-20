@@ -107,6 +107,11 @@ let installRequiresReview = false;
 let setupRepairPlanGets = 0;
 let raceGetStarted = null;
 let releaseRaceGet = null;
+let manualRaceGetStarted = null;
+let releaseManualRaceGet = null;
+let holdPreview = false;
+let heldPreview = null;
+let profilesUnavailable = false;
 const operationPosts = [];
 const posted = [];
 const apiData = {
@@ -186,8 +191,12 @@ const jsonResponse = (data, status = 200) => ({
 });
 const fetch = async (url, options = {}) => {
   if (url === "/api/models") return jsonResponse(apiData.catalog);
-  if (url === "/api/profiles?mode=local") return jsonResponse({ profiles: [] });
-  if (url === "/api/profiles?mode=paid") return jsonResponse({ profiles: [] });
+  if (url === "/api/profiles?mode=local" || url === "/api/profiles?mode=paid") {
+    if (profilesUnavailable) {
+      return jsonResponse({ detail: "temporary profile failure" }, 503);
+    }
+    return jsonResponse({ profiles: [] });
+  }
   if (url === "/api/setup/repair") {
     if (options.method === "POST") {
       return jsonResponse({
@@ -213,7 +222,7 @@ const fetch = async (url, options = {}) => {
   }
   if (url === "/api/setup/preview") {
     const body = JSON.parse(options.body);
-    return jsonResponse({
+    const response = () => jsonResponse({
       ...apiData.catalog,
       runtime: {
         ...apiData.catalog.runtime,
@@ -240,6 +249,16 @@ const fetch = async (url, options = {}) => {
       override_exceeds_specs: body.override_exceeds_specs,
       token: "preview-token",
     });
+    if (holdPreview) {
+      holdPreview = false;
+      return new Promise((resolve) => {
+        heldPreview = {
+          body,
+          release: () => resolve(response()),
+        };
+      });
+    }
+    return response();
   }
   if (url === "/api/setup") {
     const body = JSON.parse(options.body);
@@ -323,6 +342,33 @@ const fetch = async (url, options = {}) => {
         bytes_done: 1,
         allowed_actions: ["pause", "cancel"],
       }));
+    });
+  }
+  if (url === "/api/models/operations/op-manual-race") {
+    if (manualRaceGetStarted) manualRaceGetStarted();
+    return new Promise((resolve) => {
+      releaseManualRaceGet = () => resolve(jsonResponse({
+        operation_id: "op-manual-race",
+        bundle_id: "starter",
+        variant_id: "starter-image",
+        action: "install",
+        state: "downloading",
+        bytes_total: 10,
+        bytes_done: 1,
+        allowed_actions: ["pause", "cancel"],
+      }));
+    });
+  }
+  if (url === "/api/models/operations/op-manual-race/pause") {
+    return jsonResponse({
+      operation_id: "op-manual-race",
+      bundle_id: "starter",
+      variant_id: "starter-image",
+      action: "install",
+      state: "paused",
+      bytes_total: 10,
+      bytes_done: 1,
+      allowed_actions: ["resume", "cancel"],
     });
   }
   if (url === "/api/models/operations/op-race/pause") {
@@ -697,6 +743,23 @@ async function main() {
   assert.equal(bySelector("#btn-confirm-model-setup").disabled, true);
   assert.match(bySelector("#model-manager-error").textContent, /exceeds detected specs/);
 
+  // An in-flight preview is discarded when the selection changes mid-request.
+  harness.state.modelManager.selected.clear();
+  harness.state.modelManager.selected.add("starter-image");
+  harness.state.modelManager.preview = null;
+  bySelector("#model-over-spec").checked = false;
+  holdPreview = true;
+  const heldPreviewPromise = harness.reviewModelSetup();
+  assert.ok(heldPreview);
+  assert.deepEqual(heldPreview.body.variant_ids, ["starter-image"]);
+  await heavyNewInstall.click();
+  assert.equal(harness.state.modelManager.selected.has("starter-heavy-new"), true);
+  assert.equal(harness.state.modelManager.selected.has("starter-image"), false);
+  heldPreview.release();
+  await heldPreviewPromise;
+  assert.equal(harness.state.modelManager.preview, null);
+  assert.equal(bySelector("#btn-confirm-model-setup").disabled, true);
+
   // A fallback selection routes through the reviewed setup preview.
   const fallbackInstall = bySelector("#model-manager-list")
     .children[4].children[1].children[1];
@@ -736,6 +799,17 @@ async function main() {
   const conflictButtons = bySelector("#model-operation-list")
     .children[0].children[2].children.map((button) => button.textContent);
   assert.deepEqual(conflictButtons, ["Retry", "Repair", "Refresh status"]);
+  assert.equal(
+    bySelector("#model-operation-list").children[0].children[2].children[1].disabled,
+    false,
+  );
+  harness.state.modelManager.operations.get("conflict").variant_id = "starter-unsupported";
+  harness.renderModelOperations();
+  const unsupportedConflictButtons = bySelector("#model-operation-list")
+    .children[0].children[2].children;
+  assert.equal(unsupportedConflictButtons[1].textContent, "Repair");
+  assert.equal(unsupportedConflictButtons[1].disabled, true);
+  assert.equal(unsupportedConflictButtons[1].title, "Unsupported on this machine");
   harness.state.modelManager.operations.clear();
 
   // Setup Repair refreshes a stale plan when the error code arrives on error.code.
@@ -793,6 +867,60 @@ async function main() {
   releaseRaceGet();
   await pollPromise;
   assert.equal(harness.state.modelManager.operations.get("op-race").state, "paused");
+
+  // A delayed manual refresh cannot overwrite a newer control action.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-manual-race", {
+    operation_id: "op-manual-race",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "downloading",
+    allowed_actions: ["pause", "cancel"],
+  });
+  const manualRaceStarted = new Promise((resolve) => {
+    manualRaceGetStarted = resolve;
+  });
+  const refreshPromise = harness.refreshModelOperation("op-manual-race");
+  await manualRaceStarted;
+  await harness.controlModelOperation("op-manual-race", "pause");
+  assert.equal(
+    harness.state.modelManager.operations.get("op-manual-race").state,
+    "paused",
+  );
+  releaseManualRaceGet();
+  await refreshPromise;
+  assert.equal(
+    harness.state.modelManager.operations.get("op-manual-race").state,
+    "paused",
+  );
+
+  // Polling still renders operation and catalog state when profile reload fails.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-ready", {
+    operation_id: "op-ready",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "downloading",
+    allowed_actions: ["pause", "cancel"],
+  });
+  harness.state.modelManager.catalog.variants[0].installed = false;
+  profilesUnavailable = true;
+  await harness.pollModelOperations();
+  profilesUnavailable = false;
+  assert.equal(harness.state.modelManager.operations.get("op-ready").state, "ready");
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[0].children[1].children.map((button) => button.textContent),
+    ["Verify", "Repair"],
+  );
+  assert.equal(
+    bySelector("#model-operation-list").children[0].children[0].children[1].textContent,
+    "ready",
+  );
 
   process.stdout.write("model manager harness passed\n");
 }

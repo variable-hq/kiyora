@@ -23,6 +23,8 @@ const state = {
     pollTimer: null,
     polling: false,
     operationVersions: new Map(),
+    previewVersion: 0,
+    previewPending: 0,
   },
   setupRepair: {
     plan: null,
@@ -227,10 +229,45 @@ function selectVariantForSetup(variant, message = "") {
   state.modelManager.selected.clear();
   state.modelManager.selected.add(variant.variant_id);
   state.modelManager.selectionInitialized = true;
-  state.modelManager.preview = null;
+  invalidateModelPreview();
   renderModelSetup();
   updateModelConfirm();
   modelError(message);
+}
+
+function invalidateModelPreview() {
+  state.modelManager.previewVersion += 1;
+  state.modelManager.preview = null;
+}
+
+function modelPreviewInputs() {
+  return {
+    variantIds: Array.from(state.modelManager.selected),
+    overrideExceedsSpecs: Boolean($("#model-over-spec")?.checked),
+  };
+}
+
+function modelPreviewMatchesInputs(preview) {
+  if (!preview?.token) return false;
+  const inputIds = Array.isArray(preview.input_variant_ids)
+    ? preview.input_variant_ids
+    : preview.requested_variant_ids;
+  if (!Array.isArray(inputIds)) return false;
+  const current = modelPreviewInputs();
+  const previewIds = inputIds.map(String).sort();
+  const currentIds = [...current.variantIds].sort();
+  if (
+    previewIds.length !== currentIds.length
+    || previewIds.some((id, index) => id !== currentIds[index])
+  ) {
+    return false;
+  }
+  return Boolean(preview.override_exceeds_specs) === current.overrideExceedsSpecs;
+}
+
+function currentModelPreview() {
+  const preview = state.modelManager.preview;
+  return preview && modelPreviewMatchesInputs(preview) ? preview : null;
 }
 
 function setStatusIcon(target, status) {
@@ -432,7 +469,7 @@ function modelError(detail) {
 function renderModelSetup() {
   const catalog = state.modelManager.catalog;
   const list = $("#model-manager-list");
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   if (!catalog || !list) return;
   list.replaceChildren();
   const runtime = preview?.runtime || catalog.runtime || {};
@@ -499,7 +536,7 @@ function renderModelSetup() {
       } else {
         state.modelManager.selected.delete(variant.variant_id);
       }
-      state.modelManager.preview = null;
+      invalidateModelPreview();
       updateModelConfirm();
     });
     const main = document.createElement("span");
@@ -597,7 +634,7 @@ function updateModelConfirm() {
   const overSpecCheck = $("#model-over-spec");
   if (overSpecWrap) overSpecWrap.classList.toggle("hidden", !overSpec);
   if (!overSpec && overSpecCheck) overSpecCheck.checked = false;
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   const review = $("#btn-review-model-setup");
   if (review) {
     review.disabled = state.modelManager.busy || ids.length === 0;
@@ -627,7 +664,7 @@ async function loadModels() {
   modelError("");
   try {
     state.modelManager.catalog = await api("/api/models");
-    state.modelManager.preview = null;
+    invalidateModelPreview();
     renderModelSetup();
     let savedIds = [];
     try {
@@ -681,32 +718,40 @@ async function loadModels() {
 
 async function reviewModelSetup() {
   const button = $("#btn-review-model-setup");
+  const inputs = modelPreviewInputs();
+  const requestVersion = ++state.modelManager.previewVersion;
+  state.modelManager.previewPending = requestVersion;
   button.disabled = true;
   state.modelManager.busy = true;
   modelError("");
   try {
-    state.modelManager.preview = await api("/api/setup/preview", {
+    const preview = await api("/api/setup/preview", {
       method: "POST",
       json: {
-        variant_ids: Array.from(state.modelManager.selected),
-        override_exceeds_specs: $("#model-over-spec").checked,
+        variant_ids: inputs.variantIds,
+        override_exceeds_specs: inputs.overrideExceedsSpecs,
       },
     });
-    renderModelSetup();
+    if (state.modelManager.previewVersion !== requestVersion) return;
+    if (!modelPreviewMatchesInputs(preview)) return;
+    state.modelManager.preview = preview;
   } catch (error) {
+    if (state.modelManager.previewVersion !== requestVersion) return;
     state.modelManager.preview = null;
     modelError(error.message);
-    updateModelConfirm();
   } finally {
-    state.modelManager.busy = false;
-    button.disabled = false;
+    if (state.modelManager.previewPending === requestVersion) {
+      state.modelManager.previewPending = 0;
+      state.modelManager.busy = false;
+      button.disabled = false;
+    }
     renderModelSetup();
     updateModelConfirm();
   }
 }
 
 async function confirmModelSetup() {
-  const preview = state.modelManager.preview;
+  const preview = currentModelPreview();
   if (!preview?.token) return;
   state.modelManager.busy = true;
   modelError("");
@@ -1063,6 +1108,10 @@ function renderModelOperations() {
       repair.type = "button";
       repair.className = "ghost small";
       repair.textContent = "Repair";
+      const variant = modelVariant(operation.variant_id);
+      const unsupportedAction = Boolean(variant && !variant.selectable);
+      repair.disabled = unsupportedAction;
+      if (unsupportedAction) repair.title = "Unsupported on this machine";
       repair.setAttribute(
         "aria-label",
         `Repair ${operation.variant_id || operation.operation_id}`,
@@ -1191,20 +1240,28 @@ async function pollModelOperations() {
         }
       }
     }
-    if (profilesChanged) await loadProfiles();
     if (refreshCatalog) {
       await refreshModelCatalogState();
       catalogChanged = true;
     }
     if (catalogChanged) renderModelSetup();
     renderModelOperations();
+    if (profilesChanged) await refreshModelProfiles();
   } finally {
     state.modelManager.polling = false;
   }
 }
 
+async function refreshModelProfiles() {
+  try {
+    await loadProfiles();
+  } catch (error) {
+    console.warn("profile refresh after model change failed", error);
+  }
+}
+
 async function refreshModelOperation(operationId) {
-  bumpModelOperationVersion(operationId);
+  const version = bumpModelOperationVersion(operationId);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1212,23 +1269,24 @@ async function refreshModelOperation(operationId) {
         ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
         : `/api/models/operations/${encodeURIComponent(operationId)}`
     );
+    if (modelOperationVersion(operationId) !== version) return;
     const previousState = existing?.state;
-    bumpModelOperationVersion(operationId);
     recordModelOperation(operation);
     saveModelOperationIds();
-    if (operation.state === "ready") await loadProfiles();
-    if (
-      operation.state === "ready"
+    const ready = operation.state === "ready";
+    const refreshCatalog = ready
       || (
         previousState !== operation.state
         && (operation.state === "failed" || operation.state === "cancelled")
-      )
-    ) {
+      );
+    if (refreshCatalog) {
       await refreshModelCatalogState();
       renderModelSetup();
     }
     renderModelOperations();
+    if (ready) await refreshModelProfiles();
   } catch (error) {
+    if (modelOperationVersion(operationId) !== version) return;
     if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
@@ -1243,7 +1301,7 @@ async function refreshModelOperation(operationId) {
 
 async function controlModelOperation(operationId, action) {
   modelError("");
-  bumpModelOperationVersion(operationId);
+  const version = bumpModelOperationVersion(operationId);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1252,12 +1310,12 @@ async function controlModelOperation(operationId, action) {
         : `/api/models/operations/${encodeURIComponent(operationId)}/${action}`,
       { method: "POST" },
     );
-    bumpModelOperationVersion(operationId);
+    if (modelOperationVersion(operationId) !== version) return;
     recordModelOperation(operation);
     saveModelOperationIds();
-    if (operation.state === "ready") await loadProfiles();
+    const ready = operation.state === "ready";
     if (
-      operation.state === "ready"
+      ready
       || operation.state === "failed"
       || operation.state === "cancelled"
     ) {
@@ -1265,7 +1323,9 @@ async function controlModelOperation(operationId, action) {
       renderModelSetup();
     }
     renderModelOperations();
+    if (ready) await refreshModelProfiles();
   } catch (error) {
+    if (modelOperationVersion(operationId) !== version) return;
     if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
@@ -8612,7 +8672,7 @@ function bind() {
     $(selector).addEventListener("change", workflowImportInputsChanged);
   }
   $("#model-over-spec").addEventListener("change", () => {
-    state.modelManager.preview = null;
+    invalidateModelPreview();
     updateModelConfirm();
   });
   $("#btn-test-assistant").addEventListener("click", testAssistantProvider);

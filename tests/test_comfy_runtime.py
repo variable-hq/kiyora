@@ -984,6 +984,80 @@ def test_adopted_rejects_file_path_inside_authority(tmp_path, monkeypatch):
     assert result.candidates[0].reason_code == "path_unavailable"
 
 
+def test_adopted_resolution_skips_candidate_when_stat_fails(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    blocked = models / "blocked"
+    blocked.mkdir(parents=True)
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir()
+    unreadable = blocked / "checkpoints"
+    descriptor = RuntimeDescriptor(
+        kind="adopted",
+        url="http://127.0.0.1:8188",
+        filesystem_authority="verified_local",
+        authorized_roots=(models,),
+    )
+    original_exists = Path.exists
+
+    def exists(path):
+        if path == unreadable:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_exists(path)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(
+        "app.comfy_runtime.os.access",
+        lambda path, _mode: Path(path) != blocked,
+    )
+
+    result = resolve_model_folder(
+        descriptor,
+        "checkpoints",
+        reported_folders={"checkpoints": [unreadable, checkpoints]},
+    )
+
+    assert result.installable is True
+    assert result.selected_path == str(checkpoints.resolve())
+    assert result.candidates[0].reason_code == "path_unavailable"
+
+
+def test_adopted_resolution_skips_candidate_when_directory_check_fails(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    blocked = models / "blocked"
+    blocked.mkdir(parents=True)
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir()
+    unreadable = blocked / "checkpoints"
+    descriptor = RuntimeDescriptor(
+        kind="adopted",
+        url="http://127.0.0.1:8188",
+        filesystem_authority="verified_local",
+        authorized_roots=(models,),
+    )
+    original_is_dir = Path.is_dir
+
+    def is_dir(path):
+        if path == blocked:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_is_dir(path)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr("app.comfy_runtime.os.access", lambda _path, _mode: True)
+
+    result = resolve_model_folder(
+        descriptor,
+        "checkpoints",
+        reported_folders={"checkpoints": [unreadable, checkpoints]},
+    )
+
+    assert result.installable is True
+    assert result.selected_path == str(checkpoints.resolve())
+    assert result.candidates[0].reason_code == "path_unavailable"
+
+
 class FakeRunner:
     def __init__(self, *, cancel: bool = False, fail: bool = False):
         self.calls: list[tuple[tuple[str, ...], Path]] = []
