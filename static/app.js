@@ -484,7 +484,9 @@ function renderModelSetup() {
     row.appendChild(selector);
     const maintenance = document.createElement("div");
     maintenance.className = "row";
-    const maintenanceActions = ["install", "verify", "repair"];
+    const maintenanceActions = variant.installed
+      ? ["verify", "repair", "install"]
+      : ["verify", "install", "repair"];
     for (const action of maintenanceActions) {
       const button = document.createElement("button");
       button.type = "button";
@@ -1094,7 +1096,11 @@ async function pollModelOperations() {
             : `/api/models/operations/${encodeURIComponent(operationId)}`,
         );
         state.modelManager.operations.set(operationId, operation);
-        if (operation.state === "ready") profilesChanged = true;
+        if (operation.state === "ready") {
+          profilesChanged = true;
+          const variant = modelVariant(operation.variant_id);
+          if (variant) variant.installed = true;
+        }
       } catch (error) {
         if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
           state.modelManager.operations.delete(operationId);

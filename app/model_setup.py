@@ -797,6 +797,19 @@ class ModelSetupCoordinator:
             clean["fallback_variant_ids"] = []
         return clean
 
+    def _variant_installed(self, variant: Variant) -> bool:
+        for artifact in variant.artifacts:
+            parts = Path(artifact.destination).parts
+            if len(parts) < 2:
+                return False
+            try:
+                resolved = self.resolver.resolve(parts[0])
+            except (ModelDownloadError, ValueError):
+                return False
+            if not resolved.path.joinpath(*parts[1:]).is_file():
+                return False
+        return bool(variant.artifacts)
+
     def _hardware_for_variant(
         self,
         variant: Variant,
@@ -871,6 +884,7 @@ class ModelSetupCoordinator:
                 "requires_override": fit["verdict"] == "exceeds_specs",
                 "selectable": fit["verdict"] != "unsupported",
                 "models_root": variant_hardware.get("models_root"),
+                "installed": self._variant_installed(variant),
                 "fit": fit,
             })
         defaults = [

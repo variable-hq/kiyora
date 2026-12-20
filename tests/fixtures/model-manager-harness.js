@@ -130,6 +130,7 @@ const apiData = {
       verdict: "exceeds_specs",
       fit_label: "Exceeds detected specs",
       selectable: true,
+      installed: true,
       fit: { reasons: [] },
     }, {
       bundle_id: "starter",
@@ -354,17 +355,22 @@ async function main() {
   assert.deepEqual(
     bySelector("#model-manager-list")
       .children[0].children[1].children.map((button) => button.textContent),
-    ["Install", "Verify", "Repair"],
+    ["Verify", "Install", "Repair"],
+  );
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[1].children[1].children.map((button) => button.textContent),
+    ["Verify", "Repair", "Install"],
   );
   const unsupportedButtons = bySelector("#model-manager-list")
     .children[2].children[1].children;
   assert.deepEqual(
     unsupportedButtons.map((button) => button.textContent),
-    ["Install", "Verify", "Repair"],
+    ["Verify", "Install", "Repair"],
   );
   assert.deepEqual(
     unsupportedButtons.map((button) => button.disabled),
-    [true, false, true],
+    [false, true, true],
   );
   assert.equal(
     bySelector("#model-manager-list").children.slice(0, 2).every(
