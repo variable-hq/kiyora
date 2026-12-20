@@ -1792,6 +1792,32 @@ def test_stack_selects_only_native_arm64_macos_runtime(monkeypatch):
     )
 
 
+@pytest.mark.asyncio
+async def test_confirm_llm_setup_starts_local_qwen_without_renderer(tmp_path):
+    llm = FakeLlmRuntime(
+        action="provision_managed",
+        installed=False,
+        running=False,
+    )
+    coordinator, _runtime, _transfer, _updates = _coordinator(
+        tmp_path,
+        action=None,
+        installed=False,
+        running=True,
+        external=True,
+        llm_runtime=llm,
+    )
+
+    result = await coordinator.confirm_llm_setup()
+
+    assert result["operation"]["kind"] == "llm_setup"
+    operation_id = result["operation"]["operation_id"]
+    completed = await coordinator.wait_llm_operation(operation_id)
+    assert completed["state"] == "ready"
+    assert llm.installed is True
+    assert llm.running is True
+
+
 def test_cli_setup_plan_names_exact_managed_action():
     from app.cli import _print_setup_plan
 

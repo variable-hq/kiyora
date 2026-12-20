@@ -2432,6 +2432,31 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
 .settings-power { display: grid; gap: 8px; margin-bottom: 8px; }
 .settings-power p { margin: 0; }
 .model-manager { display: grid; gap: 10px; margin-bottom: 18px; }
+.setup-repair-issues,
+.setup-repair-actions { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.setup-repair-issue,
+.setup-repair-actions li {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+}
+.setup-repair-issue { border-left: 3px solid var(--warn); }
+.setup-repair-issue.error { border-left-color: var(--danger); }
+.setup-repair-issue strong,
+.setup-repair-actions strong { font-weight: 500; }
+.setup-repair-actions ul { margin: 4px 0 0; padding-left: 18px; }
+.setup-repair-result {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ok);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+}
+.setup-repair-result.error { border-left-color: var(--danger); }
+.setup-repair-result p { margin: 2px 0; }
 .model-manager-head,
 .model-operation-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .model-manager-head p { margin: 2px 0; }

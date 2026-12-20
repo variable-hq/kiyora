@@ -66,6 +66,9 @@ The installer creates an isolated environment under
 
 `kiyora start` starts the UI only. `kiyora up` also starts the ComfyUI and LLM commands
 you configured. Run `kiyora status` and `kiyora doctor` any time to check readiness.
+When Kiyora detects incomplete setup or a fixable issue, a **Setup** / **Repair**
+button appears in the header; it lists the issues and exact steps and runs nothing
+until you confirm.
 
 ---
 

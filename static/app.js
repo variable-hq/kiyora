@@ -21,6 +21,12 @@ const state = {
     rememberedOperations: new Set(),
     busy: false,
   },
+  setupRepair: {
+    plan: null,
+    loading: false,
+    executing: false,
+    checkedAt: 0,
+  },
   backends: [],
   backendHealth: {},
   defaultBackend: null,
@@ -673,6 +679,257 @@ async function confirmModelSetup() {
     button.disabled = true;
     renderModelSetup();
     updateModelConfirm();
+  }
+}
+
+function setupRepairModalOpen() {
+  const modal = $("#setup-repair-modal");
+  return Boolean(modal && !modal.classList.contains("hidden"));
+}
+
+async function refreshSetupRepair({ force = false } = {}) {
+  if (state.setupRepair.loading || state.setupRepair.executing) return;
+  if (!force && Date.now() - state.setupRepair.checkedAt < 30000) return;
+  state.setupRepair.loading = true;
+  try {
+    const plan = await api("/api/setup/repair");
+    state.setupRepair.plan = plan;
+    state.setupRepair.checkedAt = Date.now();
+  } catch (error) {
+    console.warn("setup repair detection failed", error);
+    return;
+  } finally {
+    state.setupRepair.loading = false;
+  }
+  renderSetupRepairButton();
+  if (setupRepairModalOpen()) renderSetupRepairModal(state.setupRepair.plan);
+}
+
+function renderSetupRepairButton() {
+  const button = $("#btn-setup-repair");
+  const label = $("#setup-repair-label");
+  if (!button) return;
+  const plan = state.setupRepair.plan;
+  const needed = Boolean(plan && plan.needed);
+  button.classList.toggle("hidden", !needed);
+  if (!needed) return;
+  if (label) label.textContent = plan.label || "Setup";
+  const actionCount = (plan.actions || []).length;
+  button.title = plan.summary
+    + (actionCount ? " Open to review fixes." : " Open for guidance.");
+  button.setAttribute(
+    "aria-label",
+    `${plan.label || "Setup"} — ${plan.summary || "review setup issues"}`,
+  );
+}
+
+function renderSetupRepairModal(plan, result = null) {
+  if (!plan) return;
+  $("#setup-repair-title").textContent = plan.label === "Repair"
+    ? "Repair Kiyora"
+    : "Set up Kiyora";
+  $("#setup-repair-summary").textContent = plan.summary || "";
+  const issueBox = $("#setup-repair-issues");
+  issueBox.replaceChildren();
+  const issues = Array.isArray(plan.issues) ? plan.issues : [];
+  if (!issues.length) {
+    const empty = document.createElement("p");
+    empty.className = "tiny muted";
+    empty.textContent = "No setup issues were detected.";
+    issueBox.appendChild(empty);
+  }
+  for (const issue of issues) {
+    const card = document.createElement("div");
+    card.className = "setup-repair-issue" + (issue.severity === "error" ? " error" : "");
+    const head = document.createElement("div");
+    head.className = "row wrap";
+    const message = document.createElement("strong");
+    message.textContent = issue.message || issue.code || "Setup issue";
+    const status = document.createElement("span");
+    status.className = "tiny muted";
+    status.textContent = issue.fixable ? "automatic fix" : "manual step";
+    head.append(message, status);
+    card.appendChild(head);
+    if (issue.remediation) {
+      const fix = document.createElement("p");
+      fix.className = "tiny muted";
+      fix.textContent = issue.remediation;
+      card.appendChild(fix);
+    }
+    issueBox.appendChild(card);
+  }
+  const actionList = $("#setup-repair-actions");
+  actionList.replaceChildren();
+  const actions = Array.isArray(plan.actions) ? plan.actions : [];
+  if (!actions.length) {
+    const empty = document.createElement("li");
+    empty.textContent = "No automatic fix is available. Follow the guidance above, then reopen setup.";
+    actionList.appendChild(empty);
+  }
+  for (const action of actions) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = action.title || action.id || "Setup action";
+    item.appendChild(title);
+    if (action.description) {
+      const description = document.createElement("span");
+      description.className = "tiny muted";
+      description.textContent = action.description;
+      item.appendChild(description);
+    }
+    const steps = Array.isArray(action.steps) ? action.steps : [];
+    if (steps.length) {
+      const stepList = document.createElement("ul");
+      for (const step of steps) {
+        const line = document.createElement("li");
+        line.className = "tiny";
+        line.textContent = step;
+        stepList.appendChild(line);
+      }
+      item.appendChild(stepList);
+    }
+    if (action.command_hint) {
+      const hint = document.createElement("span");
+      hint.className = "tiny faint mono";
+      hint.textContent = `Equivalent command: ${action.command_hint}`;
+      item.appendChild(hint);
+    }
+    actionList.appendChild(item);
+  }
+  $("#setup-repair-note").textContent = actions.length
+    ? "Nothing runs until you confirm. Kiyora will use its existing setup routines for these steps."
+    : "No automatic action is available; apply the manual steps above, then refresh Kiyora.";
+  const runButton = $("#btn-run-setup-repair");
+  const cancelButton = $("#btn-cancel-setup-repair");
+  if (runButton) {
+    runButton.classList.toggle("hidden", actions.length === 0);
+    runButton.disabled = state.setupRepair.executing;
+    runButton.textContent = state.setupRepair.executing
+      ? "Running…"
+      : (plan.confirm_label || "Run setup");
+  }
+  if (cancelButton) {
+    cancelButton.textContent = actions.length ? "Cancel" : "Close";
+    cancelButton.disabled = state.setupRepair.executing;
+  }
+  const resultBox = $("#setup-repair-result");
+  if (resultBox) {
+    resultBox.replaceChildren();
+    resultBox.classList.toggle("hidden", !result);
+    resultBox.classList.toggle("error", Boolean(result && !result.ok));
+    if (result) {
+      const summary = document.createElement("p");
+      summary.textContent = result.summary || (result.ok ? "Setup action completed." : "Setup action failed.");
+      resultBox.appendChild(summary);
+      const failed = (result.results || []).filter((item) => !item.ok);
+      for (const item of failed) {
+        const line = document.createElement("p");
+        line.textContent = `${item.title || item.id}: ${item.message || "failed"}`;
+        resultBox.appendChild(line);
+      }
+    }
+  }
+}
+
+async function openSetupRepairModal() {
+  if (state.setupRepair.executing) return;
+  await refreshSetupRepair({ force: true });
+  const plan = state.setupRepair.plan;
+  if (!plan || !plan.needed) {
+    toast("Kiyora setup looks complete.", "ok");
+    return;
+  }
+  const error = $("#setup-repair-error");
+  if (error) {
+    error.textContent = "";
+    error.classList.add("hidden");
+  }
+  renderSetupRepairModal(plan);
+  $("#setup-repair-modal").classList.remove("hidden");
+  $("#btn-setup-repair")?.setAttribute("aria-expanded", "true");
+  const runButton = $("#btn-run-setup-repair");
+  if (runButton && !runButton.classList.contains("hidden")) runButton.focus();
+}
+
+function closeSetupRepairModal() {
+  if (state.setupRepair.executing) return;
+  $("#setup-repair-modal")?.classList.add("hidden");
+  $("#btn-setup-repair")?.setAttribute("aria-expanded", "false");
+}
+
+function rememberSetupRepairOperations(operations) {
+  let changed = false;
+  for (const operation of operations || []) {
+    if (!operation?.operation_id) continue;
+    const kind = operation.kind || "model";
+    state.modelManager.rememberedOperations.add(operation.operation_id);
+    state.modelManager.operations.set(operation.operation_id, {
+      kind,
+      operation_id: operation.operation_id,
+      variant_id: operation.variant_id,
+      state: "pending",
+      allowed_actions: [],
+    });
+    changed = true;
+  }
+  if (changed) saveModelOperationIds();
+}
+
+async function runSetupRepair() {
+  const plan = state.setupRepair.plan;
+  if (!plan || !(plan.actions || []).length || state.setupRepair.executing) return;
+  state.setupRepair.executing = true;
+  let outcome = null;
+  const error = $("#setup-repair-error");
+  if (error) {
+    error.textContent = "";
+    error.classList.add("hidden");
+  }
+  renderSetupRepairModal(plan);
+  try {
+    const result = await api("/api/setup/repair", {
+      method: "POST",
+      json: {
+        confirmed: true,
+        plan_token: plan.token,
+      },
+    });
+    outcome = result;
+    state.setupRepair.plan = result.plan || null;
+    state.setupRepair.checkedAt = Date.now();
+    const operations = [];
+    for (const item of result.results || []) {
+      operations.push(...(item.operations || []));
+    }
+    rememberSetupRepairOperations(operations);
+    state.setupRepair.executing = false;
+    renderSetupRepairButton();
+    if (result.ok) {
+      closeSetupRepairModal();
+      toast(result.summary || "Kiyora setup started.", "ok");
+      await Promise.all([checkHealth(), loadProfiles()]);
+      if (operations.length) openSettings("models");
+    } else {
+      renderSetupRepairModal(state.setupRepair.plan || plan, result);
+      toast(result.summary || "Setup action failed.", "error");
+    }
+  } catch (error) {
+    state.setupRepair.executing = false;
+    const box = $("#setup-repair-error");
+    if (box) {
+      box.textContent = error.message;
+      box.classList.remove("hidden");
+    }
+    toast("Setup failed: " + error.message, "error");
+    if (error.message.includes("SETUP_REPAIR_PLAN_CHANGED")) {
+      await refreshSetupRepair({ force: true });
+    }
+  } finally {
+    state.setupRepair.executing = false;
+    renderSetupRepairButton();
+    if (setupRepairModalOpen()) {
+      renderSetupRepairModal(state.setupRepair.plan || plan, outcome);
+    }
   }
 }
 
@@ -3400,6 +3657,9 @@ async function checkHealth() {
   }
   renderStack();
   renderChatSuggestions();
+  if (Date.now() - (state.setupRepair.checkedAt || 0) > 30000) {
+    refreshSetupRepair();
+  }
 }
 
 function serviceState(info) {
@@ -7935,6 +8195,13 @@ function bind() {
   dropzone.addEventListener("drop", (event) => uploadFiles(event.dataTransfer.files));
 
   $("#btn-settings").addEventListener("click", () => openSettings());
+  $("#btn-setup-repair").addEventListener("click", openSetupRepairModal);
+  $("#btn-close-setup-repair").addEventListener("click", closeSetupRepairModal);
+  $("#btn-cancel-setup-repair").addEventListener("click", closeSetupRepairModal);
+  $("#btn-run-setup-repair").addEventListener("click", runSetupRepair);
+  $("#setup-repair-modal").addEventListener("click", (event) => {
+    if (event.target === $("#setup-repair-modal")) closeSetupRepairModal();
+  });
   $("#btn-theme").addEventListener("click", toggleTheme);
   window.addEventListener("kiyora:themechange", syncThemePreference);
   syncThemePreference();
@@ -8227,7 +8494,13 @@ async function init() {
     await loadRecipes();
     await loadBackends();
     await loadSettings();
-    await Promise.all([loadHistory(0), loadMetrics(), checkHealth(), loadChatStatus()]);
+    await Promise.all([
+      loadHistory(0),
+      loadMetrics(),
+      checkHealth(),
+      loadChatStatus(),
+      refreshSetupRepair({ force: true }),
+    ]);
     renderRecipes();
     await applyDeepLink();
     syncViewSwitch();

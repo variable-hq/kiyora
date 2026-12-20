@@ -1554,6 +1554,36 @@ class ModelSetupCoordinator:
         public["token"] = token
         return public
 
+    async def confirm_llm_setup(self) -> dict[str, Any]:
+        """Start only the managed Local Qwen setup when ComfyUI is blocked."""
+        plan = await self.plan()
+        llm = plan.get("llm")
+        if llm is None:
+            raise SetupModelError(
+                "LLM_RUNTIME_UNAVAILABLE",
+                "The local Qwen runtime is not available on this host.",
+                status_code=409,
+            )
+        if llm.get("ready") is True:
+            return {**llm, "operation": None}
+        action = llm.get("action")
+        if action not in {"provision_managed", "start_managed"}:
+            reason = next(
+                iter(llm.get("reasons") or []),
+                {"message": "The local Qwen runtime cannot be set up right now."},
+            )
+            message = (
+                reason.get("message")
+                if isinstance(reason, dict)
+                else str(reason)
+            )
+            raise SetupModelError(
+                "LLM_SETUP_BLOCKED",
+                str(message or "The local Qwen runtime cannot be set up right now."),
+                status_code=409,
+            )
+        return self._confirm_llm(llm) or {**llm, "operation": None}
+
     def _confirm_llm(
         self,
         llm: dict[str, Any] | None,

@@ -119,6 +119,7 @@ from .schemas import (
     StudioProjectUpdate,
     WorkflowImportRequest,
 )
+from .setup_repair import SetupRepairError, SetupRepairService
 from .workflow_import import (
     WorkflowImportError,
     import_workflow,
@@ -144,6 +145,10 @@ model_setup = ModelSetupCoordinator(
     llm_ready=lambda: _refresh_assistant_runtime_binding(
         preserve_binding=False,
     ),
+)
+setup_repair = SetupRepairService(
+    model_setup=model_setup,
+    stack_manager=stack_manager,
 )
 chat_manager = chat.ChatManager()
 loras = lora_engine
@@ -4557,6 +4562,47 @@ async def setup_preview(data: ModelSetupRequest):
         )
     except SetupModelError as exc:
         raise _setup_model_error(exc) from exc
+
+
+@app.get("/api/setup/repair")
+async def setup_repair_plan():
+    try:
+        return await setup_repair.plan()
+    except (SetupModelError, SetupRepairError) as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@app.post("/api/setup/repair")
+async def setup_repair_execute(payload: dict):
+    try:
+        result = await setup_repair.execute(
+            confirmed=bool(payload.get("confirmed")),
+            plan_token=str(payload.get("plan_token") or "") or None,
+        )
+    except SetupRepairError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": exc.message},
+        ) from exc
+    except SetupModelError as exc:
+        raise _setup_model_error(exc) from exc
+    action_ids = [item.get("id") for item in result.get("results") or []]
+    if any(action_id in {"run_setup", "llm_setup", "start_llm"} for action_id in action_ids):
+        _invalidate_assistant_runtime_binding()
+        await _refresh_assistant_runtime_binding(preserve_binding=False)
+    event(
+        "setup_repair",
+        ok=result.get("ok"),
+        actions=action_ids,
+        operations=sum(
+            len(item.get("operations") or [])
+            for item in result.get("results") or []
+        ),
+    )
+    return result
 
 
 @app.get("/api/setup/llm/operations/{operation_id}")
