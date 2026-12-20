@@ -355,22 +355,22 @@ async function main() {
   assert.deepEqual(
     bySelector("#model-manager-list")
       .children[0].children[1].children.map((button) => button.textContent),
-    ["Verify", "Install", "Repair"],
+    ["Verify", "Install"],
   );
   assert.deepEqual(
     bySelector("#model-manager-list")
       .children[1].children[1].children.map((button) => button.textContent),
-    ["Verify", "Repair", "Install"],
+    ["Verify", "Repair"],
   );
   const unsupportedButtons = bySelector("#model-manager-list")
     .children[2].children[1].children;
   assert.deepEqual(
     unsupportedButtons.map((button) => button.textContent),
-    ["Verify", "Install", "Repair"],
+    ["Verify", "Install"],
   );
   assert.deepEqual(
     unsupportedButtons.map((button) => button.disabled),
-    [false, true, true],
+    [false, true],
   );
   assert.equal(
     bySelector("#model-manager-list").children.slice(0, 2).every(

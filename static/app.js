@@ -485,8 +485,8 @@ function renderModelSetup() {
     const maintenance = document.createElement("div");
     maintenance.className = "row";
     const maintenanceActions = variant.installed
-      ? ["verify", "repair", "install"]
-      : ["verify", "install", "repair"];
+      ? ["verify", "repair"]
+      : ["verify", "install"];
     for (const action of maintenanceActions) {
       const button = document.createElement("button");
       button.type = "button";
