@@ -41,8 +41,29 @@ class SetupRepairService:
         root = getattr(runtime_manager, "models_root", None)
         return Path(root) if root is not None else config.MODELS_DIR
 
+    def _artifact_paths(
+        self,
+        plan: dict[str, Any],
+        destination: str,
+    ) -> list[Path]:
+        paths = [self._models_root() / destination]
+        runtime = plan.get("runtime")
+        folders = (
+            runtime.get("model_folders")
+            if isinstance(runtime, dict)
+            else None
+        )
+        folder, separator, remainder = destination.partition("/")
+        if isinstance(folders, dict):
+            reported = folders.get(folder)
+            if isinstance(reported, (list, tuple)):
+                name = remainder if separator else folder
+                for base in reported:
+                    if isinstance(base, str) and base:
+                        paths.append(Path(base) / name)
+        return paths
+
     def _missing_models(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
-        models_root = self._models_root()
         missing: list[dict[str, Any]] = []
         for variant_id in plan.get("recommended") or []:
             found = self.catalog.variant(str(variant_id))
@@ -52,13 +73,17 @@ class SetupRepairService:
             missing_paths: list[str] = []
             present = 0
             for artifact in variant.artifacts:
-                path = models_root / artifact.destination
-                if not path.is_file():
+                candidates = self._artifact_paths(plan, artifact.destination)
+                found_path = next(
+                    (path for path in candidates if path.is_file()),
+                    None,
+                )
+                if found_path is None:
                     missing_paths.append(artifact.destination)
                     continue
                 present += 1
                 try:
-                    size = path.stat().st_size
+                    size = found_path.stat().st_size
                 except OSError:
                     missing_paths.append(artifact.destination)
                     continue
@@ -291,7 +316,7 @@ class SetupRepairService:
                 "Uses the existing managed Local Qwen setup flow.",
                 steps=[title],
                 kind="setup",
-                command_hint="kiyora setup (Local Qwen)",
+                command_hint="kiyora setup",
             ))
 
         services = stack_state.get("services") or {}

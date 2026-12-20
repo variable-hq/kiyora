@@ -187,6 +187,66 @@ async def test_blocked_runtime_still_offers_local_qwen_setup(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_plan_recognizes_models_in_reported_external_folders(tmp_path):
+    external = tmp_path / "external-comfy"
+    checkpoint = external / "checkpoints" / "model.safetensors"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"12345")
+    artifact = type(
+        "Artifact",
+        (),
+        {"destination": "checkpoints/model.safetensors", "source_bytes": 5},
+    )()
+    variant = type(
+        "Variant",
+        (),
+        {"id": "starter-image-sdxl-4step", "name": "External model", "artifacts": (artifact,)},
+    )()
+    bundle = type("Bundle", (), {"id": "starter-image-sdxl"})()
+    catalog = type(
+        "Catalog",
+        (),
+        {"variant": lambda self, variant_id: (bundle, variant)},
+    )()
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "model_folders": {"checkpoints": [str(checkpoint.parent)]},
+        "reasons": [],
+    }
+    llm = {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+    model_setup = FakeModelSetup(
+        tmp_path,
+        _plan(
+            runtime=runtime,
+            llm=llm,
+            recommended=["starter-image-sdxl-4step"],
+        ),
+    )
+    service = SetupRepairService(
+        model_setup=model_setup,  # type: ignore[arg-type]
+        stack_manager=FakeStackManager(),  # type: ignore[arg-type]
+        catalog=catalog,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is False
+    assert not any(
+        issue["code"] in {"model_missing", "model_incomplete"}
+        for issue in plan["issues"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_plan_is_clear_when_setup_is_complete(tmp_path):
     runtime = {
         "ready": True,

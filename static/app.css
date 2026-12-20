@@ -611,6 +611,11 @@ button.chip:hover { filter: brightness(1.15); }
 .hd-r { justify-content: flex-end; }
 .hd-r .sep { width: 1px; height: 18px; margin: 0 2px; background: var(--line-2); }
 .top-actions { display: flex; align-items: center; gap: 2px; }
+.top-actions #btn-setup-repair {
+  min-height: 28px;
+  padding: 0 10px;
+  margin-right: 6px;
+}
 .outputs-page .topbar, .metrics-page .topbar { display: flex; gap: 12px; }
 .outputs-page .top-actions, .metrics-page .top-actions { margin-left: auto; gap: 6px; }
 .mode-option.disabled { opacity: 0.5; cursor: not-allowed; }

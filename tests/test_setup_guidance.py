@@ -91,6 +91,31 @@ def test_remediation_explains_missing_prerequisites():
     assert "4096 bytes" in disk
 
 
+def test_remediation_adapts_to_platform_and_requested_version(monkeypatch):
+    monkeypatch.setattr(setup_guidance.platform, "system", lambda: "Linux")
+    linux = setup_guidance.remediation_for_reason({
+        "code": "python_unavailable",
+        "blocking": True,
+        "detected": "python3.12",
+        "required": "python",
+    })
+    assert linux is not None
+    assert "`python3.12`" in linux
+    assert "system package manager" in linux
+    assert "brew install" not in linux
+
+    monkeypatch.setattr(setup_guidance.platform, "system", lambda: "Darwin")
+    mac = setup_guidance.remediation_for_reason({
+        "code": "mps_python_unverified",
+        "blocking": True,
+        "required": [3, 13],
+    })
+    assert mac is not None
+    assert "Python 3.13" in mac
+    assert "`python3.13`" in mac
+    assert "brew install python@3.13" in mac
+
+
 def test_with_remediation_skips_non_blocking_reasons():
     non_blocking = {
         "code": "mps_managed_runtime_reuse",
@@ -109,7 +134,7 @@ def test_cli_setup_plan_prints_blocking_reasons_and_fixes():
     assert "Blocking issues:" in output
     assert "python_unavailable: Python is required" in output
     assert "detected python3.12; required python" in output
-    assert "fix: Install Python and make sure `python3.12` is on PATH" in output
+    assert "fix: Install Python 3.12 and make sure `python3.12` is on PATH" in output
     assert "mps_python_unverified:" in output
     assert "required 3.12" in output
     assert "fix: Install a native arm64 Python 3.12 interpreter" in output
@@ -128,8 +153,9 @@ def test_cli_setup_blocked_shows_reasons_and_actionable_error(monkeypatch, capsy
     captured = capsys.readouterr()
     assert "ComfyUI: blocked" in captured.err
     assert "Blocking issues:" in captured.err
-    assert "fix: Install Python and make sure `python3.12` is on PATH" in (
-        captured.err
+    assert (
+        "fix: Install Python 3.12 and make sure `python3.12` is on PATH"
+        in captured.err
     )
     assert (
         "kiyora: Setup is blocked: Python is required to create the managed "

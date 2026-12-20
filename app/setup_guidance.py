@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import platform
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -25,6 +27,50 @@ def format_value(value: Any) -> str:
     return str(value)
 
 
+def _python_version(reason: Mapping[str, Any]) -> str | None:
+    required = reason.get("required")
+    if (
+        isinstance(required, (list, tuple))
+        and len(required) == 2
+        and all(
+            isinstance(item, int) and not isinstance(item, bool)
+            for item in required
+        )
+    ):
+        return f"{required[0]}.{required[1]}"
+    detected = str(reason.get("detected") or "")
+    match = re.search(r"python(\d+\.\d+)", detected)
+    return match.group(1) if match else None
+
+
+def _python_install_hint(
+    reason: Mapping[str, Any],
+    *,
+    interpreter: str | None = None,
+    qualifier: str | None = None,
+) -> str:
+    version = _python_version(reason)
+    executable = interpreter or (f"python{version}" if version else "python3")
+    name = f"Python {version}" if version else "Python"
+    target = f"a {qualifier} {name} interpreter" if qualifier else name
+    base = f"Install {target} and make sure `{executable}` is on PATH"
+    system = platform.system().lower()
+    if system == "darwin":
+        package = f"python@{version}" if version else "python"
+        return f"{base} (on macOS with Homebrew: `brew install {package}`)."
+    if system == "linux":
+        return (
+            f"{base} with your system package manager, "
+            "then rerun `kiyora setup --plan`."
+        )
+    if system == "windows":
+        return (
+            f"{base} (for example from python.org), "
+            "then rerun `kiyora setup --plan`."
+        )
+    return f"{base}, then rerun `kiyora setup --plan`."
+
+
 def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
     """Return a concrete next step for a blocking setup reason."""
     code = str(reason.get("code") or "")
@@ -32,18 +78,11 @@ def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
     required = reason.get("required")
 
     if code == "python_unavailable":
-        executable = format_value(detected) if detected else "python"
-        return (
-            f"Install Python and make sure `{executable}` is on PATH "
-            "(on macOS with Homebrew: `brew install python@3.12`)."
-        )
+        detected_value = str(detected or "").replace("\\", "/")
+        executable = detected_value.rsplit("/", 1)[-1] or None
+        return _python_install_hint(reason, interpreter=executable)
     if code in {"mps_python_unverified", "mps_python_version_unsupported"}:
-        version = format_value(required) if required else "required"
-        return (
-            f"Install a native arm64 Python {version} interpreter on PATH "
-            "so the managed runtime can verify MPS support "
-            "(on macOS with Homebrew: `brew install python@3.12`)."
-        )
+        return _python_install_hint(reason, qualifier="native arm64")
     if code in {
         "mps_architecture_unsupported",
         "mps_python_architecture_unsupported",
