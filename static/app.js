@@ -104,7 +104,7 @@ const state = {
   },
 };
 
-const HISTORY_PAGE_SIZES = [5, 10, 15];
+const HISTORY_PAGE_SIZES = [5, 10, 15, 20];
 const HISTORY_PAGE_SIZE = 5;
 const HISTORY_PAGE_STORAGE = "kiyora_history_page_size";
 const PROFILE_STORAGE = "kiyora_profile";
@@ -3194,6 +3194,7 @@ function renderHistoryPager() {
   const first = state.historyTotal ? state.historyPage * size + 1 : 0;
   const last = Math.min(state.historyTotal, (state.historyPage + 1) * size);
   label.textContent = `${first}–${last} of ${state.historyTotal}`;
+  $("#btn-history-first").disabled = state.historyPage <= 0;
   $("#btn-history-prev").disabled = state.historyPage <= 0;
   $("#btn-history-next").disabled = state.historyPage >= pages - 1;
 }
@@ -8118,6 +8119,7 @@ function bind() {
   $("#btn-history-download").addEventListener("click", downloadHistorySelection);
   $("#btn-history-compare").addEventListener("click", compareHistorySelection);
   $("#btn-history-delete").addEventListener("click", deleteHistorySelection);
+  $("#btn-history-first").addEventListener("click", () => loadHistory(0));
   $("#btn-history-prev").addEventListener("click", () => loadHistory(state.historyPage - 1));
   $("#btn-history-next").addEventListener("click", () => loadHistory(state.historyPage + 1));
   $("#history-page-size").addEventListener("change", (event) => {

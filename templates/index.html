@@ -370,6 +370,9 @@
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-check"></use></svg>
             Select
           </button>
+          <a class="btn sm ghost" id="btn-see-all" data-token-link="/outputs"
+             href="/outputs" target="_blank" rel="noopener"
+             title="Browse every result in a new tab">See all</a>
         </div>
         <div class="history-bar selecting hidden" id="history-select-bar"
              role="toolbar" aria-label="Actions for selected results">
@@ -408,14 +411,16 @@
                 <option value="5" selected>5</option>
                 <option value="10">10</option>
                 <option value="15">15</option>
+                <option value="20">20</option>
               </select>
             </label>
-            <a class="btn sm ghost" id="btn-see-all" data-token-link="/outputs"
-               href="/outputs" target="_blank" rel="noopener"
-               title="Browse every result in a new tab">See all</a>
             <button class="ib sm" id="btn-refresh" type="button"
                     title="Refresh history" aria-label="Refresh history">
               <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-rerun"></use></svg>
+            </button>
+            <button class="ib sm" id="btn-history-first" type="button"
+                    title="First page" aria-label="First page" disabled>
+              <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-first"></use></svg>
             </button>
             <button class="ib sm" id="btn-history-prev" type="button"
                     title="Newer jobs" aria-label="Newer jobs" disabled>

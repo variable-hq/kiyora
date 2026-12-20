@@ -46,14 +46,16 @@ def test_create_tabs_and_status_bar_replace_the_old_bottom_bar():
         assert f'data-create-tab="{name}"' in html
         assert f'id="create-panel-{name}"' in html
     assert 'id="history-page-size"' in html
-    status = html[html.index('id="create-status-bar"'):html.index('</main>')]
+    status = html[html.index('id="create-status-bar"') : html.index("</main>")]
     assert 'id="metrics-resources"' in status
     assert 'id="statusbar-stats"' in status
     assert 'id="btn-free-memory"' in status
-    metrics = html[html.index('id="create-panel-metrics"'):html.index('id="create-panel-recipes"')]
+    metrics = html[
+        html.index('id="create-panel-metrics"') : html.index('id="create-panel-recipes"')
+    ]
     assert 'id="metrics-cards"' in metrics
     assert 'id="btn-metrics-open"' in metrics
-    assert 'icon-external' in metrics
+    assert "icon-external" in metrics
     assert 'id="recipes-tray"' not in html
     assert 'id="mode-switch"' not in html
 
@@ -65,7 +67,22 @@ def test_history_results_use_native_keyboard_open_controls():
     assert 'open.className = "history-open"' in js
     assert 'open.setAttribute("aria-label", open.title)' in js
     assert 'open.addEventListener("click", () => openHistoryJob(job, { scroll: true }))' in js
-    assert "item.addEventListener(\"click\"" not in js
+    assert 'item.addEventListener("click"' not in js
+
+
+def test_history_controls_support_first_page_twenty_results_and_inline_see_all():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    assert '<option value="20">20</option>' in html
+    assert 'id="btn-history-first"' in html
+    assert "icon-first" in html
+    history_bar = html[html.index('id="history-bar"') : html.index('id="history-select-bar"')]
+    assert 'id="btn-see-all"' in history_bar
+    assert "#btn-history-first" in js
+    assert "HISTORY_PAGE_SIZES = [5, 10, 15, 20]" in js
+    assert ".pane.r" in css and "align-self: start" in css
 
 
 def test_create_tabs_support_arrow_home_and_end_navigation():
@@ -89,7 +106,7 @@ def test_kira_overlay_and_monitor_status_keep_existing_controls():
     assert 'id="job-status"' in html
     assert '"#monitor-job-status"' in js
     assert '$("#chat-scrim").addEventListener("click", closeChat)' in js
-    assert "document.addEventListener(\"keydown\", handleChatKeyboard)" in js
+    assert 'document.addEventListener("keydown", handleChatKeyboard)' in js
 
 
 def test_create_responsive_layout_and_status_are_wired():
@@ -102,7 +119,7 @@ def test_create_responsive_layout_and_status_are_wired():
     assert ".tabbar {" in css
     assert "body:has(.chat-drawer:not(.hidden)) { overflow: hidden; }" not in css
     assert "function renderCreateStatusBar()" in js
-    assert 'renderCreateStatusBar();' in js
+    assert "renderCreateStatusBar();" in js
     assert "function bindPhoneTabs()" in js
 
 

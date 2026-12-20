@@ -142,8 +142,9 @@ and [kira.md](guides/kira.md).
   `#create-tab-recipes` with panels `#create-panel-history`,
   `#create-panel-metrics` and `#create-panel-recipes`.
   - History: `#history-list`, `#history-pager`, `#history-page`,
-    `#history-page-size` (5, 10 or 15 per page), `#btn-history-prev`,
-    `#btn-history-next`, `#btn-refresh`, `#btn-see-all` (opens `/outputs`).
+    `#history-page-size` (5, 10, 15 or 20 per page), `#btn-history-first`,
+    `#btn-history-prev`, `#btn-history-next`, `#btn-refresh`,
+    `#btn-see-all` (in `#history-bar`, opens `/outputs`).
     `#btn-history-select` starts select mode (`#history-select-bar`,
     `#history-select-all`: `#btn-history-download`, `#btn-history-compare`,
     `#btn-history-delete`, `#btn-history-select-done`).
