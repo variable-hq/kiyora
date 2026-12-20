@@ -6,8 +6,8 @@ in `.opencode/agents/kira-guide.md` and `kira-admin.md`.
 
 Curated orientation for Kira. Read this first, then only the files a question
 actually needs. `AGENTS.md` is the short project guide; the detail is in
-[operations.md](operations.md), [reference.md](reference.md), [studio.md](studio.md)
-and [kira.md](kira.md).
+[operations.md](guides/operations.md), [reference.md](reference/reference.md), [studio.md](guides/studio.md)
+and [kira.md](guides/kira.md).
 
 ## Read-first order
 
@@ -37,7 +37,7 @@ and [kira.md](kira.md).
 | `app/actions.py` | per-turn tokens for Kira's typed stack tools |
 | `app/kira_cli.py` | `kiyora kira list` / `kiyora kira land` workspace landing |
 | `app/agent_tools.py` | Agent tool definitions (generation, Studio), shared by `kiyora mcp` and Kira |
-| `app/mcp_server.py` | `kiyora mcp`: MCP server for external agents, see `docs/mcp.md` |
+| `app/mcp_server.py` | `kiyora mcp`: MCP server for external agents, see `docs/guides/mcp.md` |
 | `app/paid.py` | paid GPU budget ledger and NSFW gate |
 | `app/studio.py` | Studio projects, items, cast, templates, anchor resolution |
 | `app/studio_transfer.py` | Cross-project cast/pin/look import and zip bundles |
@@ -94,14 +94,13 @@ and [kira.md](kira.md).
 
 ## UI map (`templates/index.html`, `static/app.js`)
 
-- Header: `#mode-switch` with `#mode-local` / `#mode-paid`, the
-  `#btn-mode-setup` CTA, `#view-switch` with `#view-create-btn` /
+- Header: the `#btn-cmdk` command bar, `#view-switch` with `#view-create-btn` /
   `#view-studio-btn`, `#btn-chat` and `#btn-docs` as icon buttons, the settings
   gear (`#btn-settings`), the read-only `#kiyora-status` pill (`#kiyora-dot`,
   `#kiyora-label`; Ready/Generating/Starting/Partial/Offline/Error; it names the
   other scope when only that scope is busy), `#brand-home`.
-  The active scope lives in `state.mode` and `?mode=local|paid`; Paid tints the
-  mark, the mode chip and Generate gold. The view toggle follows `?view=` and
+  There is no scope switch: a Paid profile shows a gold coin chip and Generate
+  carries its estimate; `state.mode` and `?mode=` follow the selected profile. The view toggle follows `?view=` and
   replaces the old Studio button and back link.
 - Create panel: `#profile`, `#prompt`, `#negative`, `#lora-mode`,
   `#btn-enhance`, `#btn-generate`, preset chips, `#param-<field>` advanced
@@ -236,7 +235,7 @@ chain lands on each sampler; the `_fast` pair bakes the 4-step LightX2V LoRA
 pair into the graph. `vace_edit_paid` is the 14B VACE edit profile and the
 Paid video revise default. `backends.json` may carry a `paid-local` standard
 stand-in for testing the Paid scope against this machine. `paid-gpu` is a
-disabled remote stub and `docs/paid-backend.md` is the setup guide.
+disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
 
 ## Where to change what
 

@@ -3,15 +3,15 @@
 Six proposals in three sets, each with a dark and a light variant. They are
 **proposals**: nothing in the app has been changed to match them. They are static
 HTML pages that open directly in a browser (no server, no build, no network) and
-reuse the committed media in [`studio/samples/`](../../studio/samples/).
+reuse the committed media in [`studio/samples/`](../../../studio/samples/).
 
-Start with the [current-state baseline](../brand-current-state.html) and the
-[baseline section of `BRANDS.md`](../../BRANDS.md#pre-tide-baseline-historical).
+Start with the [current-state baseline](../current-state.html) and the
+[baseline section of `BRANDS.md`](../../../BRANDS.md#pre-tide-baseline-historical).
 Every candidate uses the names **Kiyora** and **Kira**.
 
 > **Decision (2026-12-16):** the project adopted **Set 2B: Obsidian Tide (dark) and
 > Obsidian Mist (light)** as the formal brand direction. It is recorded in
-> [`BRANDS.md`](../../BRANDS.md#direction). The recommendation further down was
+> [`BRANDS.md`](../../../BRANDS.md#direction). The recommendation further down was
 > written before this decision and is kept as the review record; it no longer
 > reflects the chosen direction.
 

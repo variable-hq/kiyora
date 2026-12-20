@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ _MANIFEST_KEYS = {
     "models",
     "backends",
 }
+_OPTIONAL_KEYS = {"plugin"}
 _RESOURCE_KEYS = ("workflows", "loras", "studio", "models", "backends")
 _RATINGS = {"public", "sfw", "nsfw"}
 
@@ -43,6 +45,7 @@ class Overlay:
     studio: Path | None
     models: Path | None
     backends: Path | None
+    plugin: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -106,8 +109,8 @@ def load_overlay(root: str | Path) -> Overlay:
         raise _fail(manifest, f"invalid JSON: {exc.msg}") from exc
     if not isinstance(data, dict):
         raise _fail(manifest, "manifest must be an object")
-    missing = _MANIFEST_KEYS - data.keys()
-    unknown = data.keys() - _MANIFEST_KEYS
+    missing = (_MANIFEST_KEYS - _OPTIONAL_KEYS) - data.keys()
+    unknown = data.keys() - _MANIFEST_KEYS - _OPTIONAL_KEYS
     if missing:
         raise _fail(manifest, f"missing fields: {', '.join(sorted(missing))}")
     if unknown:
@@ -150,12 +153,18 @@ def load_overlay(root: str | Path) -> Overlay:
         elif not path.is_dir():
             raise _fail(manifest, f"{resource} path must be a directory")
         paths[resource] = path
+    plugin: Path | None = None
+    if data.get("plugin") is not None:
+        plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
+        if plugin.suffix != ".py" or not plugin.is_file():
+            raise _fail(manifest, "plugin must name an existing .py file")
     return Overlay(
         id=overlay_id,
         name=name,
         version=version,
         requires_core=None if required is None else str(required).strip(),
         root=overlay_root,
+        plugin=plugin,
         **paths,
     )
 
@@ -366,6 +375,32 @@ def validate_resource(plan: OverlayPlan, resource: str) -> None:
             _json_object(source, path if path.is_dir() else overlay.root)
 
 
+def validate_plugin(overlay: Overlay) -> None:
+    """Check a plugin's shape from its source; the doctor never imports it."""
+    if overlay.plugin is None:
+        return
+    try:
+        tree = ast.parse(overlay.plugin.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise _fail(overlay.plugin, f"plugin cannot be parsed: {exc}") from exc
+    names = {
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    if "register" not in names:
+        raise _fail(overlay.plugin, "plugin must define register(api)")
+    assigned = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    if "API_VERSION" not in assigned:
+        raise _fail(overlay.plugin, "plugin must set API_VERSION")
+
+
 def validate_plan(plan: OverlayPlan | None = None) -> dict[str, Any]:
     selected = plan or load_plan()
     return {
@@ -396,4 +431,16 @@ def validate_content() -> dict[str, Any]:
     studio.load_templates()
     backends.BackendRegistry().load()
     load_catalog()
-    return validate_plan(selected)
+    for overlay in selected.overlays:
+        validate_plugin(overlay)
+    report = validate_plan(selected)
+    report["plugins"] = [
+        {
+            "overlay": overlay.id,
+            "path": str(overlay.plugin),
+            "enabled": config.ALLOW_OVERLAY_PLUGINS,
+        }
+        for overlay in selected.overlays
+        if overlay.plugin is not None
+    ]
+    return report

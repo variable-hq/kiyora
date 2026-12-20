@@ -449,6 +449,8 @@ function renderModelSetup() {
       .filter((reason) => reason.message)
       .slice(0, 2)
       .map((reason) => reason.message);
+    const offload = (variant.fit || {}).cpu_offload;
+    if (offload?.message) fitReasons.push(offload.message);
     const resolved = previewRequested.get(variant.variant_id);
     note.textContent = resolved
       ? `Will resolve to ${resolved.name || resolved.variant_id}. ${fitReasons.join(" ")}`

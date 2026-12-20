@@ -18,12 +18,13 @@ Read this file first, then only what the task needs.
 | Need | Read |
 |---|---|
 | Module, API and UI index; where to change what | [docs/assistant-map.md](docs/assistant-map.md) |
-| Commands, services, host and WSL nuances, FLUX 3 patch | [docs/operations.md](docs/operations.md) |
-| Profiles, Local vs Paid, data layout, API routes | [docs/reference.md](docs/reference.md) |
-| Studio projects (draft → lock → produce, cast, batch, exports) | [docs/studio.md](docs/studio.md) |
-| Kira: agents, sandbox, tools, landing, context | [docs/kira.md](docs/kira.md) |
-| Config and paths | [docs/configuration.md](docs/configuration.md) |
-| MCP server | [docs/mcp.md](docs/mcp.md) |
+| Commands, services, host and WSL nuances, FLUX 3 patch | [docs/guides/operations.md](docs/guides/operations.md) |
+| Profiles, Local vs Paid, data layout, API routes | [docs/reference/reference.md](docs/reference/reference.md) |
+| Studio projects (draft → lock → produce, cast, batch, exports) | [docs/guides/studio.md](docs/guides/studio.md) |
+| Kira: agents, sandbox, tools, landing, context | [docs/guides/kira.md](docs/guides/kira.md) |
+| Config and paths | [docs/guides/configuration.md](docs/guides/configuration.md) |
+| MCP server | [docs/guides/mcp.md](docs/guides/mcp.md) |
+| Everything else (guides, reference, user handbook) | [docs/README.md](docs/README.md) |
 | Visual and verbal identity | `BRANDS.md` (repo root, checkout only) |
 | Tests and CI | `CONTRIBUTING.md` (repo root, checkout only) |
 
@@ -38,7 +39,7 @@ kiyora doctor            # GPU, RAM, model and service checks
 ```
 
 The full command list (stop, restart, free, logs, ask, mcp, lora, kira, services) is
-in [docs/operations.md](docs/operations.md).
+in [docs/guides/operations.md](docs/guides/operations.md).
 
 ## Layout
 
@@ -59,8 +60,8 @@ under `KIYORA_MODELS_DIR`. Adding a profile needs only the two JSON files.
 
 - **One job at a time.** Restarting the app kills in-flight jobs and marks them
   `interrupted`.
-- **Local vs Paid:** a job's mode follows the backend it actually ran on, never the
-  header toggle. Paid generation asks for confirmation unless the operator turns
+- **Local vs Paid:** a job's mode follows the backend it actually ran on, never a
+  UI setting. Paid generation asks for confirmation unless the operator turns
   `paid_confirm` off. External agent tools are Local-only unless the operator opts
   in; Kira's typed tools cannot enqueue paid GPU jobs, and assistant model billing is
   separate.
@@ -74,7 +75,7 @@ under `KIYORA_MODELS_DIR`. Adding a profile needs only the two JSON files.
   Admin reads the repo read-only and Workspace writes only its own clone. Without it
   (`off`, or `auto` with no bubblewrap) no filesystem policy applies. The mask covers
   credential directories only, not repo files such as `.env`. Details:
-  [docs/kira.md](docs/kira.md).
+  [docs/guides/kira.md](docs/guides/kira.md).
 - **Never put models on `/mnt/c` or `/mnt/e`** (9p reads are ~100× slower).
 - **Never commit `data/`.** It is runtime state.
 

@@ -1,7 +1,7 @@
 # Studio projects
 
 Reference for the Studio view. `AGENTS.md` points here; the module index is in
-[assistant-map.md](assistant-map.md).
+[assistant-map.md](../assistant-map.md).
 
 **Studio** is a dedicated view (`/?view=studio`), not a modal. It holds
 workflow projects that move through **draft → lock → produce**:

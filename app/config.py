@@ -333,6 +333,14 @@ ALLOW_PRIVATE_CALLBACKS = _boolean(
     ),
     "KIYORA_ALLOW_PRIVATE_CALLBACKS",
 )
+ALLOW_OVERLAY_PLUGINS = _boolean(
+    _value(
+        "KIYORA_ALLOW_OVERLAY_PLUGINS",
+        ("security", "allow_overlay_plugins"),
+        default=False,
+    ),
+    "KIYORA_ALLOW_OVERLAY_PLUGINS",
+)
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()

@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import config, overlay_plugins, overlays
+
+GOOD = """\
+from pathlib import Path
+
+API_VERSION = 1
+Path(__file__).with_name("imported").touch()
+
+
+def register(api):
+    @api.router.get("/ping")
+    async def ping():
+        return {"overlay": api.overlay_id}
+"""
+
+
+def _overlay(root: Path, overlay_id: str, source: str, plugin: str = "plugin.py") -> Path:
+    root.mkdir(parents=True)
+    (root / "plugin.py").write_text(source, encoding="utf-8")
+    (root / "overlay.json").write_text(json.dumps({
+        "schema_version": 1, "id": overlay_id, "name": overlay_id, "version": "1.0.0",
+        "requires_core": None, "workflows": None, "loras": None, "studio": None,
+        "models": None, "backends": None, "plugin": plugin,
+    }), encoding="utf-8")
+    return root
+
+
+def _mount(monkeypatch, roots, *, allowed: bool):
+    monkeypatch.setattr(config, "OVERLAY_ROOTS", tuple(roots))
+    monkeypatch.setattr(config, "ALLOW_OVERLAY_PLUGINS", allowed)
+    app = FastAPI()
+    return app, overlay_plugins.mount(app)
+
+
+def test_plugins_are_declared_but_never_imported_without_opt_in(tmp_path, monkeypatch):
+    root = _overlay(tmp_path / "good", "good", GOOD)
+
+    app, report = _mount(monkeypatch, [root], allowed=False)
+
+    assert report == [{"overlay": "good", "state": "disabled"}]
+    assert not (root / "imported").exists()
+    assert TestClient(app).get("/api/plugins/good/ping").status_code == 404
+
+
+def test_opted_in_plugin_serves_routes_and_a_broken_one_is_isolated(tmp_path, monkeypatch):
+    good = _overlay(tmp_path / "good", "good", GOOD)
+    crashing = _overlay(tmp_path / "crash", "crash", "raise RuntimeError('boom')\n")
+    stale = _overlay(tmp_path / "stale", "stale", GOOD.replace("API_VERSION = 1", "API_VERSION = 9"))
+
+    app, report = _mount(monkeypatch, [crashing, stale, good], allowed=True)
+
+    assert {item["overlay"]: item["state"] for item in report} == {
+        "crash": "failed", "stale": "failed", "good": "loaded",
+    }
+    client = TestClient(app)
+    assert client.get("/api/plugins/good/ping").json() == {"overlay": "good"}
+    assert client.get("/api/plugins/crash/ping").status_code == 404
+
+
+@pytest.mark.parametrize("plugin", ["../plugin.py", "plugin.txt", "missing.py"])
+def test_manifest_rejects_unsafe_or_missing_plugin_paths(tmp_path, plugin):
+    root = _overlay(tmp_path / "o", "o", GOOD, plugin=plugin)
+    (root / "plugin.txt").write_text("x", encoding="utf-8")
+
+    with pytest.raises(overlays.OverlayError):
+        overlays.load_overlay(root)
+
+
+@pytest.mark.parametrize("source", ["API_VERSION = 1\n", "def register(api):\n    pass\n"])
+def test_validation_checks_plugin_shape_without_running_it(tmp_path, source):
+    root = _overlay(tmp_path / "o", "o", source + "\nraise SystemExit('executed')\n")
+    overlay = overlays.load_overlay(root)
+
+    with pytest.raises(overlays.OverlayError, match="plugin must"):
+        overlays.validate_plugin(overlay)
+
+    overlays.validate_plugin(overlays.load_overlay(_overlay(tmp_path / "ok", "ok", GOOD)))
+    assert not (tmp_path / "ok" / "imported").exists()

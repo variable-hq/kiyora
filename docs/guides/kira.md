@@ -150,3 +150,28 @@ For creative asks, Kira may use 2–3 named directions with starter prompts, the
 pick one and ask a single narrowing question. Errors and destructive actions
 stay terse and warm-free. Go longer only when the user asks or safety requires
 it.
+
+## Configuration
+
+```ini
+KIYORA_CHAT_MODEL_GUIDE=opencode/deepseek-v4.1-flash-free
+KIYORA_CHAT_MODEL_ADMIN=opencode-go/deepseek-v4.1-flash
+KIYORA_CHAT_VISION_MODEL=    # optional image fallback; empty = selected model
+KIYORA_CHAT_AGENT_GUIDE=kira-guide
+KIYORA_CHAT_AGENT_ADMIN=kira-admin
+KIYORA_CHAT_ADMIN=1          # 0 forces guide mode server-side
+KIYORA_CHAT_TIMEOUT_S=300
+KIYORA_CHAT_MAX_IMAGE_MB=10
+KIYORA_OPENCODE_BIN=~/.opencode/bin/opencode
+```
+
+The wrapper shells out to `opencode run --format json` per message, streams text
+and tool events over SSE, and keeps the session id so follow-ups have context.
+Chat history also lives in `localStorage`; **Clear** drops both, and a Kiyora
+restart starts a new session. The server validates the requested model against
+the curated free/paid Flash catalog.
+
+The assistant reads the effective `settings.nsfw_enabled` value from the live
+UI state. With it off, it keeps answers non-explicit. With an explicit advanced
+opt-in, lawful adult content is allowed; it still refuses sexual content
+involving minors, non-consensual imagery and illegal content.

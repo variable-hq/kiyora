@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to backends.json. The paid-gpu entry is a disabled remote stub; enable it only after configuring a compatible standard ComfyUI host. See docs/paid-backend.md.",
+  "_comment": "Copy to backends.json. The paid-gpu entry is a disabled remote stub; enable it only after configuring a compatible standard ComfyUI host. See docs/guides/paid-backend.md.",
   "default": "local",
   "backends": [
     {

@@ -26,20 +26,22 @@ runtime data lives and the main HTTP routes. `AGENTS.md` points here.
 A profile becomes available when every path in `requires_models` exists under
 `KIYORA_MODELS_DIR`. Adding a profile requires only the two JSON files.
 
-**Local vs Paid.** The header's `Local │ Paid` switch scopes the studio.
-A job's mode follows the backend it actually ran on, never the toggle: `local`
+**Local vs Paid.** The profile picker lists Local profiles first and Paid profiles
+beneath them; a Paid profile carries a gold coin chip and Generate shows its cost
+estimate. There is no scope switch. A job's mode follows the backend it actually
+ran on: `local`
 is this machine, `paid` is any remote backend including the unmetered
 `standard` tier. `GET /api/jobs`, `/api/metrics`, `/api/profiles`,
 `/api/sessions`, `/outputs` and `/metrics` accept `?mode=local|paid`; absent
-means `local`. The session stitch, rename and clear actions take the same
+means `local` on the API, while the UI lists every job (`mode=all`). The session stitch, rename and clear actions take the same
 scope. `GET /api/modes` reports whether an enabled remote backend
-exists; with none, Paid is disabled with a **Set up Paid** CTA. The shipped
+exists; with none, Paid profiles are disabled and point to **Settings → Paid**. The shipped
 `paid-gpu` entry is a disabled Vast.ai stub; adding/enabling a backend in
 `backends.json` requires a Kiyora restart. **Settings → Paid** lists the paid
 backends with a **Test** probe, the last five ledger rows and the
 confirm-to-spend toggle; `GET /api/backends/{id}/probe` returns ComfyUI version,
 GPU, VRAM and latency. The paid ledger still follows `tier: paid`, independently
-of the scope a job appears in.
+of the mode a job is listed under.
 Telegram's profile picker stays on Local profiles so an inbound caption cannot
 spend without confirmation; explicit API callers can still name a Paid profile.
 The Paid Wan profiles use

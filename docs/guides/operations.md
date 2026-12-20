@@ -32,10 +32,9 @@ One-port URLs through nginx on `127.0.0.1:80`: `/` → Kiyora, `/llm/` → promp
 LLM, `/comfy/` → ComfyUI (config: `/etc/nginx/sites-available/kiyora`). The
 custom `-p` port is direct-only; the proxy target stays `7860`.
 
-The header shows the **Local │ Paid** scope switch, the **Create │ Studio**
-view toggle, and one read-only Ready/Starting/Partial/Offline/Error pill, which
-becomes a blinking Generating while the queue is busy. Assistant and Docs are
-icon buttons beside Settings.
+The header shows the ⌘K command bar, the **Create │ Studio** view switch, and one
+read-only Ready/Starting/Partial/Offline/Error pill, which becomes Generating while
+the queue is busy. Kira, theme, Docs and Settings are icon buttons.
 **Settings → Services** holds three inline service pills (Stack, ComfyUI, LLM);
 the first toggles both services, the others toggle one. Starting is asynchronous:
 the pills and the header settle only after each health probe succeeds. The
@@ -65,3 +64,59 @@ health checks fail outside the restart flow).
   and architecture (block count). Qwen-Image 1.0 has 60 transformer blocks,
   2.1 has 32. A converted 1.0 LoRA on a 2.1 model silently drops blocks. Always
   confirm `N patches attached` with zero `lora key not loaded` warnings.
+
+## Stack lifecycle
+
+### Normal use
+
+- `kiyora start` starts the UI. Use **Settings → Services** (or `kiyora up`) for services.
+- ComfyUI and the LLM are detached process groups: restarting the Kiyora UI does
+  **not** stop them.
+- `kiyora-wsl down` stops services and the UI; `kiyora-wsl services stop` stops only the
+  services and leaves the control surface up.
+- Stopping while a job is queued or running is refused. Finish/cancel the job,
+  or pass `--force` / `{"force": true}`.
+- Logs: `~/.local/state/ai/comfyui.log`, `~/.local/state/ai/llm.log`,
+  `~/.local/state/ai/kiyora.log`.
+
+### Freeing GPU and RAM between runs
+
+ComfyUI keeps the models from the last job pinned in VRAM and system RAM, and
+the prompt LLM holds roughly 4-5 GB of RAM while idle. On an 8 GB card that is
+often the difference between the next run fitting and hitting an OOM.
+
+- `kiyora free` asks ComfyUI to unload cached models and empty its CUDA cache.
+  The next job reloads them from `/mnt/ai` (ext4), usually in seconds.
+- `kiyora free --llm` also stops the prompt LLM, returning its RAM. Enhance
+  prompt fails with `503` and history titles fall back to the prompt text until
+  the LLM is started again (`kiyora-wsl llm` or the **LLM** pill in Settings).
+- The same action is **Free memory** in the Metrics pane. It is refused
+  while a job is queued or running; the API accepts `force: true`.
+- For long idle gaps, `kiyora-wsl services stop` returns everything, at the cost of
+  a cold ComfyUI start (up to ~60 s).
+- Optional ComfyUI tuning: `--cache-ram 2 6` caps how much idle model data
+  stays cached in RAM (reloads cost disk time), and `--vram-headroom` keeps a
+  little VRAM free for the Windows desktop. `--lowvram` is a no-op on
+  ComfyUI 0.48 because dynamic VRAM is enabled by default.
+
+### Windows / WSL
+
+- Services do **not** autostart with WSL. One `kiyora start` per session is enough.
+- The model disk is an ext4 VHDX on `E:`. `kiyora start` checks
+  `/mnt/ai` first. If it is missing or stale after a reboot or `wsl --shutdown`,
+  it re-triggers the elevated `WSL-AI-ModelDisk` task and remounts the disk. The
+  check is a no-op (~4 ms) when the mount is healthy.
+- Manual fallback, from an **elevated** Windows PowerShell:
+  ```powershell
+  wsl --mount --vhd "E:\WSL\ai-models.vhdx" --bare
+  ```
+  Then in Ubuntu:
+  ```bash
+  wsl.exe -u root -- systemctl start mnt-ai.mount
+  ```
+- The same task attaches the disk at each Windows logon. Logging off/on is
+  gentler than `wsl --shutdown`.
+- If the model disk is missing, the UI toggle reports a clear `409` instead of
+  starting a broken ComfyUI.
+- Reclaiming space on `C:` is optional. Use `diskpart` compaction, never
+  `--allow-unsafe` sparse VHD (WSL disables it for data-safety reasons).

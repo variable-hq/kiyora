@@ -51,13 +51,10 @@ packages = ["app"]
 "studio/templates" = "app/resources/studio/templates"
 "loras" = "app/resources/loras"
 "models/catalog.json" = "app/resources/models/catalog.json"
+"docs/README.md" = "app/resources/docs/README.md"
 "docs/assistant-map.md" = "app/resources/docs/assistant-map.md"
-"docs/operations.md" = "app/resources/docs/operations.md"
-"docs/reference.md" = "app/resources/docs/reference.md"
-"docs/studio.md" = "app/resources/docs/studio.md"
-"docs/kira.md" = "app/resources/docs/kira.md"
-"docs/configuration.md" = "app/resources/docs/configuration.md"
-"docs/mcp.md" = "app/resources/docs/mcp.md"
+"docs/guides" = "app/resources/docs/guides"
+"docs/reference" = "app/resources/docs/reference"
 "AGENTS.md" = "app/resources/AGENTS.md"
 "README.md" = "app/resources/README.md"
 
@@ -71,13 +68,10 @@ include = [
   "/studio",
   "/loras",
   "/models/catalog.json",
+  "/docs/README.md",
   "/docs/assistant-map.md",
-  "/docs/operations.md",
-  "/docs/reference.md",
-  "/docs/studio.md",
-  "/docs/kira.md",
-  "/docs/configuration.md",
-  "/docs/mcp.md",
+  "/docs/guides",
+  "/docs/reference",
   "/AGENTS.md",
   "/tests",
   "/README.md",

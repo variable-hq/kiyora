@@ -58,6 +58,7 @@ from . import (
     naming,
     notifiers,
     output_capabilities,
+    overlay_plugins,
     paid,
     postprocess,
     rating_policy,
@@ -6550,3 +6551,6 @@ async def media_thumbnail(job_id: str):
         except Exception as exc:
             raise HTTPException(500, f"Thumbnail failed: {exc}") from exc
     return FileResponse(out, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+overlay_plugins.mount(app)

@@ -1,0 +1,128 @@
+# HTTP API
+
+The main HTTP routes, grouped by area.
+
+
+## API
+
+All paths are relative to `http://127.0.0.1:7860`. If `KIYORA_UI_TOKEN` is
+set, send it as `X-API-Token`.
+
+### System and stack
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | app + ComfyUI + LLM + stack status |
+| GET | `/api/stack` | service states, readiness, summary |
+| POST | `/api/stack` | `{"action":"start|stop|restart","service":"comfy|llm","force":false}` |
+| GET | `/api/backends` | backends; `?probe=true` to ping each |
+| GET | `/api/metrics` | aggregate stats |
+| GET | `/api/system` | live GPU utilization/VRAM/temperature and RAM/swap |
+| POST | `/api/profiles/{id}/resolve` | preview preset → width/height/steps for the UI |
+| GET | `/api/paid` | monthly pool, spend, remaining, ledger, paid backends |
+
+### Jobs and media
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/jobs` | create a job |
+| GET | `/api/jobs` | list (`limit`, `offset`, `status`) |
+| GET | `/api/jobs/{id}` | one job |
+| GET | `/api/jobs/{id}/events` | SSE live progress |
+| POST | `/api/jobs/{id}/cancel` | stop a running job (queued jobs are marked cancelled) |
+| POST | `/api/jobs/{id}/retry` | re-queue; optional `{"revision":"…"}` adds a direction |
+| DELETE | `/api/jobs/{id}` | delete a queued/finished job; outputs too unless `?keep_files=true` |
+| GET | `/api/jobs/{id}/error` | error artifact |
+| POST | `/api/jobs/{id}/upscale` | queue an upscale |
+| POST | `/api/jobs/{id}/revise` | use the output as Ref 1; `{"revision":"…","profile":"flux3_edit","reference_ids":["…"]}` (image→FLUX 3 edit, video→VACE) |
+| POST | `/api/jobs/{id}/enhance` | remove BG / denoise |
+| POST | `/api/jobs/{id}/use-as-input` | feed output back in |
+| POST | `/api/uploads` | upload media |
+| GET | `/api/uploads` | recent uploads |
+| GET | `/media/outputs/{job}/{file}` | output file |
+| GET | `/media/inputs/{upload_id}` | input file |
+| GET | `/media/thumbnails/{job}.jpg` | thumbnail |
+
+### Studio
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/studio/templates` | project templates |
+| GET | `/api/studio/projects` | list with item/job counts |
+| POST | `/api/studio/projects` | create `{name, template, settings?}` |
+| GET | `/api/studio/projects/{id}` | project, items, take snapshots |
+| PATCH | `/api/studio/projects/{id}` | rename, change stage/settings |
+| DELETE | `/api/studio/projects/{id}` | delete; jobs kept unless `?keep_jobs=false` |
+| POST | `/api/studio/projects/{id}/draft` | `{prompt, count, profile?}` creates one item with N takes |
+| POST | `/api/studio/projects/{id}/lock` | `{job_id, continue_from?}` sets the anchor |
+| POST | `/api/studio/projects/{id}/unlock` | clear the anchor |
+| POST | `/api/studio/projects/{id}/batch` | `{prompts, generate?}` add items from lines and optionally queue takes |
+| POST | `/api/studio/projects/{id}/stitch` | join the accepted clips in board order |
+| POST | `/api/studio/projects/{id}/export` | `{format: "sheet"\|"zip"\|"mp4"}` accepted takes |
+| POST | `/api/studio/projects/{id}/items` | `{items:[…]}` add board items |
+| POST | `/api/studio/projects/{id}/items/{item_id}` | update prompt/label/params/refs/cast |
+| DELETE | `/api/studio/projects/{id}/items/{item_id}` | remove an item |
+| POST | `/api/studio/projects/{id}/items/{item_id}/generate` | produce a take |
+| POST | `/api/studio/projects/{id}/items/{item_id}/accept` | `{job_id}` keep a take |
+| POST | `/api/studio/projects/{id}/items/{item_id}/retry` | re-queue |
+| POST | `/api/studio/projects/{id}/items/{item_id}/revise` | `{revision}` revise the accepted take |
+| POST | `/api/studio/projects/{id}/assets` | `{name, role, prompt?, job_id?\|upload_id?}` add cast |
+| POST | `/api/studio/projects/{id}/assets/{asset_id}` | edit name/role/prompt/negative |
+| DELETE | `/api/studio/projects/{id}/assets/{asset_id}` | remove a cast member and detach it |
+| POST | `/api/studio/import-sessions` | turn legacy session tags into projects |
+
+### Profiles and LoRAs
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/profiles` | profiles with availability |
+| POST | `/api/profiles/reload` | re-read `workflows/` |
+| GET | `/api/loras` | catalogue (`?profile=`) |
+| GET | `/api/loras/suggest` | suggestions (`?profile=&prompt=`) |
+
+### Recipes and sessions
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/recipes` | list |
+| POST | `/api/recipes` | create/update |
+| DELETE | `/api/recipes/{id}` | delete |
+| POST | `/api/recipes/from-job/{id}` | save a job as a recipe |
+| GET | `/api/sessions` | grouped sessions |
+| PATCH | `/api/sessions/{name}` | rename/move the tag: `{"name":"new"}` |
+| DELETE | `/api/sessions/{name}` | remove the tag from its jobs (jobs are kept) |
+| POST | `/api/sessions/{name}/stitch` | stitch a session's clips |
+| POST | `/api/stitch` | stitch explicit `job_ids` |
+
+### Settings and notifications
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/settings` | public settings |
+| PUT | `/api/settings` | update |
+| DELETE | `/api/settings/{key}` | clear a secret |
+| POST | `/api/settings/test/discord` | test webhook |
+| POST | `/api/settings/test/telegram` | test bot |
+| POST | `/api/webhooks/test` | test a callback URL |
+
+### Assistant and intake
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/chat/status` | availability, boot id, models, agents |
+| GET | `/api/chat/models` | curated model selector |
+| POST | `/api/chat` | streamed assistant reply (SSE) |
+| POST | `/api/chat/cancel` | stop an in-flight reply |
+| GET | `/api/chat/context` | measured context usage |
+| GET | `/api/chat/suggestions` | job-derived prompt chips (latest failure, rerun streak) |
+| POST | `/api/chat/compact` | summarise older context now |
+| POST | `/api/prompt/enhance` | rewrite a prompt via the local LLM |
+| POST | `/api/intake` | external media intake |
+
+### Example
+
+```bash
+curl -X POST http://127.0.0.1:7860/api/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"profile":"sdxl_fast","prompt":"a red fox in snow","params":{"width":1024,"height":1024}}'
+```

@@ -1,0 +1,113 @@
+# Interface details
+
+The full behaviour of the Create view, result viewer, history, compare and metrics. The README has the overview.
+
+
+**Header**
+
+- **Command bar (⌘K / Ctrl+K)** — search, run a command or ask Kira.
+- **Create / Studio** — switches between the prompt workspace and the project
+  workspace.
+- **Status pill** — Ready, Starting, Partial, Offline or Error for ComfyUI and the
+  LLM; Generating while the queue is busy. Start and stop services in
+  **Settings → Services**.
+- **Kira** — opens the assistant panel. **Theme** switches Tide (dark) and Mist (light).
+- **Docs** — the README rendered in-app, plus a **Paths** tab with runtime folders and service endpoints.
+- **Paid** — there is no scope switch. Paid profiles sit under the Local ones in the
+  profile picker with a gold coin chip, and Generate shows the estimate. Paid stays
+  disabled until a remote backend is configured and Kiyora restarted.
+- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/RAM usage, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
+
+**Create panel**
+
+- **Profile** — what kind of job to run. Grouped **Image / Edit / Video / Utility**.
+- **Prompt / Negative** — the description and exclusions.
+- **Enhance prompt** — rewrites a short prompt with the assistant provider chosen in Settings → Assistant → Provider (local Qwen by default), the same one Chat uses.
+- **Drop zone** — image or video input for edit/animate profiles. It is hidden
+  when the selected profile does not use an input.
+- **Presets** — quality/effort, aspect, creativity (per profile).
+- **Advanced** — raw steps, CFG, width, height, seed, LoRA mode/weights. Model
+  filenames sit behind a **Weights · Default / Custom** switch: Default sends no
+  overrides, Custom reveals the editable paths.
+- **Recipes** — a compact tray above Prompt for saved configurations; apply,
+  save, import or manage from the item's icon menu without leaving Create.
+- **Generate** — queues the job. `Ctrl/Cmd+Enter` works too.
+
+**Result panel**
+
+Live progress, the output, and actions. The header keeps **Download**,
+**Open in folder**, **Delete** and **Re-run** as icons beside the left/right
+result arrows; **Use as input**, **Upscale ×2**, **Save as recipe** (or
+**Update recipe** when the result was generated with a selected recipe),
+compare and **Stop** (running) or **Remove from queue** (queued) sit centered
+under the media. A selected recipe's name appears beside the Result heading and
+in Details. Finished jobs get a folded **Revise** section.
+
+While a job runs, a live **GPU / VRAM / RAM** line sits under the progress bar.
+After the sampler finishes, the bar switches to **decoding / finalizing** and
+shows how long the decode has been running. If that phase passes five minutes,
+an amber warning appears with a **Stop job** button — VAE decode has no progress
+events of its own, so this is the only reliable signal that it is unusually
+slow. The same live GPU/RAM meters are in the Metrics pane.
+
+**Remove BG** is now a **Remove BG** profile. **Upscale ×4** is
+available in the **Upscale** profile; the Results pane keeps the
+faster ×2 shortcut.
+
+Below the actions, **Details** shows exactly what produced the selected
+result: the full prompt with an icon **Copy** button inside its box, the
+negative prompt with its own copy icon, profile, presets, size, steps,
+CFG/guidance, seed, frames, LoRAs with weights, session, backend, source and
+duration. **Re-use** loads that profile, prompt and settings into the Create
+pane in one click. This works for any job opened from History, not just the
+latest one.
+
+Downloads use a readable name: `kiyora_<vX.Y>_<model>_<title>_<YYYYMMDD>_<HHMMSS>.<ext>`
+(for example `kiyora_v1.0_flux3_lone-lighthouse-dusk_20261212_183500.png`; the
+model tag comes from the profile, see `MODEL_SHORT` in `app/naming.py`). Multiple
+outputs get `_01`, `_02`, … before the extension. Rerun/revised jobs carry that
+marker in the filename too (for example `kiyora_v1.0_flux3_rerun-…`).
+
+The folded **Revise** section has two paths:
+
+- **Re-run** in the header adds the text to the prompt and generates a fresh result.
+- **Submit** uses the current output as **Ref 1** and applies the text to it
+  (image → `flux3_edit` by default, video → `vace_edit`; Paid video results
+  default to `vace_edit_paid`). Pick another edit
+  profile in **Revise with**; add extra references with **Add reference** (up to
+  the profile cap). **Compare when done** opens the A/B view against the original
+  on success. **Submit** stays disabled until you type a change.
+
+Leave the change empty to re-run the exact same prompt.
+
+**History** — **Select** turns each row into a checkbox for batch work:
+**Download** zips the selected outputs under their download names
+(`POST /api/jobs/archive`), **Compare** opens two selected images in the A/B
+view, and **Delete** removes the selection (running jobs are skipped). A taller
+list of 12 jobs per page with thumbnails and a short
+AI-generated title (hover for the full prompt). **Newer** / **Older** move
+between pages. Re-runs and revisions are marked in the title: **Rerun · …**,
+**Revised · …**, **Revised image · …** or **Revised video · …**. Click a job to
+load it into Result with its prompt and settings. The small action button removes
+a queued job, stops a running one, or deletes a finished result (and its output
+files); deleting the result currently open advances to the next available one. **See all** opens a browser gallery of every output, with thumbnails and a filter
+box. Clicking a thumbnail reopens that job in the Result pane; extra file chips
+open inline. Each card has download, open-folder and delete actions in its
+top-right corner.
+
+**Compare** — hover any result image and click **Compare**, or use the ⇄ button
+on a history row, to fill slots A and B. The modal switches between an overlay
+with a draggable divider, side by side, and a difference blend, and lists the
+prompt, seed, size, LoRA and duration rows that differ. **Compare with
+reference** opens the same view against the image the job was built from.
+
+**Metrics** — sits above Result with a clickable last-run chip (outcome and age,
+or live progress while running; failures open their error log), four basics
+(today's count plus success rate, average duration, queue, and P95 — Local only;
+the Paid scope swaps P95 for the settled spend), GPU/RAM meters
+and **Free memory**. Click the
+**Metrics** heading to open `/metrics` for the full breakdown: success rate,
+volume, per-profile success and duration, the last seven days, and recent jobs.
+
+**Assistant** — guide/admin chat with optional screen capture. Press `Enter` to
+send, `Shift+Enter` for a newline.

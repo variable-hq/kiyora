@@ -158,7 +158,7 @@ def _build_install_from_tree(
 
 def _write_wrapper(root: Path, source: Path) -> Path:
     document = (
-        source / "docs" / "overlay-wrapper-example.md"
+        source / "docs" / "guides" / "overlay-wrapper-example.md"
     ).read_text(encoding="utf-8")
     marker = "<!-- wrapper:start -->\n```sh\n"
     start = document.index(marker) + len(marker)
@@ -252,7 +252,7 @@ allow_private_callbacks = false
 
 def test_wrapper_example_documents_only_safe_operator_inputs():
     document = (
-        _repo() / "docs" / "overlay-wrapper-example.md"
+        _repo() / "docs" / "guides" / "overlay-wrapper-example.md"
     ).read_text(encoding="utf-8")
 
     assert "KIYORA_CONFIG" in document

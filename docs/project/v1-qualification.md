@@ -1,7 +1,7 @@
 # Kiyora V1 qualification runbook
 
 This runbook is the operator checklist for private V1 qualification. The
-organization's final MIT notice is a publication requirement, not a test
+organization's final Apache-2.0 notice is a publication requirement, not a test
 prerequisite. This runbook does not authorize a push, tag, `main` merge, or
 publication.
 
@@ -404,7 +404,7 @@ Expected:
 - release preflight exits zero and reports `qualified: true`;
 - the malformed-wheel negative exits nonzero and is never qualified;
 - T019's clean-history and sample-exclusion checks cover the candidate tree
-  and both artifacts. The published MIT notice is not needed here.
+  and both artifacts. The published licence notice is not needed here.
 
 Do not substitute the T018 artifact hashes for the final candidate.
 
