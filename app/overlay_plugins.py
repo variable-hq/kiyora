@@ -49,7 +49,7 @@ def mount(app: FastAPI) -> list[dict[str, Any]]:
             _load(app, overlay)
             entry["state"] = "loaded"
             event("overlay_plugin_loaded", overlay=overlay.id)
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             entry["state"] = "failed"
             event(
                 "overlay_plugin_failed",
@@ -60,6 +60,7 @@ def mount(app: FastAPI) -> list[dict[str, Any]]:
 
 
 def _load(app: FastAPI, overlay: overlays.Overlay) -> None:
+    overlays.check_plugin_source(overlay.plugin)
     name = f"kiyora_overlay_plugin_{overlay.id.replace('.', '_').replace('-', '_')}"
     spec = importlib.util.spec_from_file_location(name, overlay.plugin)
     if spec is None or spec.loader is None:
@@ -69,11 +70,20 @@ def _load(app: FastAPI, overlay: overlays.Overlay) -> None:
     try:
         spec.loader.exec_module(module)
         declared = getattr(module, "API_VERSION", None)
-        if declared != API_VERSION:
+        if type(declared) is not int or declared != API_VERSION:
             raise ValueError(f"plugin API_VERSION {declared!r} is not {API_VERSION}")
         register = getattr(module, "register", None)
-        if not callable(register) or inspect.iscoroutinefunction(register):
+        if (
+            not callable(register)
+            or inspect.iscoroutinefunction(register)
+            or inspect.isasyncgenfunction(register)
+            or inspect.isgeneratorfunction(register)
+        ):
             raise ValueError("plugin must define a synchronous register(api)")
+        try:
+            inspect.signature(register).bind(None)
+        except TypeError as exc:
+            raise ValueError(f"register must accept exactly one argument, api: {exc}") from exc
         router = APIRouter(prefix=f"/api/plugins/{overlay.id}")
         outcome = register(PluginAPI(overlay.id, API_VERSION, router))
         if inspect.isawaitable(outcome):
@@ -89,6 +99,6 @@ def _load(app: FastAPI, overlay: overlays.Overlay) -> None:
         ):
             raise ValueError("plugins may register routes only, not lifecycle hooks")
         app.include_router(router)
-    except Exception:
+    except (Exception, SystemExit):
         sys.modules.pop(name, None)
         raise

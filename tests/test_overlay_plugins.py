@@ -122,6 +122,9 @@ def test_plugins_cannot_attach_lifecycle_hooks_or_async_registration(tmp_path, m
         "API_VERSION = '1'\ndef register(api):\n    pass\n",
         "API_VERSION = 1\nasync def register(api):\n    pass\n",
         "API_VERSION = 1\ndef register():\n    pass\n",
+        "API_VERSION = True\ndef register(api):\n    pass\n",
+        "API_VERSION = 1\ndef register(api, *, name):\n    pass\n",
+        "API_VERSION = 1\ndef register(api):\n    yield\n",
     ],
 )
 def test_validation_rejects_what_the_loader_would_reject_without_running_it(tmp_path, source):
@@ -132,3 +135,58 @@ def test_validation_rejects_what_the_loader_would_reject_without_running_it(tmp_
 
     overlays.validate_plugin(overlays.load_overlay(_overlay(tmp_path / "ok", "ok", GOOD)))
     assert not (tmp_path / "ok" / "imported").exists()
+
+
+def test_loader_rejects_the_same_sources_before_importing_them(tmp_path, monkeypatch):
+    roots = []
+    for index, source in enumerate((
+        "API_VERSION = True\ndef register(api):\n    pass\n",
+        "API_VERSION = 1\ndef register(api, *, name):\n    pass\n",
+        "API_VERSION = 1\ndef register(api):\n    yield\n",
+    )):
+        roots.append(_overlay(tmp_path / f"o{index}", f"o{index}", source + "\nraise SystemExit(1)\n"))
+    roots.append(_overlay(tmp_path / "good", "good", GOOD))
+
+    app, report = _mount(monkeypatch, roots, allowed=True)
+
+    assert [item["state"] for item in report] == ["failed", "failed", "failed", "loaded"]
+    assert TestClient(app).get("/api/plugins/good/ping").status_code == 200
+
+
+def test_runtime_checks_cover_what_source_cannot_show(tmp_path, monkeypatch):
+    decorated = (
+        "import functools\nAPI_VERSION = 1\n\n\n"
+        "def wrap(fn):\n    return functools.partial(fn)\n\n\n"
+        "@wrap\ndef register(api, extra):\n    pass\n"
+    )
+    roots = [_overlay(tmp_path / "dec", "dec", decorated), _overlay(tmp_path / "good", "good", GOOD)]
+
+    _, report = _mount(monkeypatch, roots, allowed=True)
+
+    assert [item["state"] for item in report] == ["failed", "loaded"]
+
+
+def test_plugin_exit_is_contained_and_later_plugins_still_mount(tmp_path, monkeypatch):
+    exits = _overlay(tmp_path / "exits", "exits", "API_VERSION = 1\n\n\ndef register(api):\n    raise SystemExit(2)\n")
+    at_import = _overlay(tmp_path / "imp", "imp", "import sys\nsys.exit(3)\n")
+    good = _overlay(tmp_path / "good", "good", GOOD)
+
+    app, report = _mount(monkeypatch, [exits, at_import, good], allowed=True)
+
+    assert [item["state"] for item in report] == ["failed", "failed", "loaded"]
+    assert TestClient(app).get("/api/plugins/good/ping").status_code == 200
+
+
+def test_an_unresolvable_plugin_path_is_a_declaration_error_not_a_crash(tmp_path, monkeypatch):
+    root = _overlay(tmp_path / "loop", "loop", GOOD)
+    (root / "plugin.py").unlink()
+    (root / "plugin.py").symlink_to(root / "plugin.py")
+    good = _overlay(tmp_path / "good", "good", GOOD)
+
+    overlay = overlays.load_overlay(root)
+    assert overlay.plugin_error
+
+    monkeypatch.setattr(config, "OVERLAY_ROOTS", (root, good))
+    assert [item.id for item in overlays.load_plan().overlays] == ["loop", "good"]
+    _, report = _mount(monkeypatch, [root, good], allowed=True)
+    assert [item["state"] for item in report] == ["failed", "loaded"]

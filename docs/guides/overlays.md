@@ -77,14 +77,16 @@ def register(api):         # synchronous, exactly one argument
 
 - `api.router` serves under `/api/plugins/<overlay-id>/` behind the same UI token as
   the rest of the API. Plugins register routes only: lifecycle hooks (`on_startup`,
-  `on_shutdown`, a custom lifespan) and an `async def register` are rejected.
-- A plugin that fails to import or register is logged (`overlay_plugin_failed`) and
-  skipped. It never stops Kiyora or the other overlays, and a bad `plugin` declaration
+  `on_shutdown`, a custom lifespan), an `async def register` and a generator are rejected.
+- A plugin that fails to import or register, or exits (`SystemExit`), is logged
+  (`overlay_plugin_failed`) and skipped. It never stops Kiyora or the other overlays, and a bad `plugin` declaration
   only affects that overlay's plugin, not its data.
 - `kiyora doctor --overlay` does not import the plugin. It parses the source and
-  checks the path, a literal `API_VERSION = 1` and a synchronous
-  `register(api)` with one argument, and lists each plugin with whether it is enabled.
-  Anything it cannot see statically, such as lifecycle hooks, is rejected at startup.
+  checks the path, a literal integer `API_VERSION = 1` and a synchronous, non-generator
+  `register(api)` with one positional argument and no required keyword-only arguments,
+  and lists each plugin with whether it is enabled. Startup applies the same source
+  check before importing, then re-checks what decorators or import-time code can change
+  and what only a running plugin shows, such as lifecycle hooks.
 
 `kiyora doctor` alone continues to report package health. Add `--overlay` to
 validate all configured overlay roots and their content. The command performs no

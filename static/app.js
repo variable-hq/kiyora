@@ -5473,6 +5473,7 @@ function docsSlug(text) {
 
 // The page being rendered; relative guide links resolve against its folder.
 let docsBase = "README.md";
+let docsRequest = 0;
 
 function resolveDocsLink(href) {
   const [file, anchor = ""] = href.split("#");
@@ -5658,9 +5659,18 @@ function renderDocsPaths(paths) {
 }
 
 async function loadDocs(doc = "README.md", anchor = "") {
-  const data = await api(
-    "/api/docs" + (doc === "README.md" ? "" : "?doc=" + encodeURIComponent(doc))
-  );
+  const ticket = ++docsRequest;
+  let data;
+  try {
+    data = await api(
+      "/api/docs" + (doc === "README.md" ? "" : "?doc=" + encodeURIComponent(doc))
+    );
+  } catch (error) {
+    if (ticket !== docsRequest) return;
+    throw error;
+  }
+  // A newer selection owns the panel; drop this response.
+  if (ticket !== docsRequest) return;
   const guide = $("#docs-guide");
   if (guide) {
     docsBase = doc;

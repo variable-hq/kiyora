@@ -166,6 +166,8 @@ def load_overlay(root: str | Path) -> Overlay:
             plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
         except OverlayError as exc:
             plugin_error = str(exc)
+        except (OSError, RuntimeError) as exc:
+            plugin_error = f"{manifest}: plugin path cannot be resolved: {exc}"
         else:
             if plugin.suffix != ".py" or not plugin.is_file():
                 plugin_error = f"{manifest}: plugin must name an existing .py file"
@@ -387,21 +389,31 @@ def validate_resource(plan: OverlayPlan, resource: str) -> None:
             _json_object(source, path if path.is_dir() else overlay.root)
 
 
-def validate_plugin(overlay: Overlay) -> None:
-    """Check a plugin's declaration and shape from its source.
+def _has_yield(node: ast.AST) -> bool:
+    """True when a function body yields, ignoring nested functions and classes."""
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, ast.Yield | ast.YieldFrom):
+            return True
+        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            stack.extend(ast.iter_child_nodes(child))
+    return False
 
-    The doctor never imports the plugin, so it can only verify what the source says:
-    a literal `API_VERSION` matching this core and a synchronous top-level
-    `register(api)`. Anything else is rejected by the loader at startup.
+
+def check_plugin_source(plugin: Path) -> None:
+    """Check a plugin against the V1 contract from its source, without importing it.
+
+    The contract: a literal integer `API_VERSION` equal to PLUGIN_API_VERSION and a
+    synchronous, non-generator top-level `register(api)` taking one positional argument
+    and no required keyword-only arguments. The doctor and the startup loader both run
+    this check; the loader repeats the checks that decorators or import-time code can
+    change.
     """
-    if overlay.plugin_error:
-        raise OverlayError(overlay.plugin_error)
-    if overlay.plugin is None:
-        return
     try:
-        tree = ast.parse(overlay.plugin.read_text(encoding="utf-8"))
+        tree = ast.parse(plugin.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError) as exc:
-        raise _fail(overlay.plugin, f"plugin cannot be parsed: {exc}") from exc
+        raise _fail(plugin, f"plugin cannot be parsed: {exc}") from exc
     versions = [
         node.value
         for node in tree.body
@@ -409,30 +421,39 @@ def validate_plugin(overlay: Overlay) -> None:
         and any(isinstance(t, ast.Name) and t.id == "API_VERSION" for t in node.targets)
     ]
     if not versions:
-        raise _fail(overlay.plugin, "plugin must set API_VERSION")
+        raise _fail(plugin, "plugin must set API_VERSION")
     last = versions[-1]
     if not (
         isinstance(last, ast.Constant)
         and type(last.value) is int
         and last.value == PLUGIN_API_VERSION
     ):
-        raise _fail(
-            overlay.plugin,
-            f"plugin API_VERSION must be the integer literal {PLUGIN_API_VERSION}",
-        )
+        raise _fail(plugin, f"plugin API_VERSION must be the integer literal {PLUGIN_API_VERSION}")
     register = [
         node
         for node in tree.body
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "register"
     ]
     if not register:
-        raise _fail(overlay.plugin, "plugin must define register(api)")
+        raise _fail(plugin, "plugin must define register(api)")
     node = register[-1]
     if isinstance(node, ast.AsyncFunctionDef):
-        raise _fail(overlay.plugin, "plugin register(api) must be a synchronous function")
+        raise _fail(plugin, "plugin register(api) must be a synchronous function")
+    if _has_yield(node):
+        raise _fail(plugin, "plugin register(api) must be a plain function, not a generator")
     args = node.args
     if len(args.posonlyargs) + len(args.args) != 1:
-        raise _fail(overlay.plugin, "plugin register must take exactly one argument, api")
+        raise _fail(plugin, "plugin register must take exactly one argument, api")
+    if any(default is None for default in args.kw_defaults):
+        raise _fail(plugin, "plugin register must not require keyword-only arguments")
+
+
+def validate_plugin(overlay: Overlay) -> None:
+    """Doctor check: the declaration is well formed and the source meets the contract."""
+    if overlay.plugin_error:
+        raise OverlayError(overlay.plugin_error)
+    if overlay.plugin is not None:
+        check_plugin_source(overlay.plugin)
 
 
 def validate_plan(plan: OverlayPlan | None = None) -> dict[str, Any]:

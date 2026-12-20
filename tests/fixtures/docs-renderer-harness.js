@@ -50,4 +50,37 @@ assert.equal((list.match(/<li>/g) || []).length, 2);
 assert.ok(list.includes("first item continues here with <code>code</code>"));
 assert.ok(!list.includes("</li><p>"));
 
-console.log("docs renderer harness passed");
+// A slower response for an earlier selection never replaces the newer page.
+const loadStart = source.indexOf("async function loadDocs");
+const loadEnd = source.indexOf("async function openDocPage");
+assert.ok(loadStart > 0 && loadEnd > loadStart, "loadDocs not found in app.js");
+const pending = {};
+const panel = { innerHTML: "" };
+const loader = vm.createContext({
+  docsBase: "README.md",
+  docsRequest: 0,
+  renderDocsMarkdown: (text) => text,
+  renderDocsPaths: () => {},
+  $: (selector) => (selector === "#docs-guide" ? panel : null),
+  document: { getElementById: () => null },
+  api: (url) => new Promise((resolve, reject) => { pending[url] = { resolve, reject }; }),
+});
+vm.runInContext(source.slice(loadStart, loadEnd) + "\nthis.loadDocs = loadDocs;", loader);
+(async () => {
+  const slow = loader.loadDocs("docs/guides/operations.md");
+  const fast = loader.loadDocs("docs/guides/configuration.md");
+  pending["/api/docs?doc=docs%2Fguides%2Fconfiguration.md"].resolve({ readme: "CONFIG" });
+  await fast;
+  pending["/api/docs?doc=docs%2Fguides%2Foperations.md"].resolve({ readme: "OPS" });
+  await slow;
+  assert.ok(panel.innerHTML.includes("CONFIG") && !panel.innerHTML.includes("OPS"));
+
+  const failing = loader.loadDocs("docs/guides/kira.md");
+  const latest = loader.loadDocs("docs/guides/mcp.md");
+  pending["/api/docs?doc=docs%2Fguides%2Fmcp.md"].resolve({ readme: "MCP" });
+  await latest;
+  pending["/api/docs?doc=docs%2Fguides%2Fkira.md"].reject(new Error("late failure"));
+  await failing;
+  assert.ok(panel.innerHTML.includes("MCP"));
+  console.log("docs renderer harness passed");
+})().catch((error) => { console.error(error); process.exit(1); });

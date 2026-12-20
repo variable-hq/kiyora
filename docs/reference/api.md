@@ -14,7 +14,7 @@ set, send it as `X-API-Token`.
 |---|---|---|
 | GET | `/api/health` | app + ComfyUI + LLM + stack status |
 | GET | `/api/stack` | service states, readiness, summary |
-| POST | `/api/stack` | `{"action":"start|stop|restart","service":"comfy|llm","force":false}` |
+| POST | `/api/stack` | `{"action":"start\|stop\|restart","service":"comfy\|llm","force":false}` |
 | GET | `/api/backends` | backends; `?probe=true` to ping each |
 | GET | `/api/metrics` | aggregate stats |
 | GET | `/api/system` | live GPU utilization/VRAM/temperature and RAM/swap |
