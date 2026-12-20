@@ -674,3 +674,127 @@ def test_inventory_exact_requirements_win_slots_when_file_cap_is_full(tmp_path):
     assert inventory["limits"]["truncated"] is True
     checkpoints = next(item for item in inventory["folders"] if item["name"] == "checkpoints")
     assert checkpoints["file_count"] == 1
+
+
+def test_inventory_reported_folder_skips_unresolved_targets(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    root.mkdir()
+    authorized = tmp_path / "adopted"
+    reported = authorized / "checkpoints"
+    reported.mkdir(parents=True)
+    (reported / "safe.safetensors").write_bytes(b"safe")
+    (reported / "nested").mkdir()
+    (reported / "nested" / "inside.safetensors").write_bytes(b"inside")
+    target_dir = authorized / "target_dir"
+    target_dir.mkdir()
+    (target_dir / "hidden.safetensors").write_bytes(b"hidden")
+    (reported / "alias_file.safetensors").symlink_to(reported / "safe.safetensors")
+    (reported / "alias_dir").symlink_to(target_dir, target_is_directory=True)
+
+    real_resolve = model_inventory._safe_resolve
+
+    def unresolved_for_aliases(path):
+        if Path(path).name in {"alias_file.safetensors", "alias_dir", "nested"}:
+            return None
+        return real_resolve(path)
+
+    monkeypatch.setattr(model_inventory, "_safe_resolve", unresolved_for_aliases)
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(reported),)},
+        authorized_roots=(authorized,),
+    )
+    relative_paths = {item["relative_path"] for item in inventory["files"]}
+    assert "checkpoints/safe.safetensors" in relative_paths
+    assert "checkpoints/alias_file.safetensors" not in relative_paths
+    assert not any("inside" in path or "hidden" in path for path in relative_paths)
+    unavailable = {
+        warning["path"]
+        for warning in inventory["warnings"]
+        if warning["code"] == "folder_unavailable"
+    }
+    assert "checkpoints/alias_file.safetensors" in unavailable
+    assert "checkpoints/alias_dir" in unavailable
+    assert "checkpoints/nested" in unavailable
+
+
+def test_inventory_prioritizes_distinct_configured_requirements_over_reported_duplicates(
+    tmp_path,
+):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    nested = checkpoints / "family" / "v1"
+    nested.mkdir(parents=True)
+    (checkpoints / "shared.safetensors").write_bytes(b"configured")
+    (nested / "required.safetensors").write_bytes(b"required")
+
+    adopted_root = tmp_path / "adopted"
+    adopted = adopted_root / "checkpoints"
+    adopted.mkdir(parents=True)
+    (adopted / "shared.safetensors").write_bytes(b"adopted")
+
+    profiles = [
+        _profile(
+            "both",
+            [
+                "checkpoints/shared.safetensors",
+                "checkpoints/family/v1/required.safetensors",
+            ],
+        )
+    ]
+    inventory = model_inventory.build_inventory(
+        profiles=profiles,
+        models_root=root,
+        reported_folders={"checkpoints": (str(adopted),)},
+        authorized_roots=(adopted_root,),
+        max_files=2,
+        max_depth=0,
+    )
+    assert sorted(item["relative_path"] for item in inventory["files"]) == [
+        "checkpoints/family/v1/required.safetensors",
+        "checkpoints/shared.safetensors",
+    ]
+    shared = next(
+        item
+        for item in inventory["files"]
+        if item["relative_path"] == "checkpoints/shared.safetensors"
+    )
+    assert shared["source"] == "configured"
+    assert shared["path"] == str(checkpoints / "shared.safetensors")
+    assert all(item["source"] == "configured" for item in inventory["files"])
+    assert inventory["profiles"][0]["available"] is True
+    configured_folder = next(
+        item for item in inventory["folders"] if item["path"] == str(checkpoints)
+    )
+    adopted_folder = next(
+        item for item in inventory["folders"] if item["path"] == str(adopted)
+    )
+    assert configured_folder["file_count"] == 2
+    assert adopted_folder["file_count"] == 0
+
+
+def test_inventory_counts_files_per_physical_folder_not_folder_name(tmp_path):
+    root = tmp_path / "models"
+    configured = root / "checkpoints"
+    configured.mkdir(parents=True)
+    (configured / "configured.safetensors").write_bytes(b"configured")
+
+    adopted_root = tmp_path / "adopted"
+    adopted = adopted_root / "checkpoints"
+    adopted.mkdir(parents=True)
+    (adopted / "adopted.safetensors").write_bytes(b"adopted")
+
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(adopted),)},
+        authorized_roots=(adopted_root,),
+    )
+    by_path = {
+        item["path"]: item
+        for item in inventory["folders"]
+        if item["name"] == "checkpoints"
+    }
+    assert by_path[str(configured)]["file_count"] == 1
+    assert by_path[str(adopted)]["file_count"] == 1
