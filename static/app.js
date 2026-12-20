@@ -484,15 +484,15 @@ function renderModelSetup() {
     row.appendChild(selector);
     const maintenance = document.createElement("div");
     maintenance.className = "row";
-    const maintenanceActions = variant.selectable
-      ? ["install", "verify", "repair"]
-      : ["verify"];
+    const maintenanceActions = ["install", "verify", "repair"];
     for (const action of maintenanceActions) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost small";
       button.textContent = action[0].toUpperCase() + action.slice(1);
-      button.disabled = state.modelManager.busy;
+      const unsupportedAction = action !== "verify" && !variant.selectable;
+      button.disabled = state.modelManager.busy || unsupportedAction;
+      if (unsupportedAction) button.title = "Unsupported on this machine";
       button.setAttribute(
         "aria-label",
         `${button.textContent} ${variant.name}`,
@@ -1006,11 +1006,15 @@ function renderModelOperations() {
     if (operation.state === "ready") {
       const variant = modelVariant(operation.variant_id);
       for (const action of ["verify", "repair"]) {
-        if (action === "repair" && variant && !variant.selectable) continue;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "ghost small";
         button.textContent = action[0].toUpperCase() + action.slice(1);
+        const unsupportedAction = (
+          action === "repair" && variant && !variant.selectable
+        );
+        button.disabled = Boolean(unsupportedAction);
+        if (unsupportedAction) button.title = "Unsupported on this machine";
         button.setAttribute(
           "aria-label",
           `${button.textContent} ${operation.variant_id}`,
