@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, hardware, rating_policy
+from . import config, hardware, rating_policy, setup_guidance
 from .comfy_runtime import (
     MACOS_MPS_RUNTIME_ID,
     ComfyRuntimeError,
@@ -962,6 +962,11 @@ class ModelSetupCoordinator:
                 "preflight": inputs.runtime_preflight,
                 "reasons": runtime_reasons,
             }
+        runtime_payload["reasons"] = [
+            setup_guidance.with_remediation(reason)
+            for reason in runtime_payload.get("reasons") or []
+            if isinstance(reason, dict)
+        ]
         body: dict[str, Any] = {
             "hardware": inputs.hardware,
             "runtime": {
@@ -993,6 +998,11 @@ class ModelSetupCoordinator:
         }
         llm = self._llm_payload(inputs)
         if llm is not None:
+            llm["reasons"] = [
+                setup_guidance.with_remediation(reason)
+                for reason in llm.get("reasons") or []
+                if isinstance(reason, dict)
+            ]
             body["llm"] = llm
         return body
 

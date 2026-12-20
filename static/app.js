@@ -387,6 +387,22 @@ function renderModelSetup() {
   const runtime = preview?.runtime || catalog.runtime || {};
   $("#model-runtime").textContent = modelRuntimeStatus(runtime);
   $("#model-llm").textContent = modelLlmStatus(preview?.llm || catalog.llm);
+  const blockerBox = $("#model-runtime-reasons");
+  if (blockerBox) {
+    const blockers = (runtime.reasons || []).filter((reason) =>
+      reason && reason.blocking
+    );
+    blockerBox.replaceChildren();
+    blockerBox.classList.toggle("hidden", blockers.length === 0);
+    for (const reason of blockers) {
+      const line = document.createElement("p");
+      line.textContent = [
+        reason.message || reason.code || "Setup requirement not met.",
+        reason.remediation ? `Fix: ${reason.remediation}` : "",
+      ].filter(Boolean).join(" ");
+      blockerBox.appendChild(line);
+    }
+  }
   const hardware = catalog.hardware || {};
   const disk = hardware.disk || {};
   $("#model-hardware").textContent = [

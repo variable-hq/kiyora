@@ -1023,6 +1023,9 @@ async def test_external_renderer_is_blocked_even_with_override(tmp_path):
     assert plan["blocked"] is True
     assert plan["runtime"]["state"] == "blocked"
     assert plan["runtime"]["actions"] == []
+    reason = plan["runtime"]["reasons"][0]
+    assert reason["code"] == "mps_external_runtime_unverified"
+    assert "Stop the unverified renderer" in reason["remediation"]
     assert mac["selectable"] is False
     assert mac["fit"]["selected_variant_id"] is None
     assert updates == [(MAC_PROFILE, False)]

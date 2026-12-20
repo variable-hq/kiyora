@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import io
+
+from app import cli, setup_guidance
+
+
+def _blocked_plan() -> dict:
+    return {
+        "hardware": {"os": "macos", "arch": "arm64"},
+        "runtime": {
+            "ready": False,
+            "install": False,
+            "blocked": True,
+            "reasons": [
+                {
+                    "code": "python_unavailable",
+                    "blocking": True,
+                    "message": (
+                        "Python is required to create the managed runtime "
+                        "environment."
+                    ),
+                    "detected": "python3.12",
+                    "required": "python",
+                },
+                {
+                    "code": "mps_python_unverified",
+                    "blocking": True,
+                    "message": (
+                        "The selected interpreter could not prove a native "
+                        "compatible Python runtime."
+                    ),
+                    "detected": "FileNotFoundError",
+                    "required": [3, 12],
+                },
+            ],
+        },
+        "llm": {
+            "ready": False,
+            "action": "provision_managed",
+            "source_bytes": 123,
+            "disk_bytes": 456,
+            "blocked": False,
+            "reasons": [],
+        },
+        "recommended": [],
+        "requested_variant_ids": [],
+        "variants": [{
+            "bundle_id": "starter-image-sdxl",
+            "variant_id": "starter-image-sdxl-4step-mac",
+            "fit_label": "Unsupported",
+        }],
+        "blocked": True,
+    }
+
+
+def test_remediation_explains_missing_prerequisites():
+    python = {
+        "code": "python_unavailable",
+        "blocking": True,
+        "detected": "python3.12",
+    }
+    remediation = setup_guidance.remediation_for_reason(python)
+    assert remediation is not None
+    assert "`python3.12`" in remediation
+    assert "brew install python@3.12" in remediation
+
+    version = setup_guidance.remediation_for_reason({
+        "code": "mps_python_unverified",
+        "blocking": True,
+        "required": [3, 12],
+    })
+    assert version is not None
+    assert "Python 3.12" in version
+    assert "brew install python@3.12" in version
+
+    git = setup_guidance.remediation_for_reason({
+        "code": "git_unavailable",
+        "blocking": True,
+    })
+    assert git is not None
+    assert "git" in git
+
+    disk = setup_guidance.remediation_for_reason({
+        "code": "insufficient_runtime_disk",
+        "blocking": True,
+        "detected": 1024,
+        "required": 4096,
+    })
+    assert disk is not None
+    assert "4096 bytes" in disk
+
+
+def test_with_remediation_skips_non_blocking_reasons():
+    non_blocking = {
+        "code": "mps_managed_runtime_reuse",
+        "blocking": False,
+        "message": "Reuse is available.",
+    }
+    assert setup_guidance.with_remediation(non_blocking) == non_blocking
+
+
+def test_cli_setup_plan_prints_blocking_reasons_and_fixes():
+    stream = io.StringIO()
+    cli._print_setup_plan(_blocked_plan(), stream=stream)
+
+    output = stream.getvalue()
+    assert "ComfyUI: blocked" in output
+    assert "Blocking issues:" in output
+    assert "python_unavailable: Python is required" in output
+    assert "detected python3.12; required python" in output
+    assert "fix: Install Python and make sure `python3.12` is on PATH" in output
+    assert "mps_python_unverified:" in output
+    assert "required 3.12" in output
+    assert "fix: Install a native arm64 Python 3.12 interpreter" in output
+
+
+def test_cli_setup_blocked_shows_reasons_and_actionable_error(monkeypatch, capsys):
+    plan = _blocked_plan()
+
+    class BlockedCoordinator:
+        async def preview(self, **_kwargs):
+            return plan
+
+    monkeypatch.setattr(cli, "_model_coordinator", BlockedCoordinator)
+
+    assert cli.main(["setup"]) == 1
+    captured = capsys.readouterr()
+    assert "ComfyUI: blocked" in captured.err
+    assert "Blocking issues:" in captured.err
+    assert "fix: Install Python and make sure `python3.12` is on PATH" in (
+        captured.err
+    )
+    assert (
+        "kiyora: Setup is blocked: Python is required to create the managed "
+        "runtime environment. (+1 more; see above)"
+    ) in captured.err
+    assert captured.out == ""
+
+
+def test_cli_setup_blocked_without_reasons_explains_model_selection(
+    monkeypatch,
+    capsys,
+):
+    plan = _blocked_plan()
+    plan["runtime"] = {"ready": True, "install": False, "blocked": False}
+    plan["runtime"]["reasons"] = []
+
+    class BlockedCoordinator:
+        async def preview(self, **_kwargs):
+            return plan
+
+    monkeypatch.setattr(cli, "_model_coordinator", BlockedCoordinator)
+
+    assert cli.main(["setup", "--yes"]) == 1
+    captured = capsys.readouterr()
+    assert "Blocked: no compatible starter model was selected." in captured.err
+    assert (
+        "kiyora: Setup is blocked: no compatible starter model was selected"
+    ) in captured.err
