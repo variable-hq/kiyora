@@ -2,7 +2,7 @@
   "id": "sdxl_edit",
   "name": "SDXL (Edit)",
   "category": "Edit",
-  "description": "SDXL Lightning img2img · Edit strength dial",
+  "description": "SDXL Lightning · img2img · edit strength",
   "kind": "image",
   "order": 14,
   "enabled": true,

@@ -95,8 +95,11 @@ def test_profile_helper_text_is_neutral_and_warnings_stay_amber():
     assert "background: var(--inset)" in note
     assert ".note.warn" in note
     assert 'id="profile-warnings"' in html
+    assert 'id="profile-description"' in html
+    assert 'id="profile-tip"' in html
     assert 'warningsEl.textContent = warnings.join(" ")' in js
-    assert "notes.textContent = helper" in js
+    assert "descriptionEl.textContent = description" in js
+    assert "tipEl.textContent = helper" in js
 
 
 def test_create_tabs_support_arrow_home_and_end_navigation():

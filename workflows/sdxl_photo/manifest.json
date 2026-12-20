@@ -2,7 +2,7 @@
   "id": "sdxl_photo",
   "name": "SDXL (Juggernaut)",
   "category": "Image",
-  "description": "SDXL photoreal · Juggernaut Ragnarok",
+  "description": "SDXL Juggernaut · photoreal text-to-image",
   "kind": "image",
   "order": 12,
   "enabled": true,

@@ -2,7 +2,7 @@
   "id": "sdxl_inpaint",
   "name": "SDXL (Masked Inpaint Candidate)",
   "category": "Edit",
-  "description": "Unadvertised local SDXL masked inpaint candidate",
+  "description": "SDXL · masked inpaint · candidate",
   "kind": "image",
   "order": 900,
   "enabled": false,
@@ -11,7 +11,7 @@
     "loras/sdxl_lightning_4step_lora.safetensors"
   ],
   "modes": ["local"],
-  "notes": "Backend-mocked candidate only. Runtime node fit and isolated GPU output are UNRUN.",
+  "notes": "Unadvertised local candidate; not enabled.",
   "input": {
     "kind": "image",
     "max": 2,

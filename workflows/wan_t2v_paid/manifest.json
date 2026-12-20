@@ -6,7 +6,7 @@
   "kind": "video",
   "order": 130,
   "enabled": true,
-  "notes": "High/low-noise pair with split steps; 24 GB for 480–640p, 48 GB for 720p.",
+  "notes": "Remote host: set filenames under Advanced → Weights → Custom. High/low-noise pair with split steps; 24 GB for 480–640p, 48 GB for 720p.",
   "params": {
     "prompt": {
       "node": "89",

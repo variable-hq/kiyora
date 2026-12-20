@@ -525,6 +525,9 @@ button.chip:hover { filter: brightness(1.15); }
   background: var(--warn-tint);
   color: var(--text);
 }
+#profile-notes span { display: block; }
+#profile-notes span:empty { display: none; }
+#profile-notes span:not(:empty) + span:not(:empty) { margin-top: 2px; }
 .field-error { color: var(--danger); font-size: 12px; }
 .error {
   padding: 8px 10px;

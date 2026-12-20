@@ -1547,7 +1547,10 @@ function renderProfileFields() {
       warnings.classList.add("hidden");
     }
     const notes = $("#profile-notes");
-    notes.textContent = "";
+    for (const id of ["#profile-description", "#profile-tip"]) {
+      const el = $(id);
+      if (el) el.textContent = "";
+    }
     notes.classList.add("hidden");
     $("#presets-row").innerHTML = "";
     $("#lora-field").classList.add("hidden");
@@ -1572,9 +1575,13 @@ function renderProfileFields() {
     warningsEl.textContent = warnings.join(" ");
     warningsEl.classList.toggle("hidden", !warnings.length);
   }
+  const description = (profile.description || "").trim();
   const helper = (profile.notes || "").trim();
-  notes.textContent = helper;
-  notes.classList.toggle("hidden", !helper);
+  const descriptionEl = $("#profile-description");
+  const tipEl = $("#profile-tip");
+  if (descriptionEl) descriptionEl.textContent = description;
+  if (tipEl) tipEl.textContent = helper;
+  notes.classList.toggle("hidden", !description && !helper);
 
   for (const field of profile.fields || []) {
     state.fields.push(field);
