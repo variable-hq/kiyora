@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -548,3 +549,128 @@ def test_inventory_bounds_directory_enumeration_not_only_results(tmp_path, monke
     assert tight["limits"]["max_entries"] == 3
     assert tight["limits"]["truncated"] is True
     assert any(warning["code"] == "inventory_truncated" for warning in tight["warnings"])
+
+
+def test_inventory_reported_folder_stays_inside_authorized_roots_for_symlinks(tmp_path):
+    root = tmp_path / "models"
+    root.mkdir()
+    authorized = tmp_path / "adopted"
+    reported = authorized / "checkpoints"
+    reported.mkdir(parents=True)
+    (reported / "safe.safetensors").write_bytes(b"safe")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.safetensors").write_bytes(b"secret")
+    (outside / "nested").mkdir()
+    (outside / "nested" / "hidden.safetensors").write_bytes(b"hidden")
+    (reported / "escape_file.safetensors").symlink_to(outside / "secret.safetensors")
+    (reported / "escape_dir").symlink_to(outside, target_is_directory=True)
+
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"checkpoints": (str(reported),)},
+        authorized_roots=(authorized,),
+    )
+    relative_paths = {item["relative_path"] for item in inventory["files"]}
+    assert "checkpoints/safe.safetensors" in relative_paths
+    assert "checkpoints/escape_file.safetensors" not in relative_paths
+    assert not any("secret" in path or "hidden" in path for path in relative_paths)
+    outside_warnings = {
+        warning["path"]
+        for warning in inventory["warnings"]
+        if warning["code"] == "symlink_outside_authority"
+    }
+    assert "checkpoints/escape_file.safetensors" in outside_warnings
+    assert "checkpoints/escape_dir" in outside_warnings
+
+
+def test_inventory_configured_folder_still_follows_intentional_symlinks(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    outside = tmp_path / "linked_models"
+    outside.mkdir()
+    (outside / "linked.safetensors").write_bytes(b"linked")
+    (checkpoints / "linked.safetensors").symlink_to(outside / "linked.safetensors")
+
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    files = {item["relative_path"]: item for item in inventory["files"]}
+    assert files["checkpoints/linked.safetensors"]["broken_symlink"] is False
+
+
+def test_inventory_contains_directory_iterator_errors_and_keeps_other_results(
+    tmp_path,
+    monkeypatch,
+):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    loras = root / "loras"
+    checkpoints.mkdir(parents=True)
+    loras.mkdir()
+    (checkpoints / "a.safetensors").write_bytes(b"a")
+    (checkpoints / "b.safetensors").write_bytes(b"b")
+    (loras / "visible.safetensors").write_bytes(b"visible")
+
+    real_scandir = model_inventory.os.scandir
+
+    class FailingIterator:
+        def __init__(self, path):
+            self.path = Path(path)
+            self.iterator = real_scandir(path)
+            self.yielded = 0
+
+        def __enter__(self):
+            self.iterator.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.iterator.__exit__(*args)
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if self.path == checkpoints and self.yielded >= 1:
+                raise OSError(errno.EIO, "I/O error")
+            entry = next(self.iterator)
+            self.yielded += 1
+            return entry
+
+    def guarded_scandir(path):
+        if Path(path) == checkpoints:
+            return FailingIterator(path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(model_inventory.os, "scandir", guarded_scandir)
+    inventory = model_inventory.build_inventory(profiles=[], models_root=root)
+    assert any(
+        warning["code"] == "folder_unavailable" and warning["path"] == str(checkpoints)
+        for warning in inventory["warnings"]
+    )
+    assert any(
+        item["relative_path"] == "loras/visible.safetensors"
+        for item in inventory["files"]
+    )
+
+
+def test_inventory_exact_requirements_win_slots_when_file_cap_is_full(tmp_path):
+    root = tmp_path / "models"
+    nested = root / "checkpoints" / "family" / "v1"
+    nested.mkdir(parents=True)
+    (nested / "required.safetensors").write_bytes(b"required")
+    (root / "checkpoints" / "aaa_loose.safetensors").write_bytes(b"loose")
+
+    profiles = [_profile("nested", ["checkpoints/family/v1/required.safetensors"])]
+    inventory = model_inventory.build_inventory(
+        profiles=profiles,
+        models_root=root,
+        max_files=1,
+    )
+    assert [item["relative_path"] for item in inventory["files"]] == [
+        "checkpoints/family/v1/required.safetensors"
+    ]
+    assert inventory["profiles"][0]["available"] is True
+    assert inventory["limits"]["truncated"] is True
+    checkpoints = next(item for item in inventory["folders"] if item["name"] == "checkpoints")
+    assert checkpoints["file_count"] == 1

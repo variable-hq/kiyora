@@ -346,3 +346,51 @@ def test_profile_reload_still_works_when_inventory_fails(
     assert response.json()["profiles"]
     catalog = json.loads((chat_dir / "catalog.json").read_text())
     assert catalog["models"]["inventory"]["files"] == []
+
+
+def test_chat_catalog_writes_can_overlap_safely(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    import os
+    import threading
+
+    import app.main as main
+
+    root = tmp_path / "models"
+    root.mkdir()
+    chat_dir = tmp_path / "chat"
+    chat_dir.mkdir()
+    monkeypatch.setattr(main.config, "MODELS_DIR", root)
+    monkeypatch.setattr(main.config, "CHAT_DIR", chat_dir)
+    monkeypatch.setattr(main, "_inventory_profiles", lambda: [])
+
+    barrier = threading.Barrier(2)
+    real_replace = os.replace
+
+    def synced_replace(source, target):
+        if Path(target).name == "catalog.json":
+            barrier.wait(timeout=5)
+        return real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", synced_replace)
+    errors: list[BaseException] = []
+
+    def write_catalog():
+        try:
+            main._write_chat_catalog()
+        except BaseException as exc:  # pragma: no cover - asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=write_catalog) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert all(not thread.is_alive() for thread in threads)
+    catalog = json.loads((chat_dir / "catalog.json").read_text())
+    assert catalog["models"]["models_root"]["path"] == str(root)
+    assert [path.name for path in chat_dir.iterdir()] == ["catalog.json"]

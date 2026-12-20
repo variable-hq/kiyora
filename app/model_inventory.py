@@ -250,10 +250,12 @@ def _scan_folder(
     max_files: int,
     budget: _EnumerationBudget,
     max_depth: int,
+    authorized_roots: Sequence[Path],
 ) -> bool:
     """Scan one verified folder recursively. Return True when a global limit stopped it."""
     path = Path(entry["path"])
     source = "configured" if "configured" in entry["sources"] else "reported"
+    strict_descendants = "configured" not in entry["sources"]
     if not path.is_absolute() and source == "reported":
         warnings.append(
             {
@@ -299,6 +301,19 @@ def _scan_folder(
 
     while stack and not stop_inventory:
         dir_path, rel_prefix, depth = stack.pop()
+        if strict_descendants:
+            resolved_dir = _safe_resolve(dir_path)
+            if resolved_dir is not None and not any(
+                _contained(resolved_dir, root) for root in authorized_roots
+            ):
+                warnings.append(
+                    {
+                        "code": "symlink_outside_authority",
+                        "message": "A symlink inside a reported folder points outside the authorized roots; it was not followed.",
+                        "path": rel_prefix,
+                    }
+                )
+                continue
         dir_stat = _safe_stat(dir_path)
         if dir_stat is None:
             warnings.append(
@@ -323,7 +338,112 @@ def _scan_folder(
             continue
         visited_dirs.add(identity)
         try:
-            iterator = os.scandir(dir_path)
+            with os.scandir(dir_path) as iterator:
+                for dirent in iterator:
+                    if not budget.take():
+                        folder_truncated = True
+                        stop_inventory = True
+                        break
+                    if len(files) >= max_files:
+                        folder_truncated = True
+                        stop_inventory = True
+                        break
+                    relative_path = _normalize_relative(f"{rel_prefix}/{dirent.name}")
+                    file_path = Path(dirent.path)
+                    info = _safe_lstat(file_path)
+                    if info is None:
+                        warnings.append(
+                            {
+                                "code": "folder_unavailable",
+                                "message": "An entry could not be read.",
+                                "path": relative_path,
+                            }
+                        )
+                        continue
+                    is_link = stat.S_ISLNK(info.st_mode)
+                    if is_link and strict_descendants:
+                        resolved_target = _safe_resolve(file_path)
+                        if resolved_target is not None and not any(
+                            _contained(resolved_target, root)
+                            for root in authorized_roots
+                        ):
+                            warnings.append(
+                                {
+                                    "code": "symlink_outside_authority",
+                                    "message": "A symlink inside a reported folder points outside the authorized roots; it was not followed.",
+                                    "path": relative_path,
+                                }
+                            )
+                            continue
+                    target = _safe_stat(file_path) if is_link else info
+                    partial = _is_partial(dirent.name)
+                    refs = sorted(set(referenced_by.get(relative_path, ())))
+                    if target is None:
+                        if is_link:
+                            files.append(
+                                {
+                                    "folder": entry["name"],
+                                    "name": dirent.name,
+                                    "relative_path": relative_path,
+                                    "path": str(file_path),
+                                    "source": source,
+                                    "size_bytes": 0,
+                                    "mtime": int(info.st_mtime),
+                                    "referenced_by": refs,
+                                    "orphan": not refs,
+                                    "partial": partial,
+                                    "broken_symlink": True,
+                                }
+                            )
+                            count += 1
+                            warnings.append(
+                                {
+                                    "code": "broken_symlink",
+                                    "message": "A symlink is broken or loops.",
+                                    "path": relative_path,
+                                }
+                            )
+                        else:
+                            warnings.append(
+                                {
+                                    "code": "folder_unavailable",
+                                    "message": "An entry could not be read.",
+                                    "path": relative_path,
+                                }
+                            )
+                        continue
+                    if stat.S_ISDIR(target.st_mode):
+                        if depth + 1 > max_depth:
+                            folder_truncated = True
+                            continue
+                        stack.append((file_path, relative_path, depth + 1))
+                        continue
+                    if not stat.S_ISREG(target.st_mode):
+                        continue
+                    files.append(
+                        {
+                            "folder": entry["name"],
+                            "name": dirent.name,
+                            "relative_path": relative_path,
+                            "path": str(file_path),
+                            "source": source,
+                            "size_bytes": int(target.st_size),
+                            "mtime": int(target.st_mtime),
+                            "referenced_by": refs,
+                            "orphan": not refs,
+                            "partial": partial,
+                            "broken_symlink": False,
+                        }
+                    )
+                    count += 1
+                    if partial:
+                        warnings.append(
+                            {
+                                "code": "partial_file",
+                                "message": "A partial download file is present.",
+                                "path": relative_path,
+                            }
+                        )
         except _STAT_ERRORS:
             warnings.append(
                 {
@@ -333,98 +453,6 @@ def _scan_folder(
                 }
             )
             continue
-        with iterator:
-            for dirent in iterator:
-                if not budget.take():
-                    folder_truncated = True
-                    stop_inventory = True
-                    break
-                if len(files) >= max_files:
-                    folder_truncated = True
-                    stop_inventory = True
-                    break
-                relative_path = _normalize_relative(f"{rel_prefix}/{dirent.name}")
-                file_path = Path(dirent.path)
-                info = _safe_lstat(file_path)
-                if info is None:
-                    warnings.append(
-                        {
-                            "code": "folder_unavailable",
-                            "message": "An entry could not be read.",
-                            "path": relative_path,
-                        }
-                    )
-                    continue
-                is_link = stat.S_ISLNK(info.st_mode)
-                target = _safe_stat(file_path) if is_link else info
-                partial = _is_partial(dirent.name)
-                refs = sorted(set(referenced_by.get(relative_path, ())))
-                if target is None:
-                    if is_link:
-                        files.append(
-                            {
-                                "folder": entry["name"],
-                                "name": dirent.name,
-                                "relative_path": relative_path,
-                                "path": str(file_path),
-                                "source": source,
-                                "size_bytes": 0,
-                                "mtime": int(info.st_mtime),
-                                "referenced_by": refs,
-                                "orphan": not refs,
-                                "partial": partial,
-                                "broken_symlink": True,
-                            }
-                        )
-                        count += 1
-                        warnings.append(
-                            {
-                                "code": "broken_symlink",
-                                "message": "A symlink is broken or loops.",
-                                "path": relative_path,
-                            }
-                        )
-                    else:
-                        warnings.append(
-                            {
-                                "code": "folder_unavailable",
-                                "message": "An entry could not be read.",
-                                "path": relative_path,
-                            }
-                        )
-                    continue
-                if stat.S_ISDIR(target.st_mode):
-                    if depth + 1 > max_depth:
-                        folder_truncated = True
-                        continue
-                    stack.append((file_path, relative_path, depth + 1))
-                    continue
-                if not stat.S_ISREG(target.st_mode):
-                    continue
-                files.append(
-                    {
-                        "folder": entry["name"],
-                        "name": dirent.name,
-                        "relative_path": relative_path,
-                        "path": str(file_path),
-                        "source": source,
-                        "size_bytes": int(target.st_size),
-                        "mtime": int(target.st_mtime),
-                        "referenced_by": refs,
-                        "orphan": not refs,
-                        "partial": partial,
-                        "broken_symlink": False,
-                    }
-                )
-                count += 1
-                if partial:
-                    warnings.append(
-                        {
-                            "code": "partial_file",
-                            "message": "A partial download file is present.",
-                            "path": relative_path,
-                        }
-                    )
     entry["file_count"] = count
     entry["truncated"] = folder_truncated
     return stop_inventory
@@ -704,6 +732,7 @@ def build_inventory(
             max_files=file_cap,
             budget=budget,
             max_depth=depth_cap,
+            authorized_roots=authorized,
         )
         if entry["truncated"]:
             truncated = True
@@ -714,15 +743,15 @@ def build_inventory(
         truncated = True
 
     # Exact manifest requirements are always visible even if bounded traversal
-    # could not reach them (deep nesting, symlink loop or a tight cap).
+    # could not reach them (deep nesting, symlink loop or a tight cap). When
+    # discovery filled the cap, required files replace general unreferenced
+    # entries so they stay prioritized within the cap.
     seen_paths = {str(item.get("relative_path") or "") for item in files}
+    required_paths = set(referenced_by)
     resolved_root = _safe_resolve(root)
     for requirement in sorted(referenced_by):
         if not requirement or requirement in seen_paths or "/" not in requirement:
             continue
-        if len(files) >= file_cap:
-            truncated = True
-            break
         candidate = root / requirement
         if resolved_root is not None:
             resolved_candidate = _safe_resolve(candidate)
@@ -731,6 +760,21 @@ def build_inventory(
         target = _safe_stat(candidate)
         if target is None or not stat.S_ISREG(target.st_mode):
             continue
+        if len(files) >= file_cap:
+            replace_index = next(
+                (
+                    index
+                    for index in range(len(files) - 1, -1, -1)
+                    if str(files[index].get("relative_path") or "") not in required_paths
+                ),
+                None,
+            )
+            if replace_index is None:
+                truncated = True
+                break
+            removed = files.pop(replace_index)
+            seen_paths.discard(str(removed.get("relative_path") or ""))
+            truncated = True
         partial = _is_partial(candidate.name)
         refs = sorted(set(referenced_by.get(requirement, ())))
         files.append(
@@ -757,6 +801,14 @@ def build_inventory(
                     "path": requirement,
                 }
             )
+
+    folder_counts: dict[str, int] = {}
+    for item in files:
+        folder_name = str(item.get("folder") or "")
+        folder_counts[folder_name] = folder_counts.get(folder_name, 0) + 1
+    for entry in records:
+        if entry.get("authority") == "verified_local" and entry.get("exists") is not False:
+            entry["file_count"] = folder_counts.get(str(entry.get("name") or ""), 0)
 
     folder_order = {entry["name"]: position for position, entry in enumerate(records)}
     files.sort(
