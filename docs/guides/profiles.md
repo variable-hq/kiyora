@@ -151,11 +151,16 @@ Rules:
 - `filename_prefix` is always namespaced to `kiyora/<job_id>`.
 - `requires_models` paths are relative to `KIYORA_MODELS_DIR`.
 
-After adding a profile, restart Kiyora or reload via:
+After adding a profile, choose **Reload profiles** in **Settings → Models** or
+reload via:
 
 ```bash
 curl -X POST http://127.0.0.1:7860/api/profiles/reload
 ```
 
-There is currently no separate "Reload profiles" button; the header **Check**
-only refreshes service health.
+For the read-only onboarding UI — models root, reported folders, missing-model
+warnings, exact filenames and the **Copy path**, **Open folder**, **Reload
+profiles**, **Read model guide** and **Review workflow import** actions — see
+[custom-models.md](custom-models.md). The same guide covers using an existing
+profile with your own files, adding a custom profile, Hugging Face download
+examples, gated repositories and the ext4 warning.
