@@ -303,9 +303,16 @@ def _scan_folder(
         dir_path, rel_prefix, depth = stack.pop()
         if strict_descendants:
             resolved_dir = _safe_resolve(dir_path)
-            if resolved_dir is not None and not any(
-                _contained(resolved_dir, root) for root in authorized_roots
-            ):
+            if resolved_dir is None:
+                warnings.append(
+                    {
+                        "code": "folder_unavailable",
+                        "message": "A reported folder target could not be resolved; it was not followed.",
+                        "path": str(dir_path) if depth == 0 else rel_prefix,
+                    }
+                )
+                continue
+            if not any(_contained(resolved_dir, root) for root in authorized_roots):
                 warnings.append(
                     {
                         "code": "symlink_outside_authority",
@@ -363,10 +370,16 @@ def _scan_folder(
                     is_link = stat.S_ISLNK(info.st_mode)
                     if is_link and strict_descendants:
                         resolved_target = _safe_resolve(file_path)
-                        if resolved_target is not None and not any(
-                            _contained(resolved_target, root)
-                            for root in authorized_roots
-                        ):
+                        if resolved_target is None:
+                            warnings.append(
+                                {
+                                    "code": "folder_unavailable",
+                                    "message": "A reported target could not be resolved; it was not followed.",
+                                    "path": relative_path,
+                                }
+                            )
+                            continue
+                        if not any(_contained(resolved_target, root) for root in authorized_roots):
                             warnings.append(
                                 {
                                     "code": "symlink_outside_authority",
@@ -393,6 +406,7 @@ def _scan_folder(
                                     "orphan": not refs,
                                     "partial": partial,
                                     "broken_symlink": True,
+                                    "_folder_path": os.path.normpath(entry["path"]),
                                 }
                             )
                             count += 1
@@ -433,6 +447,7 @@ def _scan_folder(
                             "orphan": not refs,
                             "partial": partial,
                             "broken_symlink": False,
+                            "_folder_path": os.path.normpath(entry["path"]),
                         }
                     )
                     count += 1
@@ -493,8 +508,10 @@ def _near_misses(
             if not found or found == expected:
                 continue
             found_relative = str(item.get("relative_path") or "")
-            found_parent = PurePosixPath(found_relative).parent if found_relative else PurePosixPath(
-                str(item.get("folder") or "")
+            found_parent = (
+                PurePosixPath(found_relative).parent
+                if found_relative
+                else PurePosixPath(str(item.get("folder") or ""))
             )
             found_folder = "" if str(found_parent) == "." else str(found_parent)
             found_name = str(item.get("name") or "")
@@ -742,15 +759,16 @@ def build_inventory(
     if budget.truncated:
         truncated = True
 
-    # Exact manifest requirements are always visible even if bounded traversal
-    # could not reach them (deep nesting, symlink loop or a tight cap). When
-    # discovery filled the cap, required files replace general unreferenced
-    # entries so they stay prioritized within the cap.
-    seen_paths = {str(item.get("relative_path") or "") for item in files}
-    required_paths = set(referenced_by)
+    # Exact manifest requirements under the configured root are always visible
+    # even if bounded traversal could not reach them (deep nesting, symlink
+    # loop or a tight cap). When discovery filled the cap, distinct configured
+    # requirement files replace reported, duplicate or unreferenced entries so
+    # they stay prioritized within the cap.
     resolved_root = _safe_resolve(root)
+    configured_requirement_paths: set[str] = set()
+    requirement_targets: dict[str, tuple[Path, os.stat_result]] = {}
     for requirement in sorted(referenced_by):
-        if not requirement or requirement in seen_paths or "/" not in requirement:
+        if not requirement:
             continue
         candidate = root / requirement
         if resolved_root is not None:
@@ -760,20 +778,39 @@ def build_inventory(
         target = _safe_stat(candidate)
         if target is None or not stat.S_ISREG(target.st_mode):
             continue
+        configured_requirement_paths.add(os.path.normpath(str(candidate)))
+        requirement_targets[requirement] = (candidate, target)
+
+    def _is_configured_requirement(item: Mapping[str, Any]) -> bool:
+        return (
+            item.get("source") == "configured"
+            and os.path.normpath(str(item.get("path") or "")) in configured_requirement_paths
+        )
+
+    for requirement in sorted(requirement_targets):
+        if "/" not in requirement:
+            continue
+        candidate, target = requirement_targets[requirement]
+        candidate_key = os.path.normpath(str(candidate))
+        if any(
+            item.get("source") == "configured"
+            and os.path.normpath(str(item.get("path") or "")) == candidate_key
+            for item in files
+        ):
+            continue
         if len(files) >= file_cap:
             replace_index = next(
                 (
                     index
                     for index in range(len(files) - 1, -1, -1)
-                    if str(files[index].get("relative_path") or "") not in required_paths
+                    if not _is_configured_requirement(files[index])
                 ),
                 None,
             )
             if replace_index is None:
                 truncated = True
                 break
-            removed = files.pop(replace_index)
-            seen_paths.discard(str(removed.get("relative_path") or ""))
+            files.pop(replace_index)
             truncated = True
         partial = _is_partial(candidate.name)
         refs = sorted(set(referenced_by.get(requirement, ())))
@@ -790,9 +827,9 @@ def build_inventory(
                 "orphan": not refs,
                 "partial": partial,
                 "broken_symlink": False,
+                "_folder_path": os.path.normpath(str(root / requirement.split("/", 1)[0])),
             }
         )
-        seen_paths.add(requirement)
         if partial:
             warnings.append(
                 {
@@ -804,11 +841,14 @@ def build_inventory(
 
     folder_counts: dict[str, int] = {}
     for item in files:
-        folder_name = str(item.get("folder") or "")
-        folder_counts[folder_name] = folder_counts.get(folder_name, 0) + 1
+        folder_path = item.pop("_folder_path", None)
+        if folder_path is None:
+            folder_path = str(item.get("folder") or "")
+        folder_counts[folder_path] = folder_counts.get(folder_path, 0) + 1
     for entry in records:
         if entry.get("authority") == "verified_local" and entry.get("exists") is not False:
-            entry["file_count"] = folder_counts.get(str(entry.get("name") or ""), 0)
+            entry_key = os.path.normpath(str(entry.get("path") or ""))
+            entry["file_count"] = folder_counts.get(entry_key, 0)
 
     folder_order = {entry["name"]: position for position, entry in enumerate(records)}
     files.sort(
