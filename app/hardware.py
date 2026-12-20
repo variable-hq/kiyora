@@ -15,6 +15,10 @@ from .model_catalog import Catalog, Variant, load_catalog
 HardwareFacts = dict[str, Any]
 FitResult = dict[str, Any]
 
+# 16-bit weights can occupy about twice their file size in RAM when run on the CPU.
+CPU_WEIGHT_RAM_FACTOR = 2
+CPU_RAM_HEADROOM_MIB = 4096
+
 
 def _nearest_existing(path: Path) -> Path | None:
     candidate = path.expanduser().resolve()
@@ -122,7 +126,7 @@ def _macos_memory_snapshot() -> int | None:
 
 
 def _mps_runtime() -> dict[str, Any]:
-    """Return an unverified seam until T029 supplies a native MPS probe."""
+    """Report MPS as unverified; model setup verifies it through the runtime plan."""
     return {
         "runtime_id": "macos-arm64-mps",
         "state": "unknown",
@@ -744,6 +748,41 @@ def _variant_result(
     }
 
 
+def _cpu_offload_plan(
+    hardware: HardwareFacts,
+    variant: Variant,
+    reasons: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Advisory estimate for a variant whose VRAM minimum is not met.
+
+    ComfyUI can spill weights to system RAM (or run on the CPU) when the GPU is too
+    small, so this reports whether RAM alone could carry the model, very slowly.
+    """
+    if not any(reason["code"] == "primary_below_minimum_vram" for reason in reasons):
+        return None
+    weights_mib = -(-variant.disk_bytes_total // (1024 * 1024))
+    estimated = weights_mib * CPU_WEIGHT_RAM_FACTOR + CPU_RAM_HEADROOM_MIB
+    ram_total = hardware.get("ram_total_mib")
+    fits = ram_total >= estimated if isinstance(ram_total, int) else None
+    if fits:
+        message = (
+            f"No GPU fit, but ComfyUI could offload to system RAM (about {estimated} MiB "
+            "needed); expect very slow runs."
+        )
+    elif fits is None:
+        message = f"CPU offload would need about {estimated} MiB of RAM; total RAM is unknown."
+    else:
+        message = f"CPU offload would need about {estimated} MiB of RAM; {ram_total} MiB detected."
+    return {
+        "mode": "cpu_offload",
+        "weights_mib": weights_mib,
+        "estimated_ram_mib": estimated,
+        "ram_total_mib": ram_total if isinstance(ram_total, int) else None,
+        "fits": fits,
+        "message": message,
+    }
+
+
 def evaluate_fit(
     hardware: HardwareFacts,
     variant: str | Variant,
@@ -860,6 +899,9 @@ def evaluate_fit(
 
     return {
         "verdict": selected_result["verdict"],
+        "cpu_offload": _cpu_offload_plan(hardware, primary, reasons)
+        if selected is primary
+        else None,
         "evaluated_variant_id": primary.id,
         "selected_variant_id": None
         if selected_result["verdict"] in {"unsupported", "exceeds_specs"}

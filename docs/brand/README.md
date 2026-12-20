@@ -3,9 +3,8 @@
 **Decision (2026-12-18):** the Kiyora logo is **Viewfinder Spark**, and Kira's
 mark is the **Spark** from it. Crop-corner brackets frame a four-point spark,
 an idea caught in the frame. The frame is Kiyora; the spark on its own is
-Kira. This replaces the `◆` glyph tile in the header. The exploration that led
-here is in [`../brand-candidates/logos.html`](../brand-candidates/logos.html)
-(card 3).
+Kira. This replaces the `◆` glyph tile in the header. The logo
+exploration is not kept in the repository.
 
 ## Files
 

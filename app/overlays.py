@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 from dataclasses import dataclass
@@ -10,6 +11,9 @@ from urllib.parse import urlparse
 from . import config
 
 MANIFEST_VERSION = 1
+# The one plugin contract: a module-level `API_VERSION = 1` and a synchronous
+# `register(api)` that adds routes to `api.router`.
+PLUGIN_API_VERSION = 1
 _ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _MANIFEST_KEYS = {
     "schema_version",
@@ -23,6 +27,7 @@ _MANIFEST_KEYS = {
     "models",
     "backends",
 }
+_OPTIONAL_KEYS = {"plugin"}
 _RESOURCE_KEYS = ("workflows", "loras", "studio", "models", "backends")
 _RATINGS = {"public", "sfw", "nsfw"}
 
@@ -43,6 +48,10 @@ class Overlay:
     studio: Path | None
     models: Path | None
     backends: Path | None
+    plugin: Path | None = None
+    # Declaration problems are reported by the doctor and the plugin loader per
+    # overlay; they must not stop data overlays from loading.
+    plugin_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,8 +115,8 @@ def load_overlay(root: str | Path) -> Overlay:
         raise _fail(manifest, f"invalid JSON: {exc.msg}") from exc
     if not isinstance(data, dict):
         raise _fail(manifest, "manifest must be an object")
-    missing = _MANIFEST_KEYS - data.keys()
-    unknown = data.keys() - _MANIFEST_KEYS
+    missing = (_MANIFEST_KEYS - _OPTIONAL_KEYS) - data.keys()
+    unknown = data.keys() - _MANIFEST_KEYS - _OPTIONAL_KEYS
     if missing:
         raise _fail(manifest, f"missing fields: {', '.join(sorted(missing))}")
     if unknown:
@@ -150,12 +159,25 @@ def load_overlay(root: str | Path) -> Overlay:
         elif not path.is_dir():
             raise _fail(manifest, f"{resource} path must be a directory")
         paths[resource] = path
+    plugin: Path | None = None
+    plugin_error: str | None = None
+    if data.get("plugin") is not None:
+        try:
+            plugin = _safe_relative(overlay_root, data["plugin"], "plugin")
+            if plugin.suffix != ".py" or not plugin.is_file():
+                plugin_error = f"{manifest}: plugin must name an existing .py file"
+        except OverlayError as exc:
+            plugin_error = str(exc)
+        except (OSError, RuntimeError, ValueError) as exc:
+            plugin_error = f"{manifest}: plugin path cannot be used: {exc}"
     return Overlay(
         id=overlay_id,
         name=name,
         version=version,
         requires_core=None if required is None else str(required).strip(),
         root=overlay_root,
+        plugin=plugin,
+        plugin_error=plugin_error,
         **paths,
     )
 
@@ -366,6 +388,73 @@ def validate_resource(plan: OverlayPlan, resource: str) -> None:
             _json_object(source, path if path.is_dir() else overlay.root)
 
 
+def _has_yield(node: ast.AST) -> bool:
+    """True when a function body yields, ignoring nested functions and classes."""
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, ast.Yield | ast.YieldFrom):
+            return True
+        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            stack.extend(ast.iter_child_nodes(child))
+    return False
+
+
+def check_plugin_source(plugin: Path) -> None:
+    """Check a plugin against the V1 contract from its source, without importing it.
+
+    The contract: a literal integer `API_VERSION` equal to PLUGIN_API_VERSION and a
+    synchronous, non-generator top-level `register(api)` taking one positional argument
+    and no required keyword-only arguments. The doctor and the startup loader both run
+    this check; the loader repeats the checks that decorators or import-time code can
+    change.
+    """
+    try:
+        tree = ast.parse(plugin.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise _fail(plugin, f"plugin cannot be parsed: {exc}") from exc
+    versions = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "API_VERSION" for t in node.targets)
+    ]
+    if not versions:
+        raise _fail(plugin, "plugin must set API_VERSION")
+    last = versions[-1]
+    if not (
+        isinstance(last, ast.Constant)
+        and type(last.value) is int
+        and last.value == PLUGIN_API_VERSION
+    ):
+        raise _fail(plugin, f"plugin API_VERSION must be the integer literal {PLUGIN_API_VERSION}")
+    register = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "register"
+    ]
+    if not register:
+        raise _fail(plugin, "plugin must define register(api)")
+    node = register[-1]
+    if isinstance(node, ast.AsyncFunctionDef):
+        raise _fail(plugin, "plugin register(api) must be a synchronous function")
+    if _has_yield(node):
+        raise _fail(plugin, "plugin register(api) must be a plain function, not a generator")
+    args = node.args
+    if len(args.posonlyargs) + len(args.args) != 1:
+        raise _fail(plugin, "plugin register must take exactly one argument, api")
+    if any(default is None for default in args.kw_defaults):
+        raise _fail(plugin, "plugin register must not require keyword-only arguments")
+
+
+def validate_plugin(overlay: Overlay) -> None:
+    """Doctor check: the declaration is well formed and the source meets the contract."""
+    if overlay.plugin_error:
+        raise OverlayError(overlay.plugin_error)
+    if overlay.plugin is not None:
+        check_plugin_source(overlay.plugin)
+
+
 def validate_plan(plan: OverlayPlan | None = None) -> dict[str, Any]:
     selected = plan or load_plan()
     return {
@@ -396,4 +485,16 @@ def validate_content() -> dict[str, Any]:
     studio.load_templates()
     backends.BackendRegistry().load()
     load_catalog()
-    return validate_plan(selected)
+    for overlay in selected.overlays:
+        validate_plugin(overlay)
+    report = validate_plan(selected)
+    report["plugins"] = [
+        {
+            "overlay": overlay.id,
+            "path": str(overlay.plugin),
+            "enabled": config.ALLOW_OVERLAY_PLUGINS,
+        }
+        for overlay in selected.overlays
+        if overlay.plugin is not None
+    ]
+    return report

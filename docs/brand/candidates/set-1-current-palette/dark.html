@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Afterglow — Kiyora design candidate · Set 1 (current palette) · Dark</title>
+<style>
+/* ===== Tokens: Set 1 keeps the current app palette; everything else is new ===== */
+:root {
+  color-scheme: dark;
+  --bg: #0a0e14; --bg-2: #0d131c; --panel: #111823; --panel-2: #0f1620;
+  --border: #223044; --border-soft: #1a2534;
+  --border-strong: #5c7088;   /* derived: 3.5:1 on panel, for borders that carry meaning (inputs, dropzone) */
+  --text: #e7eef7; --muted: #8a9bb0;
+  --faint: #5f7188;           /* original: decorative / disabled only (3.6:1) */
+  --faint-text: #7488a0;      /* derived: 4.9:1 on panel, for small tertiary text */
+  --mint: #6ee7b7; --cyan: #67e8f9; --violet: #8b8cf8;
+  --gold-1: #fde047; --gold-2: #eab308; --gold-ink: #241c02;
+  --ok: #34d399; --warn: #fbbf24; --danger: #fb7185;
+  --mint-ink: #04130d; --violet-ink: #0e0f3a; --danger-ink: #2a0610;   /* derived ink for text on bright fills */
+  --mint-tint: rgba(110,231,183,.12); --violet-tint: rgba(139,140,248,.14);
+  --gold-tint: rgba(253,224,71,.12); --warn-tint: rgba(251,191,36,.12); --danger-tint: rgba(251,113,133,.13);
+  --glass: rgba(17,24,35,.80); --glass-line: rgba(231,238,247,.10);
+  --grad-primary: linear-gradient(135deg, var(--mint), var(--cyan));
+  --grad-paid: linear-gradient(135deg, var(--gold-1), var(--gold-2));
+  --r-lg: 24px; --r-md: 18px; --r-sm: 12px;
+  --font: "Manrope", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --glow: 0 0 0 1px rgba(110,231,183,.35), 0 8px 36px rgba(110,231,183,.28);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; color: var(--text); font: 500 15px/1.55 var(--font); -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(1100px 640px at 8% -8%, rgba(110,231,183,.10), transparent 55%),
+    radial-gradient(900px 560px at 100% 0%, rgba(139,140,248,.11), transparent 50%),
+    linear-gradient(180deg, var(--bg), var(--bg-2));
+  background-attachment: fixed;
+}
+h1, h2, h3, h4, p, ul, figure { margin: 0; }
+ul { padding: 0; list-style: none; }
+a { color: var(--cyan); }
+img { display: block; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.mono { font-family: var(--mono); }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 8px; }
+.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.i.s { width: 14px; height: 14px; } .i.xs { width: 12px; height: 12px; }
+.pix { image-rendering: pixelated; }
+
+/* ===== Page chrome ===== */
+.page { max-width: 1380px; margin: 0 auto; padding: 0 24px 40px; }
+.candbar {
+  position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+  padding: 10px 24px; background: rgba(10,14,20,.86); backdrop-filter: blur(16px); border-bottom: 1px solid var(--border-soft); font-size: 13px;
+}
+.candbar b { font-weight: 800; }
+.candbar .tag { padding: 3px 10px; border-radius: 999px; background: var(--violet-tint); color: var(--violet); font-weight: 700; font-size: 12px; }
+.candbar nav { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; }
+.candbar a { color: var(--muted); text-decoration: none; font-weight: 600; }
+.candbar a:hover { color: var(--text); }
+.candbar a.sib { color: var(--cyan); }
+.sec { padding-top: 56px; scroll-margin-top: 56px; }
+.eyebrow { color: var(--faint-text); font: 700 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.sec h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; font-weight: 800; margin: 8px 0 6px; }
+.lede { color: var(--muted); max-width: 70ch; margin-bottom: 22px; }
+.glass { background: var(--glass); backdrop-filter: blur(18px) saturate(1.2); border: 1px solid var(--glass-line); }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: 20px; }
+.card h3 { font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--faint-text); margin-bottom: 14px; font-family: var(--mono); }
+.grid { display: grid; gap: 16px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ===== Brand sheet ===== */
+.hero { padding: 54px 0 8px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 36px; align-items: center; }
+.hero h1 { font-size: clamp(48px, 7vw, 88px); line-height: .95; letter-spacing: -.045em; font-weight: 800; margin-top: 10px;
+  background: linear-gradient(120deg, #fff 10%, var(--mint) 55%, var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero p { color: var(--muted); font-size: 17px; max-width: 58ch; margin-top: 18px; }
+.keywords { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.kw { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); font-weight: 700; font-size: 13px; }
+.hero-art { position: relative; aspect-ratio: 4/3; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border); box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+.hero-art img.bgimg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(30px) saturate(1.4); transform: scale(1.02); opacity: .55; }
+.hero-art img.fg { position: absolute; left: 50%; top: 50%; height: 84%; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: 0 0 80px rgba(110,231,183,.25); }
+.lockups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.lk { display: flex; align-items: center; gap: 12px; min-height: 80px; }
+.wordmark { font-weight: 800; letter-spacing: -.035em; line-height: 1; }
+.mk { display: block; flex: none; }
+.appicon { display: grid; place-items: center; border-radius: 22.5%; background: radial-gradient(120% 120% at 30% 15%, #1b2a3b, #0d131c 70%); border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.04); }
+.spec-row { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+.spec-row figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+.sw { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--panel); font-size: 12px; }
+.sw i { display: block; height: 54px; }
+.sw div { padding: 8px 10px 10px; }
+.sw b { display: block; font-size: 13px; }
+.sw code { font-family: var(--mono); color: var(--text); }
+.sw span { display: block; color: var(--muted); margin-top: 2px; }
+.sw small { display: block; color: var(--faint-text); font-size: 12px; margin-top: 4px; }
+.type-big { font-size: 44px; line-height: 1.05; letter-spacing: -.03em; font-weight: 800; margin-bottom: 8px; }
+.type-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-soft); }
+.type-row small { color: var(--faint-text); font: 500 12px var(--mono); text-align: right; }
+.notes li { padding: 7px 0 7px 22px; position: relative; color: var(--muted); }
+.notes li::before { content: ""; position: absolute; left: 0; top: 15px; width: 9px; height: 9px; border-radius: 50%; background: var(--grad-primary); }
+.notes b { color: var(--text); }
+.voice li { padding: 10px 14px; border-radius: var(--r-sm); margin-bottom: 8px; border: 1px solid var(--border); background: var(--panel-2); }
+.voice .do::before { content: "Do · "; color: var(--ok); font-weight: 800; }
+.voice .dont { border-color: rgba(251,113,133,.45); }
+.voice .dont::before { content: "Avoid · "; color: var(--danger); font-weight: 800; }
+
+/* ===== Kira orb (distinct from the diamond product mark) ===== */
+.kira { --s: 32px; position: relative; display: inline-block; flex: none; width: var(--s); height: var(--s); border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #eafff6 0 7%, var(--mint) 24%, var(--violet) 66%, #4f50c4 100%);
+  box-shadow: 0 0 calc(var(--s) * .5) rgba(139,140,248,.45); }
+.kira::before { content: ""; position: absolute; inset: calc(var(--s) * -.2); border-radius: 50%; border: max(1.5px, calc(var(--s) * .035)) solid rgba(139,140,248,.45); }
+.kira::after { content: ""; position: absolute; left: 30%; top: 20%; width: 18%; height: 26%; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: rgba(255,255,255,.75); transform: rotate(28deg); }
+.kira.thinking::before { animation: breathe 2.2s ease-in-out infinite; }
+.kira.thinking { animation: pulse 2.2s ease-in-out infinite; }
+@keyframes breathe { 0%,100% { transform: scale(.92); opacity: .5; } 50% { transform: scale(1.22); opacity: 1; } }
+@keyframes pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.25); } }
+@keyframes blink { 50% { opacity: .35; } }
+
+/* ===== App frame (container-query driven) ===== */
+.frame { container-type: inline-size; container-name: frame; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border);
+  background: var(--bg); box-shadow: 0 40px 100px rgba(0,0,0,.55), 0 0 0 1px rgba(110,231,183,.04); }
+.winbar { display: flex; align-items: center; gap: 7px; padding: 9px 14px; background: var(--bg-2); border-bottom: 1px solid var(--border-soft); font: 500 12px var(--mono); color: var(--faint-text); }
+.winbar i { width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+.winbar span { margin: 0 auto; }
+.strip { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--border-soft); background: rgba(13,19,28,.85); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.03em; }
+.brand small { color: var(--faint-text); font: 500 11px var(--mono); letter-spacing: 0; }
+.sp { flex: 1; }
+.scope { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong); }
+.scope button { border: 0; background: transparent; padding: 6px 16px; border-radius: 999px; font-weight: 700; font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+.scope button[aria-pressed="true"] { background: var(--grad-primary); color: var(--mint-ink); }
+[data-scope="paid"] .scope button[aria-pressed="true"] { background: var(--grad-paid); color: var(--gold-ink); }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--border); background: var(--panel); white-space: nowrap; }
+.pill.ok { color: var(--ok); border-color: rgba(52,211,153,.4); }
+.pill.run { color: var(--mint); border-color: rgba(110,231,183,.5); background: var(--mint-tint); }
+.pill.run .dot { animation: blink 1.1s infinite; }
+.pill.warn { color: var(--warn); border-color: rgba(251,191,36,.45); background: var(--warn-tint); }
+.pill.bad { color: var(--danger); border-color: rgba(251,113,133,.5); background: var(--danger-tint); }
+.pill.paid { color: var(--gold-1); border-color: rgba(253,224,71,.5); background: var(--gold-tint); }
+.pill.queued { color: var(--cyan); border-color: rgba(103,232,249,.4); }
+.pill.studio { color: var(--violet); border-color: rgba(139,140,248,.5); background: var(--violet-tint); }
+.pill.mute { color: var(--muted); }
+.pill.tight { padding: 2px 9px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent); flex: none; }
+.ib { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); flex: none; padding: 0; }
+.ib:hover { color: var(--text); border-color: var(--border-strong); }
+.ib.sm { width: 32px; height: 32px; border-radius: 11px; }
+.ib.bare { border: 0; background: transparent; }
+.ib.danger:hover { color: var(--danger); border-color: var(--danger); }
+.ib.glass { background: var(--glass); backdrop-filter: blur(14px); border-color: var(--glass-line); color: var(--text); }
+
+.body { display: grid; grid-template-columns: 68px minmax(0, 1fr); min-height: 0; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; border-right: 1px solid var(--border-soft); background: var(--bg-2); }
+.rail a { display: grid; place-items: center; gap: 2px; width: 54px; padding: 8px 0 6px; border-radius: 16px; background: transparent; color: var(--muted); font: 700 11px/1 var(--font); text-decoration: none; }
+.rail a:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.rail [aria-current="page"] { color: var(--mint-ink); background: var(--grad-primary); box-shadow: var(--glow); }
+.rail [aria-current="page"].studio { background: var(--violet); box-shadow: 0 0 0 1px rgba(139,140,248,.4), 0 8px 30px rgba(139,140,248,.35); color: var(--violet-ink); }
+.rail .sp { flex: 1; }
+.work { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr); gap: 16px; padding: 16px; min-width: 0; }
+.stagecol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; align-content: start; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; min-width: 0; }
+
+/* Metrics ribbon */
+.ribbon { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 9px 14px; border-radius: 22px; background: var(--panel); border: 1px solid var(--border-soft); font-size: 12px; color: var(--muted); }
+.ribbon .stat b { color: var(--text); font: 800 14px var(--mono); margin-right: 4px; }
+.meter { display: inline-flex; align-items: center; gap: 8px; }
+.meter .bar { width: 44px; height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; }
+.meter .bar i { display: block; height: 100%; background: var(--grad-primary); border-radius: 6px; }
+.meter.hot { color: var(--warn); font-weight: 700; }
+.meter.hot .bar i { background: var(--warn); }
+.btn-sm { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--border-strong); background: transparent; font-weight: 700; font-size: 12px; color: var(--text); white-space: nowrap; text-decoration: none; }
+.btn-sm:hover { border-color: var(--mint); color: var(--mint); }
+.btn-sm.ok { border-color: var(--ok); color: var(--ok); }
+
+/* Stage */
+.stage { position: relative; display: flex; flex-direction: column; min-height: 660px; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border); background: #080b10; isolation: isolate; }
+.stage-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+.stage-bg img { width: 100%; height: 100%; object-fit: cover; filter: blur(50px) saturate(1.4); transform: scale(1.1); opacity: .42; }
+.stage-bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 70% at 50% 40%, transparent, rgba(8,11,16,.85)); }
+.stage-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 18px 0; }
+.caption h3 { font-size: 20px; letter-spacing: -.02em; font-weight: 800; }
+.caption p { font: 500 12px var(--mono); color: var(--muted); margin-top: 3px; }
+.actions { display: flex; gap: 6px; }
+.viewer { position: relative; flex: 1; display: grid; place-items: center; padding: 10px 70px 0; min-height: 0; }
+.viewer .arrow { position: absolute; top: 45%; }
+.viewer .arrow.l { left: 16px; } .viewer .arrow.r { right: 16px; }
+.frame-img { position: relative; height: 430px; aspect-ratio: 2/3; border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 70px rgba(110,231,183,.14); }
+.frame-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.frame-img .noisy { filter: blur(9px) saturate(.6) brightness(.8); }
+.frame-img .reveal { clip-path: inset(0 0 44% 0); }
+.frame-img .scanline { position: absolute; left: 0; right: 0; height: 2px; top: 56%; background: var(--mint); box-shadow: 0 0 18px 4px rgba(110,231,183,.7); }
+.progress { position: relative; z-index: 1; margin: 12px auto 0; width: min(440px, calc(100% - 40px)); padding: 9px 14px; border-radius: 999px; display: flex; align-items: center; gap: 12px; font: 500 12px var(--mono); }
+.track { flex: 1; min-width: 70px; height: 6px; border-radius: 6px; background: rgba(255,255,255,.14); overflow: hidden; }
+.track i { display: block; height: 100%; width: 50%; border-radius: 6px; background: var(--grad-primary); box-shadow: 0 0 12px rgba(110,231,183,.6); }
+[data-scope="paid"] .track i, .track.paid i { background: var(--grad-paid); box-shadow: 0 0 12px rgba(253,224,71,.5); }
+
+/* Prompt dock */
+.dock { position: relative; z-index: 1; margin: 14px 16px 16px; padding: 12px 12px 12px 16px; border-radius: 26px; box-shadow: 0 20px 60px rgba(0,0,0,.55); }
+.dock textarea { width: 100%; resize: none; background: transparent; border: 0; padding: 2px 0 6px; font-size: 14px; line-height: 1.45; color: var(--text); }
+.dock textarea:focus-visible { outline: none; }
+.dock:focus-within { border-color: rgba(110,231,183,.5); box-shadow: 0 20px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(110,231,183,.3), 0 0 40px rgba(110,231,183,.12); }
+.dock-top { display: flex; gap: 10px; align-items: flex-start; }
+.dock-bar { display: flex; gap: 12px; align-items: flex-end; margin-top: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; align-items: center; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: rgba(255,255,255,.04); color: var(--text); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.chip em { font-style: normal; color: var(--muted); font-weight: 600; }
+.chip select { background: transparent; border: 0; padding: 0; font-weight: 700; font-size: 12px; color: var(--text); }
+.chip select option { background: var(--panel); }
+.chip.ref { padding: 3px 4px 3px 3px; border-color: rgba(139,140,248,.6); }
+.chip.ref img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.chip.drop { border-style: dashed; color: var(--muted); }
+.chip.lora { border-color: rgba(103,232,249,.5); }
+.enh { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(139,140,248,.55); background: var(--violet-tint); color: var(--violet); font-weight: 700; font-size: 12px; white-space: nowrap; }
+.gen { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; padding: 14px 26px; border-radius: 20px; font-weight: 800; font-size: 15px; color: var(--mint-ink);
+  background: var(--grad-primary); box-shadow: var(--glow); white-space: nowrap; letter-spacing: -.01em; }
+.gen:hover { filter: brightness(1.08); }
+.gen .pr { display: none; }
+[data-scope="paid"] .gen { background: var(--grad-paid); color: var(--gold-ink); box-shadow: 0 0 0 1px rgba(253,224,71,.4), 0 8px 36px rgba(253,224,71,.28); }
+[data-scope="paid"] .gen .pr { display: inline; }
+
+/* Filmstrip */
+.filmhead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.filmhead h3 { font-size: 14px; font-weight: 800; letter-spacing: -.01em; margin-right: auto; }
+.pager { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); color: var(--muted); }
+.film { display: flex; gap: 12px; overflow-x: auto; -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent); mask-image: linear-gradient(90deg, #000 94%, transparent); padding: 4px 2px 10px; scroll-snap-type: x proximity; }
+.take { flex: 0 0 214px; display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 8px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel); scroll-snap-align: start; align-items: center; }
+.take img { width: 56px; height: 76px; border-radius: 10px; object-fit: cover; }
+.take .t { font-weight: 800; font-size: 13px; line-height: 1.25; }
+.take .p { font-size: 12px; color: var(--muted); margin: 1px 0 5px; }
+.take.cur { border-color: rgba(110,231,183,.6); box-shadow: 0 0 0 1px rgba(110,231,183,.2), 0 0 26px rgba(110,231,183,.12); }
+.take.dim img { filter: grayscale(.7) brightness(.6); }
+.take.fail { border-color: rgba(251,113,133,.5); }
+
+/* Side sheets */
+.sheet { border-radius: var(--r-md); border: 1px solid var(--border); background: var(--panel); padding: 16px; }
+.sheet h3 { font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.sheet .meta { font: 500 12px var(--mono); color: var(--muted); margin: 3px 0 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+.field { display: grid; gap: 5px; margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.in { width: 100%; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--border-strong); background: rgba(255,255,255,.03); color: var(--text); font-size: 13px; font-weight: 500; }
+textarea.in { resize: vertical; line-height: 1.45; }
+details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 13px; padding: 10px 0; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary .i { transition: transform .2s; transform: rotate(-90deg); }
+details[open] > summary .i { transform: none; }
+.sheet details { border-top: 1px solid var(--border-soft); margin-top: 12px; }
+.slider { display: flex; align-items: center; gap: 10px; font: 500 12px var(--mono); color: var(--muted); }
+.slider i { flex: 1; height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--cyan) 0 90%, var(--border) 90%); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 20px; border-radius: 16px; border: 1px solid var(--border-strong); background: transparent; font-weight: 700; font-size: 14px; color: var(--text); }
+.btn.primary { border: 0; background: var(--grad-primary); color: var(--mint-ink); box-shadow: var(--glow); font-weight: 800; }
+.btn.studio { border: 0; background: var(--violet); color: var(--violet-ink); font-weight: 800; box-shadow: 0 0 0 1px rgba(139,140,248,.4), 0 8px 30px rgba(139,140,248,.3); }
+.btn.paid { border: 0; background: var(--grad-paid); color: var(--gold-ink); font-weight: 800; box-shadow: 0 0 0 1px rgba(253,224,71,.4), 0 8px 30px rgba(253,224,71,.25); }
+.btn.ghost { border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--text); background: rgba(255,255,255,.05); }
+.btn.danger { border-color: rgba(251,113,133,.6); color: var(--danger); background: var(--danger-tint); }
+.btn.danger.solid { border: 0; background: var(--danger); color: var(--danger-ink); font-weight: 800; }
+.btn.outline-v { border-color: rgba(139,140,248,.6); color: var(--violet); }
+.btn:disabled { opacity: .5; cursor: not-allowed; border-style: dashed; }
+.btn.block { width: 100%; }
+.btn.lg { padding: 15px 24px; font-size: 15px; border-radius: 18px; }
+
+/* Kira */
+.kira-sheet { display: flex; flex-direction: column; gap: 10px; }
+.k-head { display: flex; align-items: center; gap: 12px; }
+.k-head .kira { margin: 4px 6px 4px 4px; }
+.k-head b { font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.badge { padding: 2px 9px; border-radius: 999px; font: 700 11px var(--mono); background: var(--violet-tint); color: var(--violet); border: 1px solid rgba(139,140,248,.45); }
+.k-head select { margin-left: auto; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: 12px; padding: 5px 10px; font-size: 12px; font-weight: 600; max-width: 150px; }
+.bubbles { display: grid; gap: 8px; }
+.bub { padding: 10px 14px; border-radius: 18px; font-size: 13px; max-width: 92%; }
+.bub.u { justify-self: end; background: var(--violet-tint); border: 1px solid rgba(139,140,248,.4); border-bottom-right-radius: 6px; }
+.bub.k { background: var(--panel-2); border: 1px solid var(--border); border-bottom-left-radius: 6px; }
+.k-compose { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 8px; border-radius: 999px; border: 1px solid var(--border-strong); background: rgba(255,255,255,.03); }
+.k-compose input { flex: 1; min-width: 0; background: transparent; border: 0; font-size: 13px; padding: 6px 0; }
+.k-compose input:focus-visible { outline: none; }
+.k-compose:focus-within { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(139,140,248,.25); }
+.send { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--violet); color: var(--violet-ink); padding: 0; }
+.send.stop { background: var(--danger); color: var(--danger-ink); }
+.ctx { display: flex; align-items: center; gap: 8px; font: 500 12px var(--mono); color: var(--faint-text); }
+.ctx .track { height: 4px; background: var(--border); max-width: 120px; } .ctx .track i { width: 4%; background: var(--violet); box-shadow: none; }
+.typing { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--violet); animation: blink 1s infinite; } .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+
+/* ===== Studio ===== */
+.sbody { display: grid; grid-template-columns: 68px 250px minmax(0, 1fr); }
+.drawer { padding: 16px 14px; border-right: 1px solid var(--border-soft); background: rgba(13,19,28,.7); display: grid; gap: 10px; align-content: start; }
+.drawer h3 { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; font-family: var(--mono); color: var(--faint-text); }
+.grp { font: 700 11px var(--mono); letter-spacing: .12em; color: var(--faint-text); text-transform: uppercase; margin-top: 8px; }
+.ptile { padding: 11px 12px; border-radius: 16px; border: 1px solid var(--border); background: var(--panel); display: grid; gap: 3px; }
+.ptile.act { border-color: rgba(139,140,248,.75); background: linear-gradient(160deg, rgba(139,140,248,.18), var(--panel)); box-shadow: 0 0 0 1px rgba(139,140,248,.25), 0 8px 30px rgba(139,140,248,.14); }
+.ptile b { font-size: 14px; letter-spacing: -.01em; display: flex; justify-content: space-between; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ptile .m { font-size: 12px; color: var(--muted); }
+.ptile .ic { display: inline-flex; gap: 2px; margin-top: 2px; }
+.ptile .ic button { background: transparent; border: 0; padding: 4px; color: var(--muted); border-radius: 8px; display: grid; }
+.ptile .ic button:hover { color: var(--text); }
+.tpl { display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 8px; border-radius: 14px; border: 1px dashed var(--border-strong); align-items: center; font-size: 12px; color: var(--muted); text-decoration: none; }
+.tpl b { display: block; color: var(--text); font-size: 13px; }
+.tpl img, .tpl .ph { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; }
+.tpl .ph { display: grid; place-items: center; background: var(--panel-2); border: 1px dashed var(--border-strong); }
+.bwrap { grid-column: 3; min-width: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
+.board { padding: 16px 392px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; min-width: 0; }
+.sheet-float { position: absolute; top: 16px; right: 16px; width: 362px; z-index: 5; border-radius: var(--r-lg); padding: 18px; box-shadow: 0 30px 80px rgba(0,0,0,.6); display: grid; gap: 2px; align-content: start; }
+.bhead { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.bhead h3 { font-size: 26px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
+.bhead p { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.steps { display: inline-flex; gap: 4px; align-items: center; margin-left: auto; font-size: 12px; font-weight: 700; }
+.steps > span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+.steps > .done { color: var(--violet); border-color: rgba(139,140,248,.5); }
+.steps > .now { background: var(--violet); color: var(--violet-ink); border-color: var(--violet); }
+.nowshow { position: relative; min-height: 310px; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border); isolation: isolate; display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; justify-items: center; background: #080b10; }
+.nowshow .stage-bg img { opacity: .5; }
+.nowshow .frame-img { height: 270px; margin: 18px 0; }
+.lockcard { align-self: stretch; margin: 14px 0 14px 14px; width: 236px; padding: 12px; align-content: start; border-radius: 20px; flex-direction: column; gap: 8px; border: 1px solid rgba(139,140,248,.5); background: rgba(17,24,35,.86); backdrop-filter: blur(16px); display: flex; font-size: 12px; overflow: hidden; }
+.lockcard .lbl { font: 800 11px var(--mono); letter-spacing: .12em; color: var(--violet); text-transform: uppercase; display: flex; gap: 6px; align-items: center; }
+.lockcard .lt { display: grid; grid-template-columns: 54px 1fr; gap: 10px; color: var(--muted); }
+.lockcard .lt img { width: 54px; height: 80px; border-radius: 10px; object-fit: cover; }
+.nowshow .tagnow { position: absolute; right: 14px; top: 14px; }
+.brief { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
+.brief .box { padding: 14px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--panel); }
+.pins { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pins .pin { position: relative; } .pins .pin img { width: 46px; height: 62px; border-radius: 10px; object-fit: cover; border: 1px solid var(--border-strong); }
+.pins .pin button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--panel); color: var(--muted); display: grid; place-items: center; padding: 0; }
+.pins .pin button .i { width: 11px; height: 11px; }
+.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.item { position: relative; border-radius: 20px; overflow: hidden; border: 1px solid var(--border); background: var(--panel); display: grid; align-content: start; }
+.item .m { position: relative; aspect-ratio: 2/3; background: #080b10; }
+.item .m img { width: 100%; height: 100%; object-fit: cover; }
+.item .m img.contain { object-fit: contain; padding: 6px; }
+.item .m .pg { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 6px 10px; border-radius: 12px; font: 500 11px var(--mono); display: flex; gap: 8px; align-items: center; }
+.item .m .pg .track { height: 4px; }
+.item .cap { padding: 9px 12px 11px; display: grid; gap: 5px; justify-items: start; }
+.item .cap b { font-size: 14px; letter-spacing: -.01em; }
+.item.sel { border-color: var(--violet); box-shadow: 0 0 0 1px var(--violet), 0 0 40px rgba(139,140,248,.3); }
+.item.queued .m img { filter: grayscale(.8) brightness(.5); }
+.item .cnt { position: absolute; right: 8px; top: 8px; }
+.item.add { border: 2px dashed var(--border-strong); background: transparent; place-items: center; align-content: center; min-height: 220px; color: var(--muted); text-align: center; font-weight: 700; font-size: 13px; }
+.exports { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 4px; }
+.exports b { font: 700 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint-text); margin-right: 6px; }
+.tk { display: grid; grid-template-columns: 48px 1fr; gap: 10px; padding: 8px; border-radius: 16px; border: 1px solid var(--border); background: var(--panel-2); margin-top: 8px; }
+.tk img { width: 48px; height: 64px; border-radius: 9px; object-fit: cover; }
+.tk.good { border-color: rgba(52,211,153,.5); } .tk.bad { border-color: rgba(251,113,133,.5); } .tk.go { border-color: rgba(110,231,183,.5); }
+.tk .tt { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.tk .btnrow { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.tk .btnrow .btn-sm { padding: 4px 10px; }
+
+/* ===== Dialog, toasts, specimens ===== */
+.toast { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: 18px; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(16px); box-shadow: 0 16px 50px rgba(0,0,0,.45); font-size: 13px; }
+.toast .i { margin-top: 2px; }
+.toast.ok { border-color: rgba(52,211,153,.5); } .toast.ok .i { color: var(--ok); }
+.toast.paid { border-color: rgba(253,224,71,.6); background: linear-gradient(135deg, rgba(253,224,71,.16), rgba(234,179,8,.08)), var(--glass); } .toast.paid .i { color: var(--gold-1); }
+.toast.warn { border-color: rgba(251,191,36,.55); } .toast.warn .i { color: var(--warn); }
+.toast.bad { border-color: rgba(251,113,133,.55); } .toast.bad .i { color: var(--danger); }
+.dialog { padding: 22px; border-radius: var(--r-lg); max-width: 440px; border: 1px solid rgba(251,113,133,.45); background: var(--panel); box-shadow: 0 30px 90px rgba(0,0,0,.6); }
+.dialog h4 { font-size: 18px; letter-spacing: -.02em; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+.dialog h4 .i { color: var(--danger); }
+.dialog p { color: var(--muted); font-size: 14px; }
+.dialog .row { margin-top: 18px; justify-content: flex-end; flex-wrap: nowrap; }
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cmp figure { border-radius: 16px; overflow: hidden; border: 1px solid var(--border); }
+.cmp img { width: 100%; aspect-ratio: 2/3; object-fit: cover; }
+.cmp figcaption { padding: 8px; display: flex; justify-content: center; }
+.empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 36px 20px; border-radius: var(--r-lg); border: 2px dashed var(--border-strong); color: var(--muted); background: radial-gradient(60% 80% at 50% 0%, rgba(110,231,183,.08), transparent); }
+.empty b { color: var(--text); font-size: 17px; letter-spacing: -.02em; }
+.spec { display: grid; gap: 16px; }
+.lab { font: 700 11px var(--mono); letter-spacing: .12em; color: var(--faint-text); text-transform: uppercase; margin-bottom: 10px; }
+.spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.warnbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(251,191,36,.5); background: var(--warn-tint); color: var(--text); font-size: 13px; }
+.warnbar .i { color: var(--warn); }
+.warnbar .btn-sm { margin-left: auto; }
+.dz { display: grid; justify-items: center; gap: 4px; padding: 22px; border-radius: 20px; border: 2px dashed var(--border-strong); color: var(--muted); text-align: center; font-size: 13px; font-weight: 600; }
+.dz .i { width: 22px; height: 22px; color: var(--violet); }
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong); width: fit-content; }
+.tabs a { padding: 6px 16px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 700; font-size: 13px; }
+.tabs a[aria-current] { background: var(--violet); color: var(--violet-ink); }
+.vswitch { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong); }
+.vswitch a { padding: 6px 16px; border-radius: 999px; font-weight: 700; font-size: 13px; color: var(--muted); text-decoration: none; }
+.vswitch a[aria-current] { background: var(--violet); color: var(--violet-ink); }
+.vswitch.create a[aria-current] { background: var(--grad-primary); color: var(--mint-ink); }
+.paidbar { padding: 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: var(--bg-2); }
+.paidbar .toast { flex: 1; min-width: 240px; }
+
+/* ===== Mobile compositions ===== */
+.phones { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+.phone { width: 390px; max-width: 100%; border-radius: 40px; border: 1px solid var(--border-strong); background: var(--bg); overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.55); position: relative; display: flex; flex-direction: column; min-height: 780px; }
+.phone .strip { padding: 12px 14px 8px; flex-wrap: wrap; gap: 8px; }
+.phone .scope button { padding: 5px 12px; }
+.phone .pbody { padding: 10px 12px; display: grid; gap: 10px; flex: 1; align-content: start; min-width: 0; }
+.phone .stage { min-height: 0; border-radius: 22px; }
+.phone .frame-img { height: 280px; }
+.phone .viewer { padding: 6px 12px 0; }
+.phone .stage-top { padding: 12px 14px 0; }
+.phone .caption h3 { font-size: 17px; }
+.phone .dock { margin: 10px; padding: 10px 10px 10px 14px; border-radius: 22px; }
+.phone .dock-bar { flex-direction: column; align-items: stretch; }
+.phone .gen { width: 100%; }
+.tabbar { display: flex; justify-content: space-around; padding: 8px 6px 14px; border-top: 1px solid var(--border-soft); background: rgba(13,19,28,.95); }
+.tabbar a { display: grid; place-items: center; gap: 2px; padding: 6px 12px; border-radius: 14px; color: var(--muted); text-decoration: none; font: 700 11px/1 var(--font); }
+.tabbar [aria-current="page"] { color: var(--mint-ink); background: var(--grad-primary); }
+.tabbar [aria-current="page"].studio { background: var(--violet); color: var(--violet-ink); }
+.pitems { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.psheet { position: absolute; left: 0; right: 0; bottom: 64px; z-index: 5; padding: 14px 16px 16px; border-radius: 26px 26px 0 0; box-shadow: 0 -20px 60px rgba(0,0,0,.6); }
+.psheet .grab { width: 40px; height: 4px; border-radius: 4px; background: var(--border-strong); margin: 0 auto 10px; }
+.foot { margin-top: 56px; padding: 28px 24px 8px; border-top: 1px solid var(--border-soft); color: var(--muted); }
+.foot h2 { font-size: 18px; margin: 0 0 10px; color: var(--text); }
+.foot code { font-family: var(--mono); font-size: 13px; color: var(--text); }
+
+/* ===== Responsive ===== */
+@container frame (max-width: 980px) {
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .viewer { padding-inline: 56px; }
+  .sbody { grid-template-columns: 68px minmax(0, 1fr); }
+  .sbody > .rail { grid-row: 1 / span 2; }
+  .drawer { border-right: 0; border-bottom: 1px solid var(--border-soft); }
+  .bwrap { grid-column: 2; }
+  .board { padding-right: 16px; }
+  .sheet-float { position: static; width: auto; margin: 0 16px 16px; }
+  .brief { grid-template-columns: 1fr; }
+}
+@container frame (max-width: 820px) {
+  .body, .sbody { grid-template-columns: minmax(0, 1fr); }
+  .sbody > .rail { grid-row: auto; }
+  .rail { flex-direction: row; justify-content: space-around; order: 3; border-right: 0; border-top: 1px solid var(--border-soft); padding: 8px 4px; }
+  .rail .sp { display: none; }
+  .rail a { width: auto; min-width: 54px; }
+  .bwrap { grid-column: 1; }
+  .strip { flex-wrap: wrap; } .strip .brand small { display: none; }
+  .stage { min-height: 0; }
+  .frame-img { height: 300px; } .nowshow .frame-img { height: 230px; }
+  .viewer { padding-inline: 12px; } .viewer .arrow { display: none; }
+  .dock-bar { flex-direction: column; align-items: stretch; } .gen { width: 100%; }
+  .dock textarea { height: 7.5em; }
+  .nowshow { min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  .lockcard { width: auto; margin: 12px; align-self: stretch; }
+  .take { flex-basis: 200px; }
+  .ribbon { border-radius: 24px; }
+}
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .page { padding: 0 14px 30px; } .candbar { padding: 8px 14px; } .candbar nav { margin-left: 0; }
+  .g2, .lockups { grid-template-columns: 1fr; }
+  .sec h2 { font-size: 25px; } .phone { min-height: 0; border-radius: 30px; }
+  .psheet { position: static; margin-top: 4px; }
+  .spec-grid { grid-template-columns: 1fr; } .foot { padding-inline: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- Icon + mark sprite (own artwork). Gradients/mask are shared through <use>. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="g-mk" x1="4" y1="3" x2="28" y2="29" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#67e8f9"/></linearGradient>
+    <linearGradient id="g-lens" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".95"/><stop offset="1" stop-color="#67e8f9" stop-opacity=".75"/></linearGradient>
+    <!-- The "clear" counterform: a water drop cut out of the diamond -->
+    <mask id="m-facet" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+      <rect width="32" height="32" fill="#fff"/>
+      <path d="M16 7.4C17.9 10.5 22.4 13.4 22.4 18a6.4 6.4 0 0 1-12.8 0C9.6 13.4 14.1 10.5 16 7.4Z" fill="#000"/>
+    </mask>
+  </defs>
+  <symbol id="mk" viewBox="0 0 32 32">
+    <path d="M16 3 29 16 16 29 3 16Z" fill="url(#g-mk)" stroke="url(#g-mk)" stroke-width="3" stroke-linejoin="round" mask="url(#m-facet)"/>
+    <path d="M16 13.2c1 1.6 3 2.7 3 4.8a3 3 0 0 1-6 0c0-2.1 2-3.2 3-4.8Z" fill="url(#g-lens)"/>
+  </symbol>
+  <symbol id="mk-mono" viewBox="0 0 32 32">
+    <path d="M16 3 29 16 16 29 3 16Z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round" mask="url(#m-facet)"/>
+    <path d="M16 13.2c1 1.6 3 2.7 3 4.8a3 3 0 0 1-6 0c0-2.1 2-3.2 3-4.8Z" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-create" viewBox="0 0 24 24"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M19 15v5M16.5 17.5h5"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-metrics" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20V10"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
+  <symbol id="i-docs" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-rerun" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><path d="M12 3v18M4 8h5M15 16h5"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.500-1.500-2.500-1.500-1.500 0-2.500.8-2.500 2s1 1.700 2.500 2 2.500.8 2.500 2-1 2-2.500 2c-1.100 0-2.100-.5-2.600-1.500M12 6.500V8M12 16v1.500"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 4 4 3-3 4 4"/></symbol>
+</svg>
+
+<header class="candbar">
+  <span><b>Afterglow</b> · Set 1 · Current palette</span>
+  <span class="tag">Dark</span>
+  <nav aria-label="Candidate navigation">
+    <a href="#brand">Brand</a><a href="#create">Create</a><a href="#studio">Studio</a><a href="#kira">Kira</a><a href="#states">States</a><a href="#mobile">Mobile</a>
+    <a class="sib" href="light.html">Sibling: Daybreak (light) →</a><a href="../README.md">Candidates overview</a>
+  </nav>
+</header>
+
+<main class="page">
+
+<!-- 2 · BRAND SHEET -->
+<section id="brand" class="sec" style="padding-top:0" aria-labelledby="h-brand">
+  <div class="hero">
+    <div>
+      <span class="eyebrow">Kiyora · design candidate · Dark</span>
+      <h1 id="h-brand">Afterglow</h1>
+      <p>A screening room for your prompts. The media is the star: it takes the stage while controls recede into a slim rail, a floating prompt dock and glass sheets. Light appears only where something happens, so mint, cyan, violet and gold read as intent, not decoration.</p>
+      <div class="keywords"><span class="kw">Cinematic</span><span class="kw">Luminous</span><span class="kw">Media-first</span><span class="kw">Calm</span><span class="kw">Clear (清ら)</span></div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+
+
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:28px">
+    <div class="card">
+      <h3>Wordmark lockups</h3>
+      <div class="lockups">
+        <div class="lk"><svg class="mk" width="44" height="44" role="img" aria-label="Kiyora mark"><use href="#mk"/></svg><span class="wordmark" style="font-size:36px">Kiyora</span></div>
+        <div class="lk" style="flex-direction:column;align-items:flex-start;gap:6px"><svg class="mk" width="30" height="30" aria-hidden="true"><use href="#mk"/></svg><span class="wordmark" style="font-size:22px">Kiyora</span></div>
+        <div class="lk"><span class="wordmark" style="font-size:36px">kiyora</span></div>
+        <div class="lk"><span class="wordmark" style="font-size:20px">Kiyora</span><span class="mono" style="color:var(--faint-text);font-size:12px">min 14 px cap height</span></div>
+      </div>
+      <p class="lede" style="margin:12px 0 0;font-size:13px">Mark = a softly rounded diamond (the current mark's lineage) with a water-drop counterform cut out and a small lens catching light inside it: <i>kiyora</i>, clear. Clearspace = the drop's width (¼ of the mark) on all sides.</p>
+    </div>
+    <div class="card">
+      <h3>App icon · favicon · monochrome</h3>
+      <div class="spec-row">
+        <figure><div class="appicon" style="width:96px;height:96px"><svg width="58" height="58" role="img" aria-label="Kiyora app icon"><use href="#mk"/></svg></div><figcaption>App icon</figcaption></figure>
+        <figure><div class="appicon" style="width:32px;height:32px;border-radius:8px"><svg width="20" height="20" role="img" aria-label="Favicon 32 px"><use href="#mk"/></svg></div><figcaption>32 px</figcaption></figure>
+        <figure><div class="appicon" style="width:16px;height:16px;border-radius:4px"><svg width="12" height="12" role="img" aria-label="Favicon 16 px"><use href="#mk"/></svg></div><figcaption>16 px</figcaption></figure>
+        <figure><div class="appicon" style="width:72px;height:72px;color:var(--text)"><svg width="42" height="42" role="img" aria-label="Monochrome mark, light on dark"><use href="#mk-mono"/></svg></div><figcaption>Mono · light</figcaption></figure>
+        <figure><div class="appicon" style="width:72px;height:72px;background:var(--mint);border-color:var(--mint);color:var(--mint-ink)"><svg width="42" height="42" role="img" aria-label="Monochrome mark, ink on mint"><use href="#mk-mono"/></svg></div><figcaption>Mono · on mint</figcaption></figure>
+        <figure><div class="appicon" style="width:72px;height:72px;background:var(--grad-paid);border-color:var(--gold-2);color:var(--gold-ink)"><svg width="42" height="42" role="img" aria-label="Monochrome mark, ink on gold (Paid)"><use href="#mk-mono"/></svg></div><figcaption>Paid · on gold</figcaption></figure>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Kira · companion mark</h3>
+      <div class="spec-row">
+        <figure><span class="kira" style="--s:20px;margin:4px" role="img" aria-label="Kira, 20 px"></span><figcaption>20</figcaption></figure>
+        <figure><span class="kira" style="--s:32px;margin:6px" role="img" aria-label="Kira, 32 px"></span><figcaption>32</figcaption></figure>
+        <figure><span class="kira" style="--s:56px;margin:10px" role="img" aria-label="Kira, 56 px"></span><figcaption>56 · idle</figcaption></figure>
+        <figure><span class="kira thinking" style="--s:56px;margin:10px" role="img" aria-label="Kira thinking: ring breathes"></span><figcaption>56 · thinking (ring breathes)</figcaption></figure>
+      </div>
+      <p class="lede" style="margin:14px 0 0;font-size:13px">A luminous orb with a droplet highlight and a soft violet ring. Round where Kiyora is angular, violet where Kiyora is mint: a presence, not a logo.</p>
+    </div>
+    <div class="card">
+      <h3>Shape · density · elevation</h3>
+      <ul class="notes">
+        <li><b>Radii:</b> 24 stage and sheets, 18 cards and inputs, 12 small, 999 for chips and the dock.</li>
+        <li><b>Density:</b> airy. 16 px gutters, 38 px+ hit targets, one dominant surface per screen.</li>
+        <li><b>Elevation:</b> glass (blur 16–18 px over media) for dock, sheets, toasts. Solid panels elsewhere; borders stay hairline.</li>
+        <li><b>Glow:</b> only at moments of action: Generate, active rail item, focused dock, running progress, Paid generate in gold.</li>
+        <li><b>Motion:</b> 200 ms ease; Kira's ring breathes over 2.2 s; everything stops under reduced motion.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Colour tokens · dark (counterpart light hex in small type)</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#0a0e14"></i><div><b>--bg</b><code>#0A0E14</code><span>App canvas</span><small>light #F5F7FA</small></div></div>
+      <div class="sw"><i style="background:#0d131c"></i><div><b>--bg-2</b><code>#0D131C</code><span>Rail, strip</span><small>light #EAEFF5</small></div></div>
+      <div class="sw"><i style="background:#111823"></i><div><b>--panel</b><code>#111823</code><span>Cards, sheets</span><small>light #FFFFFF</small></div></div>
+      <div class="sw"><i style="background:#223044"></i><div><b>--border</b><code>#223044</code><span>Decorative hairline</span><small>light #C9D4E0</small></div></div>
+      <div class="sw"><i style="background:#5c7088"></i><div><b>--border-strong *</b><code>#5C7088</code><span>Inputs, meaningful edges (3.5:1)</span><small>light #7D8EA4</small></div></div>
+      <div class="sw"><i style="background:#e7eef7"></i><div><b>--text</b><code>#E7EEF7</code><span>Primary text</span><small>light #101A2A</small></div></div>
+      <div class="sw"><i style="background:#8a9bb0"></i><div><b>--muted</b><code>#8A9BB0</code><span>Secondary text</span><small>light #4A5B70</small></div></div>
+      <div class="sw"><i style="background:#5f7188"></i><div><b>--faint</b><code>#5F7188</code><span>Decor/disabled only (3.6:1)</span><small>light n/a</small></div></div>
+      <div class="sw"><i style="background:#7488a0"></i><div><b>--faint-text *</b><code>#7488A0</code><span>Tertiary text (4.9:1)</span><small>light #536479</small></div></div>
+      <div class="sw"><i style="background:linear-gradient(135deg,#6ee7b7,#67e8f9)"></i><div><b>Mint → cyan</b><code>#6EE7B7 → #67E8F9</code><span>Primary / local action</span><small>light ink #0B7753 / #0B6D85</small></div></div>
+      <div class="sw"><i style="background:#8b8cf8"></i><div><b>Violet</b><code>#8B8CF8</code><span>Studio, organisation, Kira</span><small>light ink #4A4BC4</small></div></div>
+      <div class="sw"><i style="background:linear-gradient(135deg,#fde047,#eab308)"></i><div><b>Gold · Paid only</b><code>#FDE047 → #EAB308</code><span>ink #241C02 on fills</span><small>light ink #7A5800</small></div></div>
+      <div class="sw"><i style="background:#34d399"></i><div><b>ok</b><code>#34D399</code><span>Succeeded</span><small>light ink #0A7048</small></div></div>
+      <div class="sw"><i style="background:#fbbf24"></i><div><b>warn</b><code>#FBBF24</code><span>Queued, warnings</span><small>light ink #8A5200</small></div></div>
+      <div class="sw"><i style="background:#fb7185"></i><div><b>danger</b><code>#FB7185</code><span>Failed, destructive</span><small>light ink #B0213D</small></div></div>
+    </div>
+    <p class="lede" style="margin:12px 0 0;font-size:12px">* derived tokens, not in the current app: added so small text and input borders meet WCAG AA / 3:1.</p>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h3>Typography · Manrope (OFL) + JetBrains Mono</h3>
+      <div class="type-big">Clear by design</div>
+      <div class="type-row"><span style="font-size:28px;font-weight:800;letter-spacing:-.02em">Display 28 / 800</span><small>titles, stage caption</small></div>
+      <div class="type-row"><span style="font-size:18px;font-weight:700">Heading 18 / 700</span><small>sheets, dialogs</small></div>
+      <div class="type-row"><span style="font-size:15px">Body 15 / 500, warm and rounded.</span><small>UI text</small></div>
+      <div class="type-row"><span style="font-size:12px;font-weight:700;color:var(--muted)">Chip / caption 12 / 700</span><small>chips, meta</small></div>
+      <div class="type-row"><span class="mono" style="font-size:13px">seed 482913 · 8 / 16 · 7.4 / 8.0 GB</span><small>mono, tabular</small></div>
+    </div>
+    <div class="card">
+      <h3>Voice · a Creative Director who knows the machinery</h3>
+      <ul class="voice">
+        <li class="do">“Nice direction. Try a cooler key light, then lock it.”</li>
+        <li class="do">“It ran out of VRAM during decode. Free memory, then retry at 480p.”</li>
+        <li class="do">“Paid run: ≈$0.05 from your pool ($4.12 left).”</li>
+        <li class="dont">“Oops! Something went wrong ✨ Please try again later!”</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · CREATE VIEW -->
+<section id="create" class="sec" aria-labelledby="h-create">
+  <span class="eyebrow">03 · Create view</span>
+  <h2 id="h-create">The stage and the dock</h2>
+  <p class="lede">The result owns ~65 % of the width. The composer is a single floating command bar, history is a filmstrip and metrics are a slim ribbon. Toggle Local │ Paid to preview gold (JS only; the Paid variant is also shown statically under States).</p>
+
+  <div class="frame" data-scope="local" id="frame-create" role="group" aria-label="Create view mock-up">
+    <div class="winbar" aria-hidden="true"><i></i><i></i><i></i><span>kiyora.local</span></div>
+    <header class="strip">
+      <div class="brand"><svg class="mk" width="30" height="30" aria-hidden="true"><use href="#mk"/></svg>Kiyora <small>v0.1</small></div>
+      <div class="scope" role="group" aria-label="Scope">
+        <button type="button" aria-pressed="true" data-scope="local">Local</button>
+        <button type="button" aria-pressed="false" data-scope="paid"><svg class="i s" aria-hidden="true"><use href="#i-coin"/></svg>Paid</button>
+      </div>
+      <span class="sp"></span>
+      <span class="pill run" role="status"><span class="dot"></span>Generating</span>
+      <button class="ib" type="button" aria-label="Open docs"><svg class="i"><use href="#i-docs"/></svg></button>
+    </header>
+    <div class="body">
+      <nav class="rail" aria-label="Views">
+        <a href="#create" aria-current="page"><svg class="i"><use href="#i-create"/></svg>Create</a>
+        <a href="#studio"><svg class="i"><use href="#i-studio"/></svg>Studio</a>
+        <a href="#create"><svg class="i"><use href="#i-history"/></svg>History</a>
+        <a href="#create"><svg class="i"><use href="#i-metrics"/></svg>Metrics</a>
+        <a href="#states"><svg class="i"><use href="#i-settings"/></svg>Settings</a>
+        <span class="sp"></span>
+        <a href="#kira" aria-label="Kira, assistant"><span class="kira thinking" style="--s:22px;margin:4px"></span>Kira</a>
+      </nav>
+      <div class="work">
+        <div class="stagecol">
+          <ul class="ribbon" aria-label="Metrics">
+            <li class="stat"><b>12</b>jobs today</li><li class="stat"><b>42 s</b>avg time</li><li class="stat"><b>2</b>queued</li><li class="stat"><b>92 %</b>success</li>
+            <li class="meter"><span>GPU 92 %</span><span class="bar"><i style="width:92%"></i></span></li>
+            <li class="meter hot"><svg class="i s" aria-hidden="true"><use href="#i-alert"/></svg><span>VRAM 7.4 / 8.0 GB</span><span class="bar"><i style="width:92%"></i></span></li>
+            <li class="meter"><span>RAM 18 / 64 GB</span><span class="bar"><i style="width:28%"></i></span></li>
+            <li class="sp"></li>
+            <li><button class="btn-sm" type="button">Free memory</button></li>
+            <li><span class="pill run"><span class="dot"></span>Running</span></li>
+          </ul>
+
+          <div class="stage">
+            <div class="stage-bg" aria-hidden="true"></div>
+            <div class="stage-top">
+              <div class="caption"><h3>Three-quarter</h3><p>SDXL (Fast) · seed 482913 · 2:3 · started 14:02</p></div>
+              <div class="actions">
+                <button class="ib glass" type="button" aria-label="Download"><svg class="i"><use href="#i-download"/></svg></button>
+                <button class="ib glass" type="button" aria-label="Open folder"><svg class="i"><use href="#i-folder"/></svg></button>
+                <button class="ib glass" type="button" aria-label="Re-run"><svg class="i"><use href="#i-rerun"/></svg></button>
+                <button class="ib glass danger" type="button" aria-label="Delete"><svg class="i"><use href="#i-trash"/></svg></button>
+              </div>
+            </div>
+            <div class="viewer">
+              <button class="ib glass arrow l" type="button" aria-label="Previous result"><svg class="i"><use href="#i-prev"/></svg></button>
+              <div class="frame-img">
+
+
+                <span class="scanline" aria-hidden="true"></span>
+              </div>
+              <button class="ib glass arrow r" type="button" aria-label="Next result"><svg class="i"><use href="#i-next"/></svg></button>
+            </div>
+            <div class="progress glass" role="progressbar" aria-valuenow="8" aria-valuemin="0" aria-valuemax="16" aria-label="Generation progress">
+              <span class="track"><i></i></span><span>sampling · 8 / 16 · 24 s left</span>
+            </div>
+            <form class="dock glass" aria-label="Prompt dock" onsubmit="return false">
+              <div class="dock-top">
+                <label class="sr-only" for="c-prompt">Prompt</label>
+                <textarea id="c-prompt" rows="3">16-bit pixel art game sprite of a warrior in steel plate armor with a red cape, holding a sword, full body, three-quarter view, plain light grey background, crisp square pixels, limited palette</textarea>
+                <button class="enh" type="button"><svg class="i s" aria-hidden="true"><use href="#i-create"/></svg>Enhance prompt</button>
+              </div>
+              <div class="dock-bar">
+                <div class="chips">
+                  <label class="chip"><em>Profile</em><select aria-label="Profile"><option>SDXL (Fast)</option><option>Flux 3 Klein</option><option>Qwen Image (Turbo)</option><option>Wan 2.2 (T2V)</option><option>Wan 2.2 (I2V)</option><option>SDXL (Edit)</option></select></label>
+                  <button class="chip" type="button"><em>Recipe</em>Pixel sprite · SDXL Fast</button>
+                  <span class="chip ref">warrior-front.png<button class="ib sm bare" type="button" aria-label="Remove reference warrior-front.png" style="width:22px;height:22px"><svg class="i xs"><use href="#i-x"/></svg></button></span>
+                  <button class="chip drop" type="button"><svg class="i s" aria-hidden="true"><use href="#i-upload"/></svg>Drop an image or video</button>
+                  <button class="chip" type="button"><em>Quality</em>High</button>
+                  <button class="chip" type="button"><em>Aspect</em>2:3</button>
+                  <button class="chip" type="button"><em>Creativity</em>Balanced</button>
+                  <button class="chip lora" type="button"><em>LoRA</em>pixel-art-xl 0.9</button>
+                </div>
+                <button class="gen" type="button"><svg class="i" aria-hidden="true"><use href="#i-create"/></svg><span>Generate<span class="pr"> · ≈$0.05</span></span></button>
+              </div>
+            </form>
+          </div>
+
+          <section aria-labelledby="h-hist">
+            <div class="filmhead">
+              <h3 id="h-hist">History</h3>
+              <a class="btn-sm" href="#create">See all</a>
+              <button class="btn-sm" type="button"><svg class="i s" aria-hidden="true"><use href="#i-rerun"/></svg>Refresh</button>
+              <span class="pager"><button class="ib sm" type="button" aria-label="Previous page"><svg class="i"><use href="#i-prev"/></svg></button>1 / 3<button class="ib sm" type="button" aria-label="Next page"><svg class="i"><use href="#i-next"/></svg></button></span>
+            </div>
+            <ul class="film" data-allow-scroll tabindex="0" aria-label="Recent jobs">
+              <li class="take cur"><div><div class="t">Three-quarter</div><div class="p">SDXL (Fast)</div><span class="pill run"><span class="dot"></span>running 8/16</span></div></li>
+              <li class="take dim"><div><div class="t">Back view</div><div class="p">SDXL (Fast)</div><span class="pill queued"><svg class="i xs" aria-hidden="true"><use href="#i-history"/></svg>queued</span></div></li>
+              <li class="take"><div><div class="t">Front view</div><div class="p">SDXL (Fast)</div><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>succeeded 38 s</span></div></li>
+              <li class="take"><div><div class="t">Expression sheet</div><div class="p">SDXL (Fast)</div><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>succeeded 41 s</span></div></li>
+              <li class="take fail"><div><div class="t">Walk cycle</div><div class="p">failed (out of VRAM)</div><span class="pill bad"><svg class="i xs" aria-hidden="true"><use href="#i-x"/></svg>failed</span> <button class="btn-sm" type="button" style="padding:3px 10px;margin-top:4px">Retry</button></div></li>
+            </ul>
+          </section>
+        </div>
+
+        <aside class="side" aria-label="Take details and assistant">
+          <div class="sheet">
+            <h3>Take details</h3>
+            <p class="meta">sdxl_fast · seed 482913 · 1024 × 1536</p>
+            <div class="row">
+              <button class="btn-sm" type="button">Use as input</button><button class="btn-sm" type="button">Upscale ×2</button><button class="btn-sm" type="button">Save as recipe</button>
+            </div>
+            <details open>
+              <summary><svg class="i"><use href="#i-chev"/></svg>Advanced settings</summary>
+              <label class="field" for="c-neg">Negative prompt
+                <textarea class="in" id="c-neg" rows="2">blurry, anti-aliased, smooth gradients, extra limbs</textarea></label>
+              <div class="field">LoRA<div class="slider"><span>pixel-art-xl</span><i></i><span>0.9</span></div></div>
+            </details>
+          </div>
+          <div class="sheet kira-sheet" aria-label="Kira assistant">
+            <div class="k-head"><span class="kira" style="--s:26px"></span><b>Kira</b><span class="badge">guide</span>
+              <select aria-label="Kira model"><option>Flash (free)</option><option>Flash (paid)</option></select></div>
+            <div class="bubbles">
+              <p class="bub u">Why did the walk cycle fail?</p>
+              <p class="bub k">It ran out of VRAM during decode. Free memory, then retry at 480p. Want me to do both?</p>
+            </div>
+            <div class="row"><button class="btn-sm" type="button">Free memory</button><button class="btn-sm" type="button">Retry at 480p</button></div>
+            <div class="k-compose"><button class="ib sm bare" type="button" aria-label="Attach image"><svg class="i"><use href="#i-clip"/></svg></button><input aria-label="Message Kira" placeholder="Ask Kira…"><button class="send" type="button" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <footer class="strip" style="border-top:1px solid var(--border-soft);border-bottom:0;font-size:12px;color:var(--faint-text)"><span>Kiyora · local · 127.0.0.1:7860</span><span class="sp"></span><span>One GPU job at a time</span></footer>
+  </div>
+</section>
+
+<!-- 4 · STUDIO VIEW -->
+<section id="studio" class="sec" aria-labelledby="h-studio">
+  <span class="eyebrow">04 · Studio view</span>
+  <h2 id="h-studio">Project drawer, cinematic board, floating inspector</h2>
+  <p class="lede">Draft → lock → produce. The rail collapses into a drawer, the selected take plays as a hero and the inspector floats over the board like a director's sheet. Violet marks organisation.</p>
+
+  <div class="frame" data-scope="local" role="group" aria-label="Studio view mock-up">
+    <div class="winbar" aria-hidden="true"><i></i><i></i><i></i><span>kiyora.local/?view=studio</span></div>
+    <header class="strip">
+      <div class="brand"><svg class="mk" width="30" height="30" aria-hidden="true"><use href="#mk"/></svg>Kiyora</div>
+      <div class="scope" role="group" aria-label="Scope"><button type="button" aria-pressed="true">Local</button><button type="button" aria-pressed="false">Paid</button></div>
+      <span class="sp"></span>
+      <span class="pill ok" role="status"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>Ready</span>
+      <button class="ib" type="button" aria-label="Open docs"><svg class="i"><use href="#i-docs"/></svg></button>
+    </header>
+    <div class="sbody">
+      <nav class="rail" aria-label="Views">
+        <a href="#create"><svg class="i"><use href="#i-create"/></svg>Create</a>
+        <a href="#studio" class="studio" aria-current="page"><svg class="i"><use href="#i-studio"/></svg>Studio</a>
+        <a href="#create"><svg class="i"><use href="#i-history"/></svg>History</a>
+        <a href="#create"><svg class="i"><use href="#i-metrics"/></svg>Metrics</a>
+        <a href="#states"><svg class="i"><use href="#i-settings"/></svg>Settings</a>
+        <span class="sp"></span>
+        <a href="#kira" aria-label="Kira, assistant"><span class="kira" style="--s:22px;margin:4px"></span>Kira</a>
+      </nav>
+      <aside class="drawer" aria-label="Projects">
+        <h3>Projects <button class="ib sm" type="button" aria-label="Collapse project drawer"><svg class="i"><use href="#i-panel"/></svg></button></h3>
+        <button class="btn studio" type="button"><svg class="i"><use href="#i-plus"/></svg>New Project</button>
+        <div class="grp">Image</div>
+        <div class="ptile act"><b>Steel warrior <span class="pill studio tight"><svg class="i xs" aria-hidden="true"><use href="#i-lock"/></svg>Locked</span></b><span class="m">5 items · 9 jobs</span>
+          <span class="ic"><button type="button" aria-label="Rename Steel warrior"><svg class="i s"><use href="#i-edit"/></svg></button><button type="button" aria-label="Refresh Steel warrior"><svg class="i s"><use href="#i-rerun"/></svg></button><button type="button" aria-label="Delete Steel warrior"><svg class="i s"><use href="#i-trash"/></svg></button></span></div>
+        <div class="ptile"><b>Lighthouse keeper <span class="pill run tight"><span class="dot"></span>Producing</span></b><span class="m">5 items · 3 jobs</span></div>
+        <div class="grp">Video</div>
+        <div class="ptile"><b>Beam sweep <span class="pill mute tight">Draft</span></b><span class="m">0 items</span></div>
+        <div class="grp">Start from</div>
+        <a class="tpl" href="#studio"><span><b>Character Sprites</b>Image · 5 items</span></a>
+        <a class="tpl" href="#studio"><span><b>Sprite Animation</b>Video · from a locked still</span></a>
+        <a class="tpl" href="#studio"><span class="ph"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></span><span><b>Create Your Own</b>Empty board</span></a>
+      </aside>
+
+      <div class="bwrap">
+      <div class="board" role="region" aria-label="Steel warrior board">
+        <div class="bhead">
+          <div><h3>Steel warrior</h3><p>Locked · 5 items · 9 jobs · Character Sprites</p></div>
+          <div class="steps" role="group" aria-label="Stage: draft, lock, produce"><span class="done"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>Draft</span><span class="done"><svg class="i xs" aria-hidden="true"><use href="#i-lock"/></svg>Lock</span><span class="now"><span class="dot" style="width:6px;height:6px"></span>Produce</span></div>
+          <button class="btn outline-v" type="button">Unlock</button>
+        </div>
+        <div class="nowshow">
+          <div class="stage-bg" aria-hidden="true"></div>
+          <div class="lockcard">
+            <span class="lbl"><svg class="i xs" aria-hidden="true"><use href="#i-lock"/></svg>Locked direction</span>
+            <div class="lt"><span>16-bit pixel art game sprite of a warrior in steel plate armor with a red cape, holding a sword, full body…<br><span class="mono">sdxl_fast · still · edit reference</span></span></div>
+            <button class="btn-sm" type="button"><svg class="i s" aria-hidden="true"><use href="#i-cast"/></svg>Add to cast</button>
+            <span class="pill run" style="margin-top:auto"><span class="dot"></span>Now showing · 8 / 16</span>
+          </div>
+                    <div class="frame-img"><span class="scanline" aria-hidden="true"></span></div>
+        </div>
+        <div class="brief">
+          <div class="box"><label class="field" for="s-desc" style="margin:0">Project brief
+            <textarea class="in" id="s-desc" rows="2">A 16-bit pixel-art warrior in steel plate, built for consistent views and expressions.</textarea></label>
+            <details style="margin-top:6px"><summary><svg class="i"><use href="#i-chev"/></svg>Batch add items</summary><p class="mono" style="font-size:12px;color:var(--muted)">One prompt per line → one board item each.</p></details></div>
+          <div class="box"><div class="pins" role="group" aria-label="Pinned references">
+            <span class="grp" style="width:100%;margin:0">Pinned references</span>
+            <span class="pin"><button type="button" aria-label="Unpin front view"><svg class="i"><use href="#i-x"/></svg></button></span>
+            <span class="pin"><button type="button" aria-label="Unpin profile view"><svg class="i"><use href="#i-x"/></svg></button></span>
+            <button class="btn-sm" type="button"><svg class="i s" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div></div>
+        </div>
+        <ul class="items" aria-label="Board items">
+          <li class="item"><div class="m"></div><div class="cap"><b>Front</b><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>accepted · anchor</span></div></li>
+          <li class="item sel"><div class="m"><span class="pg glass"><span class="track"><i></i></span>8/16</span></div><div class="cap"><b>Three-quarter</b><span class="pill run"><span class="dot"></span>generating · 3 takes</span></div></li>
+          <li class="item"><div class="m"></div><div class="cap"><b>Back</b><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>accepted</span></div></li>
+          <li class="item"><div class="m"><span class="pill mute cnt glass">3 takes</span></div><div class="cap"><b>Profile</b><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>accepted</span></div></li>
+          <li class="item queued"><div class="m"></div><div class="cap"><b>Expression sheet</b><span class="pill queued"><svg class="i xs" aria-hidden="true"><use href="#i-history"/></svg>queued</span></div></li>
+          <li class="item add"><span><svg class="i" style="width:24px;height:24px;color:var(--violet)" aria-hidden="true"><use href="#i-plus"/></svg><br>Add item</span></li>
+        </ul>
+        <div class="exports"><b>Export</b><button class="btn outline-v" type="button">Sprite sheet</button><button class="btn outline-v" type="button">ZIP</button><button class="btn outline-v" type="button">Slideshow MP4</button><button class="btn outline-v" type="button">Stitch clips</button></div>
+      </div>
+
+      <aside class="sheet-float glass" aria-label="Inspector">
+        <h3 class="lab" style="margin:0">Inspector</h3>
+        <label class="field" for="s-label">Label<input class="in" id="s-label" value="Three-quarter"></label>
+        <label class="field" for="s-prompt">Prompt<textarea class="in" id="s-prompt" rows="3">16-bit pixel art game sprite of the same warrior in steel plate armor with a red cape, three-quarter view, plain light grey background…</textarea></label>
+        <label class="field" for="s-gen">Generate with<select class="in" id="s-gen"><option>SDXL (Edit)</option><option>SDXL (Fast)</option><option>Flux 3 Klein</option></select></label>
+        <details><summary><svg class="i"><use href="#i-chev"/></svg>Draft</summary></details>
+        <details><summary><svg class="i"><use href="#i-chev"/></svg>Cast · 1</summary></details>
+        <details><summary><svg class="i"><use href="#i-chev"/></svg>Parameters</summary></details>
+        <details><summary><svg class="i"><use href="#i-chev"/></svg>References</summary></details>
+        <button class="btn studio block lg" type="button" style="margin-top:6px">Generate next take</button>
+        <details open style="margin-top:8px"><summary><svg class="i"><use href="#i-chev"/></svg>Takes · 3</summary>
+          <div class="tk go"><div><div class="tt"><span class="pill run tight"><span class="dot"></span>generating 8/16</span></div><div class="btnrow"><button class="btn-sm" type="button">Cancel</button></div></div></div>
+          <div class="tk bad"><div><div class="tt"><span class="pill bad tight"><svg class="i xs" aria-hidden="true"><use href="#i-x"/></svg>failed · out of VRAM</span></div><div class="btnrow"><button class="btn-sm" type="button">Retry</button><button class="ib sm" type="button" aria-label="Delete take 2"><svg class="i s"><use href="#i-trash"/></svg></button></div></div></div>
+          <div class="tk good"><div><div class="tt"><span class="pill ok tight"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>succeeded</span> sdxl_fast</div><div class="btnrow"><button class="btn-sm ok" type="button">Accept</button><button class="btn-sm" type="button">To cast</button><button class="btn-sm" type="button"><svg class="i xs" aria-hidden="true"><use href="#i-compare"/></svg>Compare</button><button class="btn-sm" type="button">Lock this</button><button class="ib sm" type="button" aria-label="Pin take 1"><svg class="i s"><use href="#i-pin"/></svg></button><button class="ib sm" type="button" aria-label="Save take 1"><svg class="i s"><use href="#i-download"/></svg></button></div></div></div>
+        </details>
+      </aside>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Compare · A/B</h3>
+      <div class="cmp">
+        <figure><figcaption><button class="btn studio" type="button">Accept A</button></figcaption></figure>
+        <figure><figcaption><button class="btn studio" type="button">Accept B</button></figcaption></figure>
+      </div></div>
+    <div class="card"><h3>Destructive confirm</h3>
+      <div class="dialog" role="alertdialog" aria-labelledby="dlg-t" aria-describedby="dlg-d">
+        <h4 id="dlg-t"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>Delete 'Steel warrior'?</h4>
+        <p id="dlg-d">5 items and 9 takes will be removed from disk.</p>
+        <div class="row"><button class="btn" type="button">Cancel</button><button class="btn danger solid" type="button">Delete project</button></div>
+      </div></div>
+  </div>
+</section>
+
+<!-- 5 · KIRA -->
+<section id="kira" class="sec" aria-labelledby="h-kira">
+  <span class="eyebrow">05 · Kira</span>
+  <h2 id="h-kira">A presence, not a chatbot</h2>
+  <p class="lede">Kira lives in the rail and opens as a glass sheet beside the stage. Voice: a Creative Director who knows the machinery. Answer first, one recommendation, the exact next step.</p>
+  <div class="grid g2">
+    <div class="sheet kira-sheet" style="padding:20px;min-height:460px" aria-label="Kira, empty state">
+      <div class="k-head"><span class="kira" style="--s:26px"></span><b>Kira</b><span class="badge">guide</span><select aria-label="Model (empty state)"><option>Flash (free)</option><option>Flash (paid)</option></select></div>
+      <div style="display:grid;justify-items:center;align-content:center;gap:12px;text-align:center;padding:24px 10px;flex:1">
+        <span class="kira" style="--s:72px;margin:12px"></span>
+        <p style="font-size:17px;font-weight:700;letter-spacing:-.02em;max-width:26ch">Ask Kira about Kiyora. Bring a prompt, a failed job, or a rough idea.</p>
+        <div class="row" style="justify-content:center"><button class="btn-sm" type="button">Sharpen this prompt</button><button class="btn-sm" type="button">Why did my job fail?</button><button class="btn-sm" type="button">Which profile for pixel art?</button></div>
+      </div>
+      <div class="k-compose"><button class="ib sm bare" type="button" aria-label="Attach image"><svg class="i"><use href="#i-clip"/></svg></button><input aria-label="Message Kira (empty state)" placeholder="Ask Kira…"><button class="send" type="button" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div>
+      <div class="ctx"><span class="track"><i></i></span>Context 4 % · 8k / 200k</div>
+    </div>
+    <div class="sheet kira-sheet" style="padding:20px;min-height:460px" aria-label="Kira, active conversation">
+      <div class="k-head"><span class="kira thinking" style="--s:26px"></span><b>Kira</b><span class="badge">admin</span><select aria-label="Model (active)"><option>Flash (paid)</option><option>Flash (free)</option></select></div>
+      <div class="bubbles" style="flex:1;align-content:start;margin-top:8px">
+        <p class="bub u">Why did the walk cycle fail?</p>
+        <p class="bub k">It ran out of VRAM during decode. Free memory, then retry at 480p. Want me to do both?</p>
+        <div class="row"><button class="btn-sm" type="button">Free memory</button><button class="btn-sm" type="button">Retry at 480p</button></div>
+        <p class="bub u">Yes, and give me a cooler key light for the next one.</p>
+        <p class="bub k" aria-live="polite">Freed 5.1 GB; retry queued at 480p. For the key light, try “cool rim light, soft violet shadow”<span class="typing" aria-hidden="true"><i></i><i></i><i></i></span> <span class="badge">streaming</span></p>
+      </div>
+      <div class="k-compose"><button class="ib sm bare" type="button" aria-label="Attach image"><svg class="i"><use href="#i-clip"/></svg></button><input aria-label="Message Kira (active)" placeholder="Reply to Kira…"><button class="send stop" type="button" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></div>
+      <div class="ctx"><span class="track"><i style="width:31%"></i></span>Context 31 % · 62k / 200k · <a href="#kira" style="color:var(--violet)">Compact</a></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 · STATES & COMPONENTS -->
+<section id="states" class="sec" aria-labelledby="h-states">
+  <span class="eyebrow">06 · States &amp; components</span>
+  <h2 id="h-states">Every control, every state</h2>
+  <p class="lede">Colour is never the only signal: every state carries an icon and a label.</p>
+  <div class="spec">
+    <div class="card"><div class="lab">Buttons</div>
+      <div class="row" style="gap:12px;align-items:center">
+        <button class="btn primary" type="button">Generate</button><button class="btn studio" type="button">Lock direction</button><button class="btn paid" type="button">Generate · ≈$0.05</button>
+        <button class="btn" type="button">Secondary</button><button class="btn ghost" type="button">Ghost</button><button class="btn danger" type="button">Delete</button>
+        <button class="btn" type="button" disabled>Disabled</button>
+        <button class="ib" type="button" aria-label="Icon button: download"><svg class="i"><use href="#i-download"/></svg></button><button class="ib danger" type="button" aria-label="Icon button: delete"><svg class="i"><use href="#i-trash"/></svg></button>
+      </div></div>
+    <div class="spec-grid">
+      <div class="card"><div class="lab">Inputs</div>
+        <label class="field" for="x-in" style="margin-top:0">Text input<input class="in" id="x-in" value="Pixel sprite · SDXL Fast"></label>
+        <label class="field" for="x-sel">Select<select class="in" id="x-sel"><option>SDXL (Fast)</option><option>Flux 3 Klein</option></select></label>
+        <label class="field" for="x-ta">Textarea<textarea class="in" id="x-ta" rows="2">blurry, anti-aliased</textarea></label>
+        <label class="field" for="x-err">Invalid<input class="in" id="x-err" value="" placeholder="Required" aria-invalid="true" style="border-color:var(--danger)"></label>
+        <p style="font-size:12px;color:var(--danger);margin-top:5px;display:flex;gap:6px;align-items:center"><svg class="i s" aria-hidden="true"><use href="#i-alert"/></svg>Give the recipe a name.</p>
+        <div class="dz" style="margin-top:12px"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Drop an image or video</div></div>
+      <div class="card"><div class="lab">Navigation</div>
+        <p class="eyebrow" style="margin:0 0 6px">Scope switch</p>
+        <div class="row" style="gap:12px;align-items:center"><div class="scope" role="group" aria-label="Scope, Local active"><button type="button" aria-pressed="true">Local</button><button type="button" aria-pressed="false">Paid</button></div>
+        <div data-scope="paid"><div class="scope" role="group" aria-label="Scope, Paid active"><button type="button" aria-pressed="false">Local</button><button type="button" aria-pressed="true"><svg class="i s" aria-hidden="true"><use href="#i-coin"/></svg>Paid</button></div></div></div>
+        <p class="eyebrow" style="margin:16px 0 6px">View switch</p>
+        <div class="row" style="gap:12px"><div class="vswitch create" role="group" aria-label="View, Create active"><a href="#create" aria-current="page">Create</a><a href="#studio">Studio</a></div><div class="vswitch" role="group" aria-label="View, Studio active"><a href="#create">Create</a><a href="#studio" aria-current="page">Studio</a></div></div>
+        <p class="eyebrow" style="margin:16px 0 6px">Tabs</p>
+        <div class="tabs" aria-label="Settings tabs"><a href="#states" aria-current="page">Services</a><a href="#states">Paid</a><a href="#states">Prompt</a></div></div>
+      <div class="card"><div class="lab">Status chips</div>
+        <div class="row" style="gap:8px">
+          <span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>Ready</span>
+          <span class="pill run"><span class="dot"></span>Generating</span>
+          <span class="pill queued"><svg class="i xs" aria-hidden="true"><use href="#i-history"/></svg>Queued</span>
+          <span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>Succeeded 38 s</span>
+          <span class="pill bad"><svg class="i xs" aria-hidden="true"><use href="#i-x"/></svg>Failed</span>
+          <span class="pill paid"><svg class="i xs" aria-hidden="true"><use href="#i-coin"/></svg>Paid</span>
+          <span class="pill warn"><svg class="i xs" aria-hidden="true"><use href="#i-alert"/></svg>Partial</span>
+          <span class="pill studio"><svg class="i xs" aria-hidden="true"><use href="#i-lock"/></svg>Locked</span>
+          <span class="pill mute">Offline</span>
+        </div>
+        <div class="lab" style="margin-top:18px">Progress</div>
+        <div class="progress glass" style="width:100%;margin:0 0 10px" role="progressbar" aria-valuenow="8" aria-valuemin="0" aria-valuemax="16" aria-label="Local progress"><span class="track"><i></i></span><span>sampling · 8 / 16 · 24 s left</span></div>
+        <div class="progress glass" style="width:100%;margin:0" role="progressbar" aria-valuenow="12" aria-valuemin="0" aria-valuemax="16" aria-label="Paid progress"><span class="track paid"><i style="width:75%"></i></span><span>paid · 12 / 16 · 9 s left</span></div></div>
+      <div class="card"><div class="lab">Toasts</div>
+        <div class="grid" style="gap:10px">
+          <div class="toast ok" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Saved recipe “Pixel sprite · SDXL Fast”.</span></div>
+          <div class="toast paid" role="status"><svg class="i" aria-hidden="true"><use href="#i-coin"/></svg><span>Paid run: ≈$0.05 from your pool ($4.12 left).</span></div>
+          <div class="toast warn" role="status"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><span>VRAM 92 % — the next job may run out of memory. Free memory?</span></div>
+          <div class="toast bad" role="alert"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Walk cycle failed: out of VRAM. Retry at 480p?</span></div>
+        </div></div>
+    </div>
+
+    <div class="spec-grid">
+      <div class="card"><div class="lab">State · empty</div><div class="empty"><svg class="i" style="width:34px;height:34px;color:var(--mint)" aria-hidden="true"><use href="#i-image"/></svg><b>Nothing on the stage yet</b><span>Describe a shot in the dock and press Generate.</span></div></div>
+      <div class="card"><div class="lab">State · active / generating</div>
+        <div class="frame-img" style="height:210px;margin:0 auto"><span class="scanline" aria-hidden="true"></span></div>
+        <div class="progress glass" style="width:100%;margin:12px 0 0" role="progressbar" aria-valuenow="8" aria-valuemin="0" aria-valuemax="16" aria-label="Active generation"><span class="track"><i></i></span><span>8 / 16</span></div></div>
+      <div class="card"><div class="lab">State · queued / completed</div>
+        <ul class="film" style="flex-direction:column;overflow:visible;-webkit-mask-image:none;mask-image:none">
+          <li class="take dim" style="flex:none"><div><div class="t">Back view</div><span class="pill queued"><svg class="i xs" aria-hidden="true"><use href="#i-history"/></svg>queued · #2</span></div></li>
+          <li class="take" style="flex:none"><div><div class="t">Front view</div><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>succeeded 38 s</span></div></li>
+        </ul></div>
+      <div class="card"><div class="lab">State · warning</div>
+        <div class="warnbar" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><span>VRAM 92 % — the next job may run out of memory. Free memory?</span><button class="btn-sm" type="button">Free memory</button></div>
+        <div class="lab" style="margin-top:18px">State · destructive</div>
+        <div class="dialog" role="alertdialog" aria-labelledby="dlg2-t" style="max-width:none"><h4 id="dlg2-t"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>Delete 'Steel warrior'?</h4><p>5 items and 9 takes will be removed from disk.</p><div class="row"><button class="btn" type="button">Cancel</button><button class="btn danger solid" type="button">Delete project</button></div></div></div>
+    </div>
+
+    <div class="card"><div class="lab">Paid-scope variant · header + generate</div>
+      <div class="frame" data-scope="paid" role="group" aria-label="Paid scope header and generate">
+        <header class="strip"><div class="brand"><svg class="mk" width="30" height="30" aria-hidden="true"><use href="#mk"/></svg>Kiyora</div>
+          <div class="scope" role="group" aria-label="Scope, Paid active"><button type="button" aria-pressed="false">Local</button><button type="button" aria-pressed="true"><svg class="i s" aria-hidden="true"><use href="#i-coin"/></svg>Paid</button></div>
+          <span class="sp"></span><span class="pill paid"><svg class="i xs" aria-hidden="true"><use href="#i-coin"/></svg>$4.12 left</span><span class="pill ok"><svg class="i xs" aria-hidden="true"><use href="#i-check"/></svg>Ready</span></header>
+        <div class="paidbar">
+          <div class="toast paid" role="status"><svg class="i" aria-hidden="true"><use href="#i-coin"/></svg><span>Paid run: ≈$0.05 from your pool ($4.12 left).</span></div>
+          <button class="gen" type="button"><svg class="i" aria-hidden="true"><use href="#i-create"/></svg><span>Generate<span class="pr"> · ≈$0.05</span></span></button>
+        </div></div></div>
+  </div>
+</section>
+
+<!-- 7 · MOBILE -->
+<section id="mobile" class="sec" aria-labelledby="h-mobile">
+  <span class="eyebrow">07 · Mobile</span>
+  <h2 id="h-mobile">390 px: the rail becomes a tab bar</h2>
+  <p class="lede">The stage stays on top, the dock sits under it and history scrolls sideways inside its own strip. Studio's board becomes a 2-up grid and the inspector a bottom sheet. This whole page reflows to 390 px with no horizontal scroll.</p>
+  <div class="phones">
+    <div class="phone" role="group" aria-label="Create on mobile">
+      <header class="strip"><div class="brand" style="font-size:16px"><svg class="mk" width="26" height="26" aria-hidden="true"><use href="#mk"/></svg>Kiyora</div>
+        <span class="sp"></span><span class="pill run"><span class="dot"></span>Generating</span>
+        <div class="scope" role="group" aria-label="Scope" style="flex-basis:100%"><button type="button" aria-pressed="true" style="flex:1">Local</button><button type="button" aria-pressed="false" style="flex:1">Paid</button></div></header>
+      <div class="pbody">
+        <div class="stage">
+          <div class="stage-bg" aria-hidden="true"></div>
+          <div class="stage-top"><div class="caption"><h3>Three-quarter</h3><p>SDXL (Fast) · 8 / 16</p></div><div class="actions"><button class="ib glass sm" type="button" aria-label="Download"><svg class="i"><use href="#i-download"/></svg></button><button class="ib glass sm danger" type="button" aria-label="Delete"><svg class="i"><use href="#i-trash"/></svg></button></div></div>
+          <div class="viewer"><div class="frame-img"><span class="scanline" aria-hidden="true"></span></div></div>
+          <div class="progress glass" role="progressbar" aria-valuenow="8" aria-valuemin="0" aria-valuemax="16" aria-label="Mobile progress" style="width:calc(100% - 28px)"><span class="track"><i></i></span><span>8 / 16 · 24 s</span></div>
+          <form class="dock glass" aria-label="Prompt dock (mobile)" onsubmit="return false">
+            <label class="sr-only" for="m-prompt">Prompt</label>
+            <textarea id="m-prompt" rows="2">16-bit pixel art game sprite of a warrior in steel plate armor with a red cape…</textarea>
+            <div class="dock-bar"><div class="chips"><span class="chip"><em>Profile</em>SDXL (Fast)</span><span class="chip">High</span><span class="chip">2:3</span><span class="chip">Balanced</span></div>
+              <button class="gen" type="button">Generate</button></div>
+          </form>
+        </div>
+        <ul class="film" data-allow-scroll tabindex="0" aria-label="History, scrolls sideways">
+          <li class="take cur" style="flex-basis:190px"><div><div class="t">Three-quarter</div><span class="pill run"><span class="dot"></span>8/16</span></div></li>
+          <li class="take dim" style="flex-basis:190px"><div><div class="t">Back view</div><span class="pill queued">queued</span></div></li>
+          <li class="take" style="flex-basis:190px"><div><div class="t">Front view</div><span class="pill ok">38 s</span></div></li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="Views (mobile Create)">
+        <a href="#mobile" aria-current="page"><svg class="i"><use href="#i-create"/></svg>Create</a>
+        <a href="#mobile"><svg class="i"><use href="#i-studio"/></svg>Studio</a>
+        <a href="#mobile"><svg class="i"><use href="#i-history"/></svg>History</a>
+        <a href="#mobile"><svg class="i"><use href="#i-metrics"/></svg>Metrics</a>
+        <a href="#mobile" aria-label="Kira"><span class="kira" style="--s:18px;margin:3px"></span>Kira</a>
+      </nav>
+    </div>
+
+    <div class="phone" role="group" aria-label="Studio on mobile">
+      <header class="strip"><div class="brand" style="font-size:16px"><svg class="mk" width="26" height="26" aria-hidden="true"><use href="#mk"/></svg>Kiyora</div><span class="sp"></span><span class="pill studio"><svg class="i xs" aria-hidden="true"><use href="#i-lock"/></svg>Locked</span></header>
+      <div class="pbody">
+        <div class="bhead"><div><h3 style="font-size:22px">Steel warrior</h3><p>5 items · 9 jobs</p></div><button class="btn-sm" type="button" style="margin-left:auto"><svg class="i s" aria-hidden="true"><use href="#i-panel"/></svg>Projects</button></div>
+        <ul class="pitems">
+          <li class="item"><div class="m"></div><div class="cap"><b>Front</b><span class="pill ok">accepted</span></div></li>
+          <li class="item sel"><div class="m"><span class="pg glass"><span class="track"><i></i></span>8/16</span></div><div class="cap"><b>Three-quarter</b><span class="pill run"><span class="dot"></span>generating</span></div></li>
+          <li class="item"><div class="m"></div><div class="cap"><b>Back</b><span class="pill ok">accepted</span></div></li>
+          <li class="item queued"><div class="m"></div><div class="cap"><b>Expression sheet</b><span class="pill queued">queued</span></div></li>
+        </ul>
+      </div>
+      <aside class="psheet glass" aria-label="Inspector (mobile sheet)">
+        <div class="grab" aria-hidden="true"></div>
+        <label class="field" for="m-label" style="margin-top:0">Label<input class="in" id="m-label" value="Three-quarter"></label>
+        <button class="btn studio block lg" type="button" style="margin-top:12px">Generate next take</button>
+        <div class="row" style="margin-top:10px"><button class="btn-sm ok" type="button">Accept</button><button class="btn-sm" type="button">To cast</button><button class="btn-sm" type="button">Compare</button><button class="btn-sm" type="button">Lock this</button></div>
+      </aside>
+      <nav class="tabbar" aria-label="Views (mobile Studio)">
+        <a href="#mobile"><svg class="i"><use href="#i-create"/></svg>Create</a>
+        <a href="#mobile" class="studio" aria-current="page"><svg class="i"><use href="#i-studio"/></svg>Studio</a>
+        <a href="#mobile"><svg class="i"><use href="#i-history"/></svg>History</a>
+        <a href="#mobile"><svg class="i"><use href="#i-metrics"/></svg>Metrics</a>
+        <a href="#mobile" aria-label="Kira"><span class="kira" style="--s:18px;margin:3px"></span>Kira</a>
+      </nav>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="page foot">
+  <h2>What Afterglow costs vs the current app</h2>
+  <ul class="notes">
+    <li><b>Layout rewrite (L):</b> the top-bar nav becomes a rail and the composer a floating dock; <code>templates/index.html</code> and most of <code>static/app.css</code> are restructured. Element ids and JS hooks can stay.</li>
+    <li><b>Studio chrome (M):</b> same data and endpoints; <code>static/studio.js</code> moves the inspector into a floating sheet and adds a hero. Palette tokens are unchanged.</li>
+    <li><b>Polish cost (S–M):</b> glass needs a solid fallback where <code>backdrop-filter</code> is unavailable, and self-hosting Manrope adds one variable font file.</li>
+  </ul>
+</footer>
+
+<script>
+/* Progressive enhancement: preview the Paid scope in the Create mock. */
+(function () {
+  var f = document.getElementById('frame-create');
+  if (!f) return;
+  f.querySelectorAll('.scope button[data-scope]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      f.dataset.scope = b.dataset.scope;
+      f.querySelectorAll('.scope button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

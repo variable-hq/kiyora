@@ -61,7 +61,7 @@ errors are in `data/logs/errors/`.
 - Green/black frames — VAE or decode issue; try another profile or fewer
   frames. Check the VAE path.
 - Washed-out or flat FLUX 3 — the INT8 attention patch may be missing/misapplied
-  on the current driver; check the FLUX 3 patch note in `docs/operations.md`.
+  on the current driver; check the FLUX 3 patch note in `docs/guides/operations.md`.
 - Garbled text — use Qwen Omni or FLUX 3, keep text short, increase its area.
 - Wrong aspect — preset fields override width/height; check `POST
   /api/profiles/<id>/resolve` and the job settings.

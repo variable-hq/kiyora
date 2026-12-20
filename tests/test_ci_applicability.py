@@ -30,7 +30,7 @@ CRITICAL = frozenset({"test_api"})
     ("app/model_downloads.py", "app runtime"),
     ("app/model_setup.py", "app runtime"),
     ("app/a_new_module.py", "app runtime"),
-    ("docs/v1-qualification.md", "docs the suites read"),
+    ("docs/project/v1-qualification.md", "docs the suites read"),
     (".github/workflows/ci.yml", "CI and test plumbing"),
     ("scripts/ci_applicability.py", "CI and test plumbing"),
     ("tests/conftest.py", "CI and test plumbing"),

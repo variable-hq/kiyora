@@ -15,10 +15,10 @@ intentionally a starting direction while the public-share work is in progress.
 **Adopted direction: Obsidian Tide (dark) and Obsidian Mist (light).** Chosen from
 the design candidates on 2026-12-16. It keeps Kiyora's existing colour roles and
 applies them to a denser, calmer "instrument panel" layout. Live specimens:
-[dark](docs/brand-candidates/set-2b-obsidian-current-palette/dark.html) ·
-[light](docs/brand-candidates/set-2b-obsidian-current-palette/light.html). Full
+[dark](docs/brand/candidates/set-2b-obsidian-current-palette/dark.html) ·
+[light](docs/brand/candidates/set-2b-obsidian-current-palette/light.html). Full
 definition, token and contrast tables:
-[set-2b-obsidian-current-palette/BRANDS.md](docs/brand-candidates/set-2b-obsidian-current-palette/BRANDS.md).
+[set-2b-obsidian-current-palette/BRANDS.md](docs/brand/candidates/set-2b-obsidian-current-palette/BRANDS.md).
 The V1.0 browser uses this direction in Tide and Mist.
 
 **Character.** Precise, focused, calm, instrumented, familiar. Media is the
@@ -54,7 +54,7 @@ warnings a triangle and a word.
 **Type.** Geist (UI) with Inter Tight / Inter / system fallbacks, and Geist Mono
 (JetBrains Mono / system mono) for data, with tabular numerals. Scale: 11 mono
 labels · 12 secondary · **13 base** · 15 dialog title · 20 section. Weights 400 /
-500 / 600. Webfonts are not yet bundled; self-hosting is an open task.
+500 / 600. Both families are self-hosted under `static/fonts/`.
 
 **Shape and density.** 4 px control and 6 px pane radii, 1 px hairlines, no panel
 shadows (a 1 px inner highlight on raised surfaces), 4 px spacing grid, 28 px
@@ -255,7 +255,7 @@ new names. `static/app.css` `:root` becomes the dark token set; a
 
 ### Implementation staging
 
-Sequenced in [the V1 plan](docs/kiyora-shared-core-plan.md#brand-and-ui-workstream):
+Sequenced in [the V1 plan](docs/project/kiyora-shared-core-plan.md):
 tokens, marks and type first (with the rename), then the Create/Studio layout.
 V1.0 ships Tide and Mist with the persisted System / Dark / Light browser setting
 across Create, Studio, Outputs and Metrics, the ⌘K command palette, the phone tab
@@ -302,7 +302,7 @@ text under 11 px on Create and Studio).
 This section records the app before the Tide / Mist alignment pass; it is kept as
 evidence, not as a description of the current UI.
 
-Visual reference: [brand-current-state.html](docs/brand-current-state.html)
+Visual reference: [brand-current-state.html](docs/brand/current-state.html)
 (static, opens without a server). Evidence: `templates/index.html`,
 `static/app.css`, `static/app.js`, `static/studio.js`, `README.md`, `AGENTS.md`,
 `docs/screenshots/`, `studio/samples/`.
@@ -362,7 +362,7 @@ empty-state art, social and screenshot conventions.
 
 Six proposals in three sets (each a dark and a light variant), plus the follow-up
 Set 2B, with a comparison, live in
-[docs/brand-candidates/](docs/brand-candidates/README.md). Set 2B (Obsidian Tide /
+[docs/brand/candidates/](docs/brand/candidates/README.md). Set 2B (Obsidian Tide /
 Mist) was adopted as the direction above; the rest are kept as a record. Nothing
 outside the adopted Tide/Mist direction is implemented in the app.
 
@@ -376,7 +376,6 @@ paths and token migration.
 What remains needs production work or a later decision, not more direction:
 
 - Make the social preview image (the mark was checked at 16 and 32 px).
-- Bundle and licence-check Geist / Geist Mono.
 - Confirm or replace the provisional tagline.
 - Continue the T028 host qualification for Mist on real displays and under
   colour management; the tinted ground and brown-looking gold text remain the

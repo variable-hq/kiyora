@@ -1,0 +1,106 @@
+# Studio projects
+
+Reference for the Studio view. `AGENTS.md` points here; the module index is in
+[assistant-map.md](../assistant-map.md).
+
+**Studio** is a dedicated view (`/?view=studio`), not a modal. It holds
+workflow projects that move through **draft → lock → produce**:
+
+- **Draft** creates one board item with N low-cost takes; seeds are random.
+- **Lock** registers the chosen take through `_register_output_as_upload()` and
+  snapshots the prompt, negative, seed, params, LoRAs, presets and media kind
+  into `projects.anchor`. Continuation is `edit` (use the anchor as Ref 1 on an
+  edit profile) or `seed` (same prompt + seed); a still anchor in a video project
+  becomes `animate`, which picks `wan_i2v`.
+- **Produce** generates item takes from the anchor. Resolution order is
+  `item.params` → `project.settings` → `anchor.params` → profile defaults;
+  references follow `reference_order` (`anchor-first` or `previous-first`),
+  respect `profile.max_inputs()` and are filtered by the profile's input kind,
+  so a clip never lands in an image edit and a still never lands in VACE.
+  Anchor params and preset picks the target profile cannot express (a 1328px
+  still, an SDXL `high` quality) are dropped so its own presets re-derive
+  geometry. Accepted takes become the continuity reference for later items.
+  The inspector's Generate keeps the Studio gradient in both scopes; only the
+  label changes, appending the paid estimate (`Generate · ≈$0.05`).
+- **Video projects** (`template: "video"`) draft with `wan_t2v`, lock a clip and
+  produce with `vace_edit` (restyle/extend) or `wan_t2v` (prompt + seed). A
+  video project may lock a still instead: `_studio_profile_id` then picks
+  `wan_i2v` and animates it. `POST /api/studio/projects/{id}/stitch` joins the
+  accepted clips in board order through `app/stitch.py` and stores the result in
+  `settings.last_stitch`. Image projects still refuse video anchors.
+- **Batch** (`POST /api/studio/projects/{id}/batch`) turns one prompt per line
+  into board items and optionally queues a take for each; it is the same
+  `_studio_job()` path, so the queue stays serial.
+- **Batch Edit** (`edit` template, `settings.workflow = "edit"`) skips draft and
+  lock: `POST /api/studio/projects/{id}/batch-edit` makes one board item per
+  uploaded source image (its `reference_ids`) with one shared edit instruction,
+  and `POST .../run-pending` queues every item with no take in flight or
+  accepted. The produce profile runs without an anchor in this workflow.
+- **Asset transfer** (`app/studio_transfer.py`): `POST .../import` copies cast,
+  pins and optionally the look (negative, suffix, presets, params, LoRAs) from
+  another project by reference to the same uploads; `GET .../bundle` and
+  `POST .../import-bundle` move the same material as a zip with a manifest.
+- **Area selection** (`static/studio-region.js`): the inspector's **Area**
+  section opens a modal where a rectangle is drawn on the item's source image
+  (chosen take, edit source, anchor, else newest take). It is stored as
+  `item.params.region` (`x, y, w, h` as 0–1 fractions plus a `source` key) and
+  validated by `studio.normalize_region()`. `_studio_job()` applies it as
+  **crop → edit → composite** (`app/region_edit.py`): the area plus ~15 % context
+  is cropped and scaled to a model-friendly size and registered as Ref 1, the
+  whole source image is Ref 2 (context), and the prompt gains a short hint. The
+  job keeps the plan in `params.region_edit`; `JobManager._save_outputs()` pastes
+  the edited crop back with a feathered edge so pixels outside the box stay
+  identical, and stores the full-size PNG. It needs an image-edit profile (a
+  text-only or inpaint-candidate profile gets a 400, never a silent drop), and
+  `resolve_generation()` drops the raw `region` param.
+- **Exports** (`POST /api/studio/projects/{id}/export`) build a contact sheet,
+  a zip of the accepted takes, or a slideshow mp4 from the accepted stills under
+  `data/outputs/exports/`. They are artefacts, not jobs: no queue, no premium.
+  One file per format per project is kept in `settings.exports`; re-exporting
+  replaces it and deleting the project removes it.
+- **Project brief** sits above the board: a description plus pinned references
+  (`settings.description`, `settings.pins`). A pin is an upload or a finished
+  take, shown as a thumbnail and removed from the pane. Pins fill free reference
+  slots after the item's own continuity and cast, filtered by the profile's
+  input kind, and a template's `description` seeds the field at creation.
+- **Item control** lives in `project_items.params`: the inspector writes the
+  chosen profile's own fields and preset axes there (blank inherits), and
+  `reference_ids` overrides the automatic reference order with checked board
+  takes or the anchor. Empty references follow the project order: this item's
+  accepted take, the previous accepted item, then the lock.
+- **Inspector** leads with the item label and prompt, then collapsible **Draft**,
+  **Cast**, **Parameters**, **References** and **Takes** sections. Draft holds
+  the cheap-take controls (moved off the board), Cast holds the project's
+  members plus the item's cast picks, and Takes lists every output with Accept
+  (a filled accent CTA), To cast, Compare, Lock this and Pin. Save and Delete are
+  icons on the active take.
+- **Cast** (`project_assets`) names reusable references: a character, style,
+  location or prop with an optional prompt snippet, negative and registered
+  reference media. An item's ordered `asset_ids` append those snippets to its
+  prompt and fill free reference slots after the item's own continuity, filtered
+  by the profile's input kind and capped by `max_inputs()`. Cast members can be
+  saved from a finished take, the locked direction, an upload, or prompt-only;
+  one project cannot cast another project's member.
+- **Compare** opens the shared A/B modal from two takes of the current studio
+  item, and the modal gains **Accept A** / **Accept B** buttons for studio
+  takes, so the winner can branch the item without leaving the comparison.
+- **Rail and board** group projects and starters under Image and Video:
+  Canvas, Image Series and Batch Edit for stills; Motion and Clip Series for
+  clips. Rename, refresh and delete live on each project
+  tile as icons, and the board ends with a dashed add-item tile. Clicking a card's label renames it in place (Enter or blur saves, Esc cancels). New Project
+  asks Image or Video, then lists the templates for that media in a flat
+  dropdown (no category headings). Each template carries a `draft_prompt` that
+  fills the draft field; starters ship no sample media. The legacy-session tray is gone from Studio, but
+  `POST /api/studio/import-sessions` remains for old tags.
+
+Projects and items live in `kiyora.db` (`projects`, `project_items`,
+`project_assets`); a take is a job with `project_id` + `item_id`, so SSE,
+retry/revise, upscale, metrics and the premium ledger keep working. One helper
+builds every studio job and calls `_make_job()`, so validation/LoRA/premium rules
+never fork. Templates are `studio/templates/*.json` (`single`, `series`, `edit`,
+`clip`, `clip_series`); a
+template's `items` become labeled board items at creation and its `layout`
+(`grid`, `strip`, `shots`) sets the board columns. The earlier ids
+(`free`, `hero`, `character`, `comic`, `character_sheet`, `environment`,
+`storyboard`, `video`, `video_free`, `animation`, `shot_sequence`, `motion_cycle`)
+resolve through `studio.LEGACY_TEMPLATE_IDS`. Recipes moved to a tray inside **Create**.

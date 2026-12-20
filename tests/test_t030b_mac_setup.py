@@ -1971,7 +1971,7 @@ def test_cli_reports_reuse_transfer_and_partial_setup(
 
 
 def test_runbook_pins_exact_wheel_renderer_only_acceptance():
-    document = (ROOT / "docs" / "v1-qualification.md").read_text(
+    document = (ROOT / "docs" / "project" / "v1-qualification.md").read_text(
         encoding="utf-8"
     )
 
