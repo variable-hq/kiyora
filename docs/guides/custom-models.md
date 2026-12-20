@@ -15,8 +15,9 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
 - **Matching subfolders and exact filenames.** `checkpoints/foo.safetensors`
   means the file must be at `<KIYORA_MODELS_DIR>/checkpoints/foo.safetensors`.
   Folder and filename case matter. Nested subfolders are discovered by a bounded
-  recursive scan, and every exact `requires_models` path is checked directly, so
-  a nested checkpoint is still found and listed when the scan is capped.
+  recursive scan, and every exact `requires_models` path is checked directly and
+  prioritized within the inventory cap, so a required nested checkpoint stays
+  visible even when loose files fill the scan limit.
 - **Reload after changing files.** Add or remove a file, then choose **Reload
   profiles** in the Custom models card or the missing-model warning. Availability
   and the inventory update without restarting Kiyora. `kiyora restart` also
@@ -24,9 +25,10 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
 - **Read-only inventory.** The card shows folders reported by ComfyUI for
   context; a folder marked `reported · unverified` is shown by path only (status
   unknown, not scanned) and is never a write target. Reported folders are only
-  inspected when their resolved path is inside an authorized local models root.
-  Warnings such as `.part` files, broken symlinks, search truncation or a slow
-  `/mnt/c` mount are informational.
+  inspected when their resolved path is inside an authorized local models root,
+  and symlinks inside a reported folder are only followed when their targets
+  stay inside those roots. Warnings such as `.part` files, broken symlinks,
+  search truncation or a slow `/mnt/c` mount are informational.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The
