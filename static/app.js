@@ -22,6 +22,7 @@ const state = {
     busy: false,
     pollTimer: null,
     polling: false,
+    operationVersions: new Map(),
   },
   setupRepair: {
     plan: null,
@@ -188,6 +189,48 @@ async function restoreModelOperation(entry) {
     }
   }
   return null;
+}
+
+function modelOperationVersion(operationId) {
+  return state.modelManager.operationVersions.get(operationId) || 0;
+}
+
+function bumpModelOperationVersion(operationId) {
+  const version = modelOperationVersion(operationId) + 1;
+  state.modelManager.operationVersions.set(operationId, version);
+  return version;
+}
+
+function recordModelOperation(operation, { bump = false } = {}) {
+  if (!operation?.operation_id) return;
+  if (bump) bumpModelOperationVersion(operation.operation_id);
+  state.modelManager.operations.set(operation.operation_id, operation);
+  state.modelManager.rememberedOperations.add(operation.operation_id);
+  if (operation.kind !== "llm_setup" && operation.state === "ready") {
+    const variant = modelVariant(operation.variant_id);
+    if (variant) {
+      variant.installed = true;
+      variant.partially_installed = false;
+    }
+  }
+}
+
+async function refreshModelCatalogState() {
+  try {
+    state.modelManager.catalog = await api("/api/models");
+  } catch (error) {
+    console.warn("model catalog refresh failed", error);
+  }
+}
+
+function selectVariantForSetup(variant, message = "") {
+  state.modelManager.selected.clear();
+  state.modelManager.selected.add(variant.variant_id);
+  state.modelManager.selectionInitialized = true;
+  state.modelManager.preview = null;
+  renderModelSetup();
+  updateModelConfirm();
+  modelError(message);
 }
 
 function setStatusIcon(target, status) {
@@ -484,7 +527,9 @@ function renderModelSetup() {
     row.appendChild(selector);
     const maintenance = document.createElement("div");
     maintenance.className = "row";
-    const maintenanceActions = variant.installed
+    const maintenanceActions = (
+      variant.installed || variant.partially_installed
+    )
       ? ["verify", "repair"]
       : ["verify", "install"];
     for (const action of maintenanceActions) {
@@ -499,7 +544,7 @@ function renderModelSetup() {
         "aria-label",
         `${button.textContent} ${variant.name}`,
       );
-      button.addEventListener("click", (event) => {
+      button.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
         if (
@@ -507,18 +552,29 @@ function renderModelSetup() {
           && variant.verdict === "exceeds_specs"
           && !$("#model-over-spec")?.checked
         ) {
-          state.modelManager.selected.clear();
-          state.modelManager.selected.add(variant.variant_id);
-          state.modelManager.selectionInitialized = true;
-          renderModelSetup();
-          updateModelConfirm();
-          modelError(
+          selectVariantForSetup(
+            variant,
             "This model exceeds detected specs. Tick “I understand this "
             + "selection exceeds detected specs”, then click Install again.",
           );
           return;
         }
-        createModelOperation(variant, action);
+        if (
+          action === "install"
+          && variant.fit?.selected_variant_id
+          && variant.fit.selected_variant_id !== variant.variant_id
+        ) {
+          selectVariantForSetup(variant);
+          await reviewModelSetup();
+          if (state.modelManager.preview) {
+            modelError(
+              "This model resolves to a different variant on this machine. "
+              + "Review and confirm the resolved selection below.",
+            );
+          }
+          return;
+        }
+        await createModelOperation(variant, action);
       });
       maintenance.appendChild(button);
     }
@@ -599,8 +655,7 @@ async function loadModels() {
         try {
           const operation = await restoreModelOperation(entry);
           if (!operation) continue;
-          state.modelManager.operations.set(operationId, operation);
-          state.modelManager.rememberedOperations.add(operationId);
+          recordModelOperation(operation, { bump: true });
           profilesChanged = operation.state === "ready" || profilesChanged;
         } catch (error) {
           if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
@@ -667,16 +722,10 @@ async function confirmModelSetup() {
       },
     });
     for (const operation of result.operations || []) {
-      state.modelManager.operations.set(
-        operation.operation_id,
-        operation,
-      );
-      state.modelManager.rememberedOperations.add(operation.operation_id);
+      recordModelOperation(operation, { bump: true });
     }
     if (result.llm?.operation) {
-      const operation = result.llm.operation;
-      state.modelManager.operations.set(operation.operation_id, operation);
-      state.modelManager.rememberedOperations.add(operation.operation_id);
+      recordModelOperation(result.llm.operation, { bump: true });
     }
     saveModelOperationIds();
     state.modelManager.preview = null;
@@ -885,14 +934,13 @@ function rememberSetupRepairOperations(operations) {
   for (const operation of operations || []) {
     if (!operation?.operation_id) continue;
     const kind = operation.kind || "model";
-    state.modelManager.rememberedOperations.add(operation.operation_id);
-    state.modelManager.operations.set(operation.operation_id, {
+    recordModelOperation({
       kind,
       operation_id: operation.operation_id,
       variant_id: operation.variant_id,
       state: "pending",
       allowed_actions: [],
-    });
+    }, { bump: true });
     changed = true;
   }
   if (changed) saveModelOperationIds();
@@ -944,7 +992,7 @@ async function runSetupRepair() {
       box.classList.remove("hidden");
     }
     toast("Setup failed: " + error.message, "error");
-    if (error.message.includes("SETUP_REPAIR_PLAN_CHANGED")) {
+    if (apiErrorCode(error, "SETUP_REPAIR_PLAN_CHANGED")) {
       await refreshSetupRepair({ force: true });
     }
   } finally {
@@ -1004,6 +1052,26 @@ function renderModelOperations() {
         action,
       ));
       actions.appendChild(button);
+    }
+    if (
+      operation.kind !== "llm_setup"
+      && operation.state === "failed"
+      && operation.action === "install"
+      && apiErrorCode(operation.error || {}, "DESTINATION_CONFLICT")
+    ) {
+      const repair = document.createElement("button");
+      repair.type = "button";
+      repair.className = "ghost small";
+      repair.textContent = "Repair";
+      repair.setAttribute(
+        "aria-label",
+        `Repair ${operation.variant_id || operation.operation_id}`,
+      );
+      repair.addEventListener("click", () => createModelOperation(
+        operation,
+        "repair",
+      ));
+      actions.appendChild(repair);
     }
     if (operation.state === "ready") {
       const variant = modelVariant(operation.variant_id);
@@ -1084,24 +1152,38 @@ async function pollModelOperations() {
   if (state.modelManager.polling) return;
   state.modelManager.polling = true;
   let profilesChanged = false;
+  let catalogChanged = false;
+  let refreshCatalog = false;
   try {
     for (const [operationId, existing] of Array.from(
       state.modelManager.operations.entries(),
     )) {
       if (!MODEL_ACTIVE_STATES.has(existing.state)) continue;
+      const version = modelOperationVersion(operationId);
       try {
         const operation = await api(
           existing?.kind === "llm_setup"
             ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
             : `/api/models/operations/${encodeURIComponent(operationId)}`,
         );
-        state.modelManager.operations.set(operationId, operation);
-        if (operation.state === "ready") {
-          profilesChanged = true;
-          const variant = modelVariant(operation.variant_id);
-          if (variant) variant.installed = true;
+        if (modelOperationVersion(operationId) !== version) continue;
+        const current = state.modelManager.operations.get(operationId);
+        if (!current || !MODEL_ACTIVE_STATES.has(current.state)) continue;
+        const previousState = current.state;
+        recordModelOperation(operation);
+        if (operation.state !== previousState) {
+          if (operation.state === "ready") {
+            profilesChanged = true;
+            catalogChanged = true;
+          } else if (
+            operation.state === "failed"
+            || operation.state === "cancelled"
+          ) {
+            refreshCatalog = true;
+          }
         }
       } catch (error) {
+        if (modelOperationVersion(operationId) !== version) continue;
         if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
           state.modelManager.operations.delete(operationId);
           state.modelManager.rememberedOperations.delete(operationId);
@@ -1110,6 +1192,11 @@ async function pollModelOperations() {
       }
     }
     if (profilesChanged) await loadProfiles();
+    if (refreshCatalog) {
+      await refreshModelCatalogState();
+      catalogChanged = true;
+    }
+    if (catalogChanged) renderModelSetup();
     renderModelOperations();
   } finally {
     state.modelManager.polling = false;
@@ -1117,6 +1204,7 @@ async function pollModelOperations() {
 }
 
 async function refreshModelOperation(operationId) {
+  bumpModelOperationVersion(operationId);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1124,11 +1212,22 @@ async function refreshModelOperation(operationId) {
         ? `/api/setup/llm/operations/${encodeURIComponent(operationId)}`
         : `/api/models/operations/${encodeURIComponent(operationId)}`
     );
-    state.modelManager.operations.set(operationId, operation);
-    state.modelManager.rememberedOperations.add(operationId);
+    const previousState = existing?.state;
+    bumpModelOperationVersion(operationId);
+    recordModelOperation(operation);
     saveModelOperationIds();
-    renderModelOperations();
     if (operation.state === "ready") await loadProfiles();
+    if (
+      operation.state === "ready"
+      || (
+        previousState !== operation.state
+        && (operation.state === "failed" || operation.state === "cancelled")
+      )
+    ) {
+      await refreshModelCatalogState();
+      renderModelSetup();
+    }
+    renderModelOperations();
   } catch (error) {
     if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
@@ -1144,6 +1243,7 @@ async function refreshModelOperation(operationId) {
 
 async function controlModelOperation(operationId, action) {
   modelError("");
+  bumpModelOperationVersion(operationId);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1152,11 +1252,19 @@ async function controlModelOperation(operationId, action) {
         : `/api/models/operations/${encodeURIComponent(operationId)}/${action}`,
       { method: "POST" },
     );
-    state.modelManager.operations.set(operationId, operation);
-    state.modelManager.rememberedOperations.add(operationId);
+    bumpModelOperationVersion(operationId);
+    recordModelOperation(operation);
     saveModelOperationIds();
-    renderModelOperations();
     if (operation.state === "ready") await loadProfiles();
+    if (
+      operation.state === "ready"
+      || operation.state === "failed"
+      || operation.state === "cancelled"
+    ) {
+      await refreshModelCatalogState();
+      renderModelSetup();
+    }
+    renderModelOperations();
   } catch (error) {
     if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
@@ -1183,11 +1291,29 @@ async function createModelOperation(operation, action, options = {}) {
           && Boolean(options.overrideExceedsSpecs || $("#model-over-spec")?.checked),
       },
     });
-    state.modelManager.operations.set(created.operation_id, created);
-    state.modelManager.rememberedOperations.add(created.operation_id);
+    recordModelOperation(created, { bump: true });
     saveModelOperationIds();
     renderModelOperations();
   } catch (error) {
+    if (
+      action === "install"
+      && (
+        apiErrorCode(error, "SETUP_REVIEW_REQUIRED")
+        || apiErrorCode(error, "RENDERER_NOT_READY")
+      )
+    ) {
+      const variant = modelVariant(operation.variant_id);
+      if (variant) {
+        selectVariantForSetup(variant);
+        await reviewModelSetup();
+        if (state.modelManager.preview) {
+          modelError(
+            `${error.message} Review and confirm the resolved selection below.`,
+          );
+        }
+        return;
+      }
+    }
     modelError(error.message);
   }
 }

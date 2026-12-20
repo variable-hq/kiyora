@@ -43,7 +43,11 @@ class Element {
   }
   remove() {}
   async click() {
-    return this.listeners.click?.({ target: this });
+    return this.listeners.click?.({
+      target: this,
+      preventDefault() {},
+      stopPropagation() {},
+    });
   }
   querySelector() {
     return null;
@@ -99,6 +103,11 @@ const localStorage = {
 let stale = false;
 let transientRecovers = false;
 let llmState = "running";
+let installRequiresReview = false;
+let setupRepairPlanGets = 0;
+let raceGetStarted = null;
+let releaseRaceGet = null;
+const operationPosts = [];
 const posted = [];
 const apiData = {
   catalog: {
@@ -140,6 +149,31 @@ const apiData = {
       fit_label: "Unsupported",
       selectable: false,
       fit: { reasons: [] },
+    }, {
+      bundle_id: "starter",
+      variant_id: "starter-partial",
+      name: "Partial image",
+      verdict: "recommended",
+      fit_label: "Recommended",
+      selectable: true,
+      partially_installed: true,
+      fit: { reasons: [] },
+    }, {
+      bundle_id: "starter",
+      variant_id: "starter-fallback",
+      name: "Fallback image",
+      verdict: "recommended",
+      fit_label: "Recommended",
+      selectable: true,
+      fit: { selected_variant_id: "starter-image", reasons: [] },
+    }, {
+      bundle_id: "starter",
+      variant_id: "starter-heavy-new",
+      name: "New heavy image",
+      verdict: "exceeds_specs",
+      fit_label: "Exceeds detected specs",
+      selectable: true,
+      fit: { reasons: [] },
     }],
   },
 };
@@ -152,6 +186,31 @@ const jsonResponse = (data, status = 200) => ({
 });
 const fetch = async (url, options = {}) => {
   if (url === "/api/models") return jsonResponse(apiData.catalog);
+  if (url === "/api/profiles?mode=local") return jsonResponse({ profiles: [] });
+  if (url === "/api/profiles?mode=paid") return jsonResponse({ profiles: [] });
+  if (url === "/api/setup/repair") {
+    if (options.method === "POST") {
+      return jsonResponse({
+        detail: {
+          code: "SETUP_REPAIR_PLAN_CHANGED",
+          message: "The setup plan changed. Review it again.",
+        },
+      }, 409);
+    }
+    setupRepairPlanGets += 1;
+    return jsonResponse({
+      needed: true,
+      label: "Repair",
+      summary: "Updated plan",
+      token: "plan-2",
+      issues: [],
+      actions: [{
+        id: "refresh",
+        title: "Refresh",
+        description: "Updated action",
+      }],
+    });
+  }
   if (url === "/api/setup/preview") {
     const body = JSON.parse(options.body);
     return jsonResponse({
@@ -218,6 +277,7 @@ const fetch = async (url, options = {}) => {
   }
   if (url === "/api/models/operations") {
     const body = JSON.parse(options.body);
+    operationPosts.push(body);
     if (body.variant_id === "starter-heavy" && body.action === "verify") {
       return jsonResponse({
         detail: {
@@ -226,7 +286,56 @@ const fetch = async (url, options = {}) => {
         },
       }, 409);
     }
+    if (
+      installRequiresReview
+      && body.variant_id === "starter-image"
+      && body.action === "install"
+    ) {
+      return jsonResponse({
+        detail: {
+          code: "RENDERER_NOT_READY",
+          message: "Use the confirmed setup flow for this Mac model.",
+        },
+      }, 409);
+    }
     throw new Error(`unexpected model operation ${options.body}`);
+  }
+  if (url === "/api/models/operations/op-ready") {
+    return jsonResponse({
+      operation_id: "op-ready",
+      bundle_id: "starter",
+      variant_id: "starter-image",
+      action: "install",
+      state: "ready",
+      allowed_actions: [],
+    });
+  }
+  if (url === "/api/models/operations/op-race") {
+    if (raceGetStarted) raceGetStarted();
+    return new Promise((resolve) => {
+      releaseRaceGet = () => resolve(jsonResponse({
+        operation_id: "op-race",
+        bundle_id: "starter",
+        variant_id: "starter-image",
+        action: "install",
+        state: "downloading",
+        bytes_total: 10,
+        bytes_done: 1,
+        allowed_actions: ["pause", "cancel"],
+      }));
+    });
+  }
+  if (url === "/api/models/operations/op-race/pause") {
+    return jsonResponse({
+      operation_id: "op-race",
+      bundle_id: "starter",
+      variant_id: "starter-image",
+      action: "install",
+      state: "paused",
+      bytes_total: 10,
+      bytes_done: 1,
+      allowed_actions: ["resume", "cancel"],
+    });
   }
   if (url === "/api/models/operations/op-1/pause") {
     return jsonResponse({
@@ -341,7 +450,9 @@ vm.runInContext(
   fs.readFileSync(appPath, "utf8")
     + "\nglobalThis.modelManagerHarness = "
     + "{state, loadModels, reviewModelSetup, confirmModelSetup, "
-    + "controlModelOperation, renderModelOperations, createModelOperation};",
+    + "controlModelOperation, renderModelOperations, createModelOperation, "
+    + "pollModelOperations, refreshModelOperation, runSetupRepair, "
+    + "refreshSetupRepair};",
   context,
   { filename: appPath },
 );
@@ -351,7 +462,7 @@ const harness = context.modelManagerHarness;
 async function main() {
   await harness.loadModels();
   assert.equal(harness.state.modelManager.selected.has("starter-image"), true);
-  assert.equal(bySelector("#model-manager-list").children.length, 3);
+  assert.equal(bySelector("#model-manager-list").children.length, 6);
   assert.deepEqual(
     bySelector("#model-manager-list")
       .children[0].children[1].children.map((button) => button.textContent),
@@ -371,6 +482,21 @@ async function main() {
   assert.deepEqual(
     unsupportedButtons.map((button) => button.disabled),
     [false, true],
+  );
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[3].children[1].children.map((button) => button.textContent),
+    ["Verify", "Repair"],
+  );
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[4].children[1].children.map((button) => button.textContent),
+    ["Verify", "Install"],
+  );
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[5].children[1].children.map((button) => button.textContent),
+    ["Verify", "Install"],
   );
   assert.equal(
     bySelector("#model-manager-list").children.slice(0, 2).every(
@@ -554,6 +680,120 @@ async function main() {
     harness.state.modelManager.operations.get("transient").state,
     "downloading",
   );
+
+  // Over-spec row Install clears any earlier preview before changing selection.
+  harness.state.modelManager.selected.clear();
+  harness.state.modelManager.selected.add("starter-image");
+  harness.state.modelManager.preview = null;
+  bySelector("#model-over-spec").checked = false;
+  await harness.reviewModelSetup();
+  assert.equal(harness.state.modelManager.preview.token, "preview-token");
+  const heavyNewInstall = bySelector("#model-manager-list")
+    .children[5].children[1].children[1];
+  await heavyNewInstall.click();
+  assert.equal(harness.state.modelManager.preview, null);
+  assert.equal(harness.state.modelManager.selected.has("starter-heavy-new"), true);
+  assert.equal(harness.state.modelManager.selected.has("starter-image"), false);
+  assert.equal(bySelector("#btn-confirm-model-setup").disabled, true);
+  assert.match(bySelector("#model-manager-error").textContent, /exceeds detected specs/);
+
+  // A fallback selection routes through the reviewed setup preview.
+  const fallbackInstall = bySelector("#model-manager-list")
+    .children[4].children[1].children[1];
+  const beforeFallbackPosts = operationPosts.length;
+  await fallbackInstall.click();
+  assert.equal(operationPosts.length, beforeFallbackPosts);
+  assert.equal(harness.state.modelManager.selected.has("starter-fallback"), true);
+  assert.equal(harness.state.modelManager.preview.token, "preview-token");
+  assert.match(bySelector("#model-manager-error").textContent, /different variant/);
+
+  // A renderer gate error from direct Install also opens the reviewed path.
+  installRequiresReview = true;
+  harness.state.modelManager.preview = null;
+  const starterInstall = bySelector("#model-manager-list")
+    .children[0].children[1].children[1];
+  await starterInstall.click();
+  installRequiresReview = false;
+  assert.equal(harness.state.modelManager.selected.has("starter-image"), true);
+  assert.equal(harness.state.modelManager.preview.token, "preview-token");
+  assert.match(bySelector("#model-manager-error").textContent, /Review and confirm/);
+
+  // A failed conflict install operation offers Repair.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("conflict", {
+    operation_id: "conflict",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "failed",
+    error: {
+      code: "DESTINATION_CONFLICT",
+      message: "A different file already exists at the catalog destination.",
+    },
+    allowed_actions: ["retry"],
+  });
+  harness.renderModelOperations();
+  const conflictButtons = bySelector("#model-operation-list")
+    .children[0].children[2].children.map((button) => button.textContent);
+  assert.deepEqual(conflictButtons, ["Retry", "Repair", "Refresh status"]);
+  harness.state.modelManager.operations.clear();
+
+  // Setup Repair refreshes a stale plan when the error code arrives on error.code.
+  harness.state.setupRepair.plan = {
+    needed: true,
+    label: "Repair",
+    summary: "Stale plan",
+    token: "plan-1",
+    issues: [],
+    actions: [{ id: "refresh", title: "Refresh" }],
+  };
+  harness.state.setupRepair.checkedAt = Date.now();
+  await harness.runSetupRepair();
+  assert.equal(setupRepairPlanGets, 1);
+  assert.equal(harness.state.setupRepair.plan.token, "plan-2");
+
+  // Polling refreshes the catalog row when an install finishes.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-ready", {
+    operation_id: "op-ready",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "downloading",
+    allowed_actions: ["pause", "cancel"],
+  });
+  harness.state.modelManager.catalog.variants[0].installed = false;
+  await harness.pollModelOperations();
+  assert.equal(harness.state.modelManager.operations.get("op-ready").state, "ready");
+  assert.deepEqual(
+    bySelector("#model-manager-list")
+      .children[0].children[1].children.map((button) => button.textContent),
+    ["Verify", "Repair"],
+  );
+
+  // A delayed poll response cannot overwrite a newer control action.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-race", {
+    operation_id: "op-race",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "downloading",
+    allowed_actions: ["pause", "cancel"],
+  });
+  const raceStarted = new Promise((resolve) => {
+    raceGetStarted = resolve;
+  });
+  const pollPromise = harness.pollModelOperations();
+  await raceStarted;
+  await harness.controlModelOperation("op-race", "pause");
+  assert.equal(harness.state.modelManager.operations.get("op-race").state, "paused");
+  releaseRaceGet();
+  await pollPromise;
+  assert.equal(harness.state.modelManager.operations.get("op-race").state, "paused");
+
   process.stdout.write("model manager harness passed\n");
 }
 

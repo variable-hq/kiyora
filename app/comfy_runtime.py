@@ -497,13 +497,24 @@ class RuntimeDetection:
         }
 
 
+def _safe_resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
 def _nearest_existing(path: Path) -> Path | None:
     candidate = path
-    while not candidate.exists():
+    while True:
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            pass
         if candidate == candidate.parent:
             return None
         candidate = candidate.parent
-    return candidate
 
 
 def endpoint_identity(url: str) -> str:
@@ -549,8 +560,11 @@ def _native_absolute(path_value: str | Path) -> Path | None:
 
 
 def _contained(path: Path, root: Path) -> bool:
+    resolved_root = _safe_resolve(root)
+    if resolved_root is None:
+        return False
     try:
-        path.relative_to(root.resolve())
+        path.relative_to(resolved_root)
     except ValueError:
         return False
     return True
@@ -574,7 +588,15 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
             usable=False,
             reason_code="non_native_absolute_path",
         )
-    path = raw.resolve()
+    path = _safe_resolve(raw)
+    if path is None:
+        return FolderCandidate(
+            path=str(raw),
+            exists=False,
+            writable=None,
+            usable=False,
+            reason_code="path_unavailable",
+        )
     if not any(_contained(path, root) for root in authorized_roots):
         return FolderCandidate(
             path=str(path),
@@ -1190,7 +1212,9 @@ class ComfyRuntimeManager:
             for value in roots:
                 path = _native_reported_absolute(value) if isinstance(value, str) else None
                 if path is not None:
-                    valid_roots.append(path.resolve())
+                    resolved = _safe_resolve(path)
+                    if resolved is not None:
+                        valid_roots.append(resolved)
             self.authorized_adopted_roots = tuple(valid_roots)
             if len(valid_roots) == len(roots) and valid_roots:
                 authority = "verified_local"
@@ -1206,19 +1230,27 @@ class ComfyRuntimeManager:
             and self.models_root.is_dir()
             and RuntimeDescriptor(kind="adopted", url=self.url).local_host
         ):
-            configured_root = self.models_root.resolve()
-            for values in folders.values():
-                if any(
-                    (path := _native_reported_absolute(value)) is not None
-                    and (
-                        path.resolve() == configured_root
-                        or configured_root in path.resolve().parents
-                    )
-                    for value in values
-                ):
-                    self.authorized_adopted_roots = (configured_root,)
-                    authority = "verified_local"
-                    break
+            configured_root = _safe_resolve(self.models_root)
+            if configured_root is not None:
+                for values in folders.values():
+                    matched = False
+                    for value in values:
+                        path = _native_reported_absolute(value)
+                        if path is None:
+                            continue
+                        resolved = _safe_resolve(path)
+                        if resolved is None:
+                            continue
+                        if (
+                            resolved == configured_root
+                            or configured_root in resolved.parents
+                        ):
+                            matched = True
+                            break
+                    if matched:
+                        self.authorized_adopted_roots = (configured_root,)
+                        authority = "verified_local"
+                        break
 
         return RuntimeDetection(
             kind=kind,

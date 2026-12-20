@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import errno
 import json
+import os
 import py_compile
 import sys
 import threading
@@ -1164,6 +1165,46 @@ async def test_detect_authorizes_configured_local_models_root_for_reported_folde
     )
     assert resolution.installable is True
     assert resolution.reason_code == "ready"
+
+
+@pytest.mark.asyncio
+async def test_detect_skips_stale_reported_symlink_loop_and_keeps_valid_folder(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    stale = tmp_path / "stale-extra"
+    os.symlink(stale, stale)
+    manager = manager_for(tmp_path, monkeypatch, models_root=models)
+
+    async def http_json(path):
+        if path == "/system_stats":
+            return {"system": {"comfyui_version": "external"}}
+        return {
+            "folder_paths": {
+                "extra": [[str(stale)]],
+                "checkpoints": [[str(checkpoints)]],
+            }
+        }
+
+    monkeypatch.setattr(manager, "_http_json", http_json)
+
+    detection = await manager.detect()
+
+    assert detection.kind == "adopted"
+    assert detection.filesystem_authority == "verified_local"
+    assert manager.authorized_adopted_roots == (models.resolve(),)
+    resolution = resolve_model_folder(
+        detection.descriptor(manager),
+        "checkpoints",
+        reported_folders={
+            "checkpoints": [stale, checkpoints],
+        },
+    )
+    assert resolution.installable is True
+    assert resolution.selected_path == str(checkpoints.resolve())
 
 
 @pytest.mark.asyncio

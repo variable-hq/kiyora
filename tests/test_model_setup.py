@@ -957,6 +957,172 @@ async def test_maintenance_uses_exact_variant_without_generation_fallback(
 
 
 @pytest.mark.asyncio
+async def test_standalone_install_rejects_fallback_substitution(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    coordinator, _ = _coordinator(tmp_path, monkeypatch)
+    primary = dataclasses.replace(
+        coordinator.catalog.bundles[0].variants[0],
+        fallback_variant_ids=("starter-small",),
+    )
+    small = _variant("starter-small")
+    coordinator.catalog = Catalog(
+        schema_version=1,
+        generated_at="2026-01-01T00:00:00Z",
+        bundles=(
+            Bundle(
+                id="starter",
+                name="Starter",
+                kind="image",
+                default=True,
+                description="Starter models",
+                variants=(primary, small),
+            ),
+        ),
+    )
+    coordinator.downloads.catalog = coordinator.catalog
+    monkeypatch.setattr(
+        coordinator,
+        "_fit",
+        lambda facts, variant: {
+            "verdict": "recommended",
+            "selected_variant_id": "starter-small",
+            "fallback_variant_ids": ["starter-small"],
+            "reasons": [],
+            "metrics": {},
+            "evaluated_variant_id": variant.id,
+        },
+    )
+
+    with pytest.raises(SetupModelError) as exc:
+        await coordinator.operation(
+            "install",
+            "starter",
+            "starter-image",
+        )
+
+    assert exc.value.code == "SETUP_REVIEW_REQUIRED"
+    assert "starter-small" in exc.value.message
+    assert coordinator.downloads._operations == {}
+
+    preview = await coordinator.preview(variant_ids=["starter-image"])
+    assert preview["requested"][0]["variant_id"] == "starter-small"
+
+
+@pytest.mark.asyncio
+async def test_catalog_reports_partially_installed_variants(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    coordinator, runtime = _coordinator(tmp_path, monkeypatch)
+    variant = coordinator.catalog.bundles[0].variants[0]
+    second = dataclasses.replace(
+        variant.artifacts[0],
+        id="starter-image-vae",
+        role="vae",
+        destination="vae/starter-image-vae.safetensors",
+    )
+    variant = dataclasses.replace(
+        variant,
+        artifacts=(variant.artifacts[0], second),
+        source_bytes_total=20,
+        disk_bytes_total=20,
+    )
+    coordinator.catalog = Catalog(
+        schema_version=1,
+        generated_at="2026-01-01T00:00:00Z",
+        bundles=(
+            Bundle(
+                id="starter",
+                name="Starter",
+                kind="image",
+                default=True,
+                description="Starter models",
+                variants=(variant,),
+            ),
+        ),
+    )
+    coordinator.downloads.catalog = coordinator.catalog
+    checkpoints = runtime.models_root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "starter-image.safetensors").write_bytes(b"present")
+
+    plan = await coordinator.plan()
+
+    listed = plan["variants"][0]
+    assert listed["installed"] is False
+    assert listed["partially_installed"] is True
+
+
+@pytest.mark.asyncio
+async def test_repair_fit_uses_adopted_destination_facts(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    authorized = tmp_path / "external-models"
+    checkpoints = authorized / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    runtime = FakeRuntime(
+        tmp_path,
+        installed=True,
+        reachable=True,
+        kind="adopted",
+        filesystem_authority="verified_local",
+        model_folders={"checkpoints": [str(checkpoints)]},
+    )
+    runtime.authorized_adopted_roots = (authorized,)
+    seen_roots = []
+
+    def probe(**kwargs):
+        seen_roots.append(Path(kwargs["models_root"]))
+        return {
+            **_hardware(**kwargs),
+            "models_root": str(kwargs["models_root"]),
+        }
+
+    coordinator = ModelSetupCoordinator(
+        catalog=_catalog(),
+        runtime_manager=runtime,
+        transfer=FakeTransfer(),
+        hardware_probe=probe,
+    )
+    coordinator.downloads.capacity_probe = (
+        lambda path, required: CapacityStatus(required + 100, True)
+    )
+    monkeypatch.setattr(coordinator, "_schedule", lambda operation_id: None)
+    monkeypatch.setattr(
+        coordinator,
+        "_fit",
+        lambda facts, variant: {
+            "verdict": (
+                "recommended"
+                if Path(facts.get("models_root") or "") == checkpoints
+                else "unsupported"
+            ),
+            "selected_variant_id": variant.id,
+            "fallback_variant_ids": [],
+            "reasons": [],
+            "metrics": {},
+            "evaluated_variant_id": variant.id,
+        },
+    )
+
+    operation = await coordinator.operation(
+        "repair",
+        "starter",
+        "starter-image",
+    )
+
+    assert operation["variant_id"] == "starter-image"
+    assert operation["maintenance"] is True
+    assert checkpoints in seen_roots
+
+
+@pytest.mark.asyncio
 async def test_standalone_install_still_requires_fit_or_explicit_override(
     temp_db_for_api,
     tmp_path,
