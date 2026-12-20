@@ -173,6 +173,11 @@ to the owner; say so instead of trying to escape the mount.
   `kiyora_studio_lock`, `kiyora_studio_generate_item`, `kiyora_studio_accept` and the
   read tools). Use them only when asked to make something; paid profiles are refused
   and the queue is capped.
+- Model onboarding uses the read-only typed tools `kiyora_models_status`,
+  `kiyora_model_requirements`, `kiyora_find_model_file` and
+  `kiyora_reload_profiles`. Use them to answer missing-model questions and
+  reload profiles instead of shell commands; never download weights or run
+  `mv`/`ln`/`curl` for model files.
 - Prefer changing code/config over one-off manual commands, and keep changes
   consistent with the existing style.
 - In the clone, run the host venv:

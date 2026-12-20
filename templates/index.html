@@ -112,7 +112,7 @@
           <span class="lbl">Profile</span>
           <select id="profile"></select>
         </label>
-        <p class="note warn hidden" id="profile-warnings"></p>
+        <div class="note warn hidden" id="profile-warnings" role="status"></div>
         <p class="note hidden" id="profile-notes">
           <span id="profile-description"></span>
           <span id="profile-tip"></span>
@@ -1020,6 +1020,81 @@
         <section class="settings-panel hidden" id="settings-panel-models" role="tabpanel"
                  aria-labelledby="settings-tab-models" data-settings-panel="models">
         <h3>Models</h3>
+        <section class="custom-models-card" id="custom-models-card"
+                 aria-labelledby="custom-models-title">
+          <div class="custom-models-head">
+            <div>
+              <h4 class="custom-models-title" id="custom-models-title">Custom models</h4>
+              <p class="tiny muted">
+                Add your own model files to the resolved folder, then reload
+                profiles. Kiyora reads the folder only; it never downloads or
+                moves files here.
+              </p>
+            </div>
+            <button class="ghost small" id="btn-custom-models-refresh" type="button">
+              Refresh inventory
+            </button>
+          </div>
+          <div class="custom-models-root-row">
+            <div class="custom-models-root-main">
+              <span class="micro">Resolved models root</span>
+              <code class="custom-models-path" id="custom-models-root">Loading…</code>
+            </div>
+            <span class="custom-models-badge" id="custom-models-root-state"></span>
+          </div>
+          <p class="tiny muted" id="custom-models-root-meta"></p>
+          <div class="row wrap custom-models-actions">
+            <button class="ghost small" id="btn-custom-models-copy" type="button">
+              Copy path
+            </button>
+            <button class="ghost small" id="btn-custom-models-open" type="button">
+              Open folder
+            </button>
+            <button class="ghost small" id="btn-custom-models-reload" type="button">
+              Reload profiles
+            </button>
+            <button class="ghost small" id="btn-custom-models-guide" type="button">
+              Read model guide
+            </button>
+            <button class="ghost small" id="btn-custom-models-import" type="button">
+              Review workflow import
+            </button>
+          </div>
+          <p class="tiny muted custom-models-help">
+            Put each file in the matching subfolder with the exact filename the
+            profile requires. Keep weights on native ext4 storage (never
+            <code>/mnt/c</code>, <code>/mnt/d</code> or <code>/mnt/e</code>,
+            which are about 100× slower); symlinks into the models root are fine.
+            Reload profiles after adding or removing files.
+          </p>
+          <div class="custom-models-status tiny" id="custom-models-status"
+               role="status" aria-live="polite"></div>
+          <div class="field-error hidden" id="custom-models-error" role="alert"></div>
+          <div class="custom-models-section">
+            <h5>Folders</h5>
+            <div class="custom-models-folders" id="custom-models-folders"></div>
+          </div>
+          <div class="custom-models-section hidden" id="custom-models-warnings-wrap">
+            <h5>Warnings</h5>
+            <div class="custom-models-warnings" id="custom-models-warnings"></div>
+          </div>
+          <div class="custom-models-section hidden" id="custom-models-missing-wrap">
+            <h5>Missing for profiles</h5>
+            <div class="custom-models-missing" id="custom-models-missing"></div>
+          </div>
+          <div class="custom-models-section">
+            <h5>Model files <span class="tiny muted" id="custom-models-inventory-summary"></span></h5>
+            <div class="custom-models-inventory" id="custom-models-inventory"></div>
+          </div>
+          <div class="custom-models-section hidden" id="custom-models-near-misses-wrap">
+            <h5>Near misses</h5>
+            <div class="custom-models-near-misses" id="custom-models-near-misses"></div>
+          </div>
+          <div class="custom-models-section hidden" id="custom-models-operations-wrap">
+            <h5>Recent model operations</h5>
+            <div class="custom-models-operations" id="custom-models-operations"></div>
+          </div>
+        </section>
         <div class="model-manager" id="model-manager">
           <div class="model-manager-head">
             <div>

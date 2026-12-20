@@ -9,11 +9,13 @@ actions (delete, stop, restart, settings, uploads) are deliberately absent.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import inspect
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import PurePosixPath
 from typing import Any
 
 import httpx
@@ -56,6 +58,8 @@ class Settings:
     source: str = "mcp"
     # Prefix for output URLs in results; None follows `url`, "" keeps them relative.
     link_base: str | None = None
+    # Per-client observation memory (shared across Kira turns via dataclasses.replace).
+    observations: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 def slim_job(job: dict[str, Any], base_url: str = "") -> dict[str, Any]:
@@ -440,6 +444,376 @@ async def kiyora_list_profiles(
     if not include_unavailable:
         profiles = [p for p in profiles if p["available"]]
     return {"profiles": profiles}
+
+
+def _normalize_model_path(value: str) -> str:
+    text = value.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def _validate_model_filename(value: str) -> str:
+    normalized = _normalize_model_path(value)
+    parts = normalized.split("/")
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
+        raise AgentToolError("filename must be a plain relative filename.")
+    return normalized
+
+
+def _availability_from_inventory(inventory: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    snapshot: dict[str, dict[str, Any]] = {}
+    for item in inventory.get("profiles") or []:
+        if not isinstance(item, dict):
+            continue
+        profile_id = str(item.get("id") or "")
+        if not profile_id:
+            continue
+        snapshot[profile_id] = {
+            "name": item.get("name"),
+            "available": bool(item.get("available")),
+        }
+    return snapshot
+
+
+def _observe_availability(api: AgentAPI, inventory: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    snapshot = _availability_from_inventory(inventory)
+    api.settings.observations["profile_availability"] = snapshot
+    return snapshot
+
+
+async def _fetch_inventory(api: AgentAPI, *, observe: bool = True) -> dict[str, Any]:
+    data = await api.call("GET", "/api/models/inventory")
+    if observe:
+        _observe_availability(api, data)
+    return data
+
+
+@_tool()
+async def kiyora_models_status(api: AgentAPI) -> dict[str, Any]:
+    """Show the configured models folder, reported folders, missing profile models, warnings, bounded inventory and recent failed model operations. Read-only."""
+    data = await _fetch_inventory(api)
+    root = data.get("models_root") or {}
+    folders = data.get("folders") or []
+    profiles = data.get("profiles") or []
+    files = data.get("files") or []
+    near_misses = data.get("near_misses") or []
+    warnings = data.get("warnings") or []
+    operations = data.get("operations") or []
+    limits = data.get("limits") or {}
+    shown_files = files[:100]
+    shown_near_misses = near_misses[:20]
+    shown_warnings = warnings[:50]
+    return {
+        "models_root": {
+            key: root.get(key) for key in ("path", "exists", "writable", "source")
+        },
+        "folders": [
+            {
+                key: folder.get(key)
+                for key in (
+                    "name",
+                    "path",
+                    "sources",
+                    "authority",
+                    "exists",
+                    "writable",
+                    "file_count",
+                    "truncated",
+                )
+            }
+            for folder in folders[:32]
+        ],
+        "missing_profiles": [
+            {
+                "profile_id": profile.get("id"),
+                "paths": list(profile.get("missing_models") or []),
+            }
+            for profile in profiles
+            if profile.get("missing_models")
+        ],
+        "warnings": [
+            {key: warning.get(key) for key in ("code", "message", "path")}
+            for warning in shown_warnings
+        ],
+        "inventory": {
+            "file_count": len(files),
+            "files": [
+                {
+                    key: item.get(key)
+                    for key in (
+                        "relative_path",
+                        "size_bytes",
+                        "referenced_by",
+                        "orphan",
+                        "partial",
+                        "broken_symlink",
+                    )
+                }
+                for item in shown_files
+            ],
+            "near_misses": [dict(item) for item in shown_near_misses],
+            "truncated": bool(limits.get("truncated"))
+            or len(files) > len(shown_files)
+            or len(near_misses) > len(shown_near_misses)
+            or len(warnings) > len(shown_warnings),
+        },
+        "operations": [
+            {
+                key: operation.get(key)
+                for key in (
+                    "operation_id",
+                    "kind",
+                    "variant_id",
+                    "state",
+                    "action",
+                    "error_code",
+                    "error_message",
+                )
+            }
+            for operation in operations[:10]
+        ],
+    }
+
+
+@_tool()
+async def kiyora_model_requirements(
+    api: AgentAPI,
+    profile: str | None = None,
+    filename: str | None = None,
+) -> dict[str, Any]:
+    """Report a profile's required and missing model paths, or the profiles that reference a filename. Provide at least one of profile or filename. Read-only."""
+    profile_name = (profile or "").strip() or None
+    filename_value = (filename or "").strip() or None
+    if profile_name is None and filename_value is None:
+        raise AgentToolError("Provide profile or filename.")
+    if filename_value is not None:
+        filename_value = _validate_model_filename(filename_value)
+    data = await _fetch_inventory(api)
+    profiles = [
+        item for item in data.get("profiles") or [] if isinstance(item, dict)
+    ]
+    result: dict[str, Any] = {}
+    if profile_name is not None:
+        found = next(
+            (item for item in profiles if item.get("id") == profile_name),
+            None,
+        )
+        if found is None:
+            raise AgentToolError(f"Unknown profile: {profile_name}")
+        result["profile"] = {
+            "id": found.get("id"),
+            "name": found.get("name"),
+            "kind": found.get("kind"),
+            "available": bool(found.get("available")),
+            "requires_models": list(found.get("requires_models") or []),
+            "missing_models": list(found.get("missing_models") or []),
+        }
+        result["requires_models"] = list(found.get("requires_models") or [])
+        result["missing_models"] = list(found.get("missing_models") or [])
+    if filename_value is not None:
+        wanted_name = PurePosixPath(filename_value).name.lower()
+        files = [
+            item
+            for item in data.get("files") or []
+            if isinstance(item, dict)
+            and (
+                _normalize_model_path(str(item.get("relative_path") or ""))
+                == filename_value
+                or str(item.get("name") or "").lower() == wanted_name
+            )
+        ]
+        matching_profiles = []
+        missing_paths: list[str] = []
+        for item in profiles:
+            requires = [
+                str(requirement) for requirement in item.get("requires_models") or []
+            ]
+            hits = [
+                requirement
+                for requirement in requires
+                if _normalize_model_path(requirement) == filename_value
+                or PurePosixPath(_normalize_model_path(requirement)).name.lower()
+                == wanted_name
+            ]
+            if not hits:
+                continue
+            missing = [
+                path for path in item.get("missing_models") or [] if path in hits
+            ]
+            matching_profiles.append({
+                "profile_id": item.get("id"),
+                "name": item.get("name"),
+                "available": bool(item.get("available")),
+                "requires_models": requires,
+                "missing_models": list(item.get("missing_models") or []),
+            })
+            missing_paths.extend(missing)
+        result["filename"] = filename_value
+        result["files"] = [
+            {
+                key: item.get(key)
+                for key in (
+                    "relative_path",
+                    "folder",
+                    "name",
+                    "size_bytes",
+                    "referenced_by",
+                    "orphan",
+                    "partial",
+                    "broken_symlink",
+                )
+            }
+            for item in files[:20]
+        ]
+        result["profiles"] = matching_profiles[:20]
+        result["missing_paths"] = sorted(set(missing_paths))
+    return result
+
+
+@_tool()
+async def kiyora_find_model_file(api: AgentAPI, query: str) -> dict[str, Any]:
+    """Fuzzy-match model files and near-misses by filename or relative path; returns up to 20 candidates with references and a move/rename/symlink suggestion when relevant. Read-only."""
+    text = query.strip()
+    if not text:
+        raise AgentToolError("query must not be empty.")
+    if len(text) > 300:
+        raise AgentToolError("query is too long.")
+    data = await _fetch_inventory(api)
+    files = [item for item in data.get("files") or [] if isinstance(item, dict)]
+    near_misses = [
+        item for item in data.get("near_misses") or [] if isinstance(item, dict)
+    ]
+    suggestions_by_found: dict[str, str] = {}
+    for item in near_misses:
+        found = str(item.get("found") or "")
+        suggestion = str(item.get("suggestion") or "")
+        if found and suggestion and found not in suggestions_by_found:
+            suggestions_by_found[found] = suggestion
+    lowered = text.lower()
+    candidates: list[tuple[float, int, str, dict[str, Any]]] = []
+    for item in files:
+        name = str(item.get("name") or "").lower()
+        relative = str(item.get("relative_path") or "").lower()
+        if not name and not relative:
+            continue
+        ratio = max(
+            difflib.SequenceMatcher(None, lowered, name).ratio(),
+            difflib.SequenceMatcher(None, lowered, relative).ratio(),
+        )
+        if lowered in name or lowered in relative or name in lowered:
+            ratio = max(ratio, 0.9)
+        if ratio < 0.35:
+            continue
+        suggestion = suggestions_by_found.get(str(item.get("relative_path") or ""))
+        if suggestion is None:
+            if item.get("broken_symlink"):
+                suggestion = "Broken symlink; replace or remove it."
+            elif item.get("partial"):
+                suggestion = "Partial download file; do not use it."
+            elif item.get("orphan"):
+                suggestion = (
+                    "Not referenced by a profile; check the expected filename and folder."
+                )
+        candidate = {
+            "kind": "file",
+            "relative_path": item.get("relative_path"),
+            "folder": item.get("folder"),
+            "name": item.get("name"),
+            "size_bytes": item.get("size_bytes"),
+            "referenced_by": list(item.get("referenced_by") or [])[:20],
+            "orphan": bool(item.get("orphan")),
+            "partial": bool(item.get("partial")),
+            "broken_symlink": bool(item.get("broken_symlink")),
+        }
+        if suggestion:
+            candidate["suggestion"] = suggestion
+        candidates.append((ratio, 0, str(item.get("relative_path") or ""), candidate))
+    for item in near_misses:
+        expected = str(item.get("expected") or "")
+        found = str(item.get("found") or "")
+        haystack = f"{expected} {found}".lower()
+        ratio = max(
+            difflib.SequenceMatcher(None, lowered, expected.lower()).ratio(),
+            difflib.SequenceMatcher(None, lowered, found.lower()).ratio(),
+        )
+        if (
+            lowered in haystack
+            or expected.lower() in lowered
+            or found.lower() in lowered
+        ):
+            ratio = max(ratio, 0.9)
+        if ratio < 0.35:
+            continue
+        candidate = {
+            "kind": "near_miss",
+            "relative_path": found,
+            "expected": expected,
+            "found": found,
+            "reason": item.get("reason"),
+            "suggestion": item.get("suggestion"),
+        }
+        match = next(
+            (file for file in files if file.get("relative_path") == found),
+            None,
+        )
+        candidate["referenced_by"] = (
+            list(match.get("referenced_by") or [])[:20] if match else []
+        )
+        candidates.append((ratio, 1, found, candidate))
+    candidates.sort(key=lambda entry: (-entry[0], entry[1], entry[2]))
+    selected = [entry[3] for entry in candidates[:20]]
+    return {
+        "query": text,
+        "candidates": selected,
+        "truncated": len(candidates) > len(selected),
+    }
+
+
+@_tool(writes=True)
+async def kiyora_reload_profiles(api: AgentAPI) -> dict[str, Any]:
+    """Reload workflow profiles and compare model availability with the last observed snapshot; also reports currently available profiles. Only refreshes in-memory profile state; it does not download, move or write model files."""
+    before = await _fetch_inventory(api, observe=False)
+    previous_snapshot = api.settings.observations.get("profile_availability")
+    baseline = (
+        dict(previous_snapshot)
+        if isinstance(previous_snapshot, dict) and previous_snapshot
+        else _availability_from_inventory(before)
+    )
+    await api.call("POST", "/api/profiles/reload")
+    after = await _fetch_inventory(api)
+    after_profiles = [
+        item
+        for item in after.get("profiles") or []
+        if isinstance(item, dict) and item.get("id")
+    ]
+    newly_available = []
+    available_profiles = []
+    remaining_missing = []
+    for item in after_profiles:
+        profile_id = str(item.get("id"))
+        previous = baseline.get(profile_id) or {}
+        if item.get("available"):
+            entry = {"profile_id": profile_id, "name": item.get("name")}
+            available_profiles.append(entry)
+            if not previous.get("available"):
+                newly_available.append(entry)
+        missing = list(item.get("missing_models") or [])
+        if missing:
+            remaining_missing.append({
+                "profile_id": profile_id,
+                "paths": missing,
+            })
+    return {
+        "reloaded": True,
+        "newly_available": newly_available,
+        "available_profiles": available_profiles,
+        "remaining_missing": remaining_missing,
+    }
 
 
 @_tool()

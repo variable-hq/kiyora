@@ -52,6 +52,29 @@ availability, LoRA catalogue and saved recipes. Never recommend a profile whose
 - Keep the user's explicit params unless they conflict with the profile's
   training (e.g. SDXL Fast with 30 steps).
 
+## Missing models and custom files
+
+The `models` block in `catalog.json` / `ui-state.json` is the live read-only
+inventory: configured `KIYORA_MODELS_DIR`, ComfyUI-reported folders (display
+context only), profiles with missing paths, warnings, bounded files/near-misses
+and recent failed model operations.
+
+- Why is a profile unavailable? Use `kiyora_model_requirements(profile=...)` or
+  read the `models.missing` list. Name the exact missing relative paths.
+- Which profiles need this file? Use
+  `kiyora_model_requirements(filename=...)`.
+- Where should a file go? Use `kiyora_find_model_file(query=...)` for matches
+  and near-miss suggestions (wrong folder, case/extension mismatch, similar
+  name). Requirements are matched against `KIYORA_MODELS_DIR` only.
+- After the user adds or removes a file, call `kiyora_reload_profiles()` and
+  report newly available profiles and remaining missing paths.
+- Use `kiyora_models_status()` for the root state, folder authorities,
+  warnings, bounded inventory and recent failed operations.
+
+Never run shell `mv`/`ln`/`curl`, download weights, write profiles or move files
+on the user's behalf. Guide is shell-free; file placement and downloads stay
+with the user, and reported folders are never write targets.
+
 ## Saved recipes
 
 The banner-specified `catalog.json` includes saved recipes (name, profile, presets, LoRAs,

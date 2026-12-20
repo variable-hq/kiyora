@@ -7,6 +7,66 @@ from typing import Any
 
 import httpx
 
+INVENTORY = {
+    "schema_version": 1,
+    "generated_at": "2026-12-21T12:00:00Z",
+    "models_root": {
+        "path": "/mnt/ai/models", "exists": True, "writable": True,
+        "source": "configured",
+    },
+    "folders": [{
+        "name": "checkpoints", "path": "/mnt/ai/models/checkpoints",
+        "sources": ["configured"], "authority": "verified_local",
+        "exists": True, "writable": True, "file_count": 2, "truncated": False,
+    }],
+    "profiles": [
+        {
+            "id": "sdxl_fast", "name": "SDXL (Fast)", "kind": "image",
+            "available": True, "requires_models": ["checkpoints/sdxl_fast.safetensors"],
+            "missing_models": [],
+        },
+        {
+            "id": "sdxl_photo", "name": "SDXL (Juggernaut)", "kind": "image",
+            "available": False, "requires_models": ["checkpoints/juggernaut.safetensors"],
+            "missing_models": ["checkpoints/juggernaut.safetensors"],
+        },
+    ],
+    "files": [
+        {
+            "folder": "checkpoints", "name": "sdxl_fast.safetensors",
+            "relative_path": "checkpoints/sdxl_fast.safetensors",
+            "path": "/mnt/ai/models/checkpoints/sdxl_fast.safetensors",
+            "source": "configured", "size_bytes": 123, "mtime": 1760000000,
+            "referenced_by": ["sdxl_fast"], "orphan": False, "partial": False,
+            "broken_symlink": False,
+        },
+        {
+            "folder": "diffusion_models", "name": "juggernaut.safetensors",
+            "relative_path": "diffusion_models/juggernaut.safetensors",
+            "path": "/mnt/ai/models/diffusion_models/juggernaut.safetensors",
+            "source": "configured", "size_bytes": 234, "mtime": 1760000100,
+            "referenced_by": [], "orphan": True, "partial": False,
+            "broken_symlink": False,
+        },
+    ],
+    "near_misses": [{
+        "expected": "checkpoints/juggernaut.safetensors",
+        "found": "diffusion_models/juggernaut.safetensors",
+        "reason": "wrong_folder",
+        "suggestion": "Move or symlink it to models/checkpoints/juggernaut.safetensors.",
+    }],
+    "warnings": [{
+        "code": "partial_file", "message": "A partial download file is present.",
+        "path": "checkpoints/foo.safetensors.part",
+    }],
+    "operations": [{
+        "operation_id": "op-1", "kind": "model", "variant_id": "starter-image",
+        "state": "failed", "action": "install", "error_code": "DESTINATION_CONFLICT",
+        "error_message": "A different file already exists.",
+    }],
+    "limits": {"max_files": 2000, "max_folders": 32, "truncated": False},
+}
+
 PROFILES = [
     {
         "id": "sdxl_fast", "name": "SDXL (Fast)", "kind": "image", "available": True,
@@ -43,6 +103,8 @@ class FakeKiyora:
         self.queue_unreachable = False
         self.draft_partial = False
         self.read_delay = 0.0
+        self.inventory = INVENTORY
+        self.reload_inventory = None
 
     @property
     def posts(self) -> list[Any]:
@@ -72,10 +134,16 @@ class FakeKiyora:
             })
         if path == "/api/metrics":
             return httpx.Response(200, json=self.queue)
+        if path == "/api/models/inventory":
+            return httpx.Response(200, json=self.inventory)
         if path == "/api/profiles":
             if request.url.params.get("mode") == "paid":
                 return httpx.Response(200, json={"profiles": PROFILES[1:]})
             return httpx.Response(200, json={"profiles": PROFILES[:1]})
+        if path == "/api/profiles/reload" and request.method == "POST":
+            if self.reload_inventory is not None:
+                self.inventory = self.reload_inventory
+            return httpx.Response(200, json={"profiles": PROFILES})
         if path == "/api/jobs" and request.method == "POST":
             return httpx.Response(200, json=job())
         if path in {"/api/jobs/j1", "/api/jobs/j2"}:

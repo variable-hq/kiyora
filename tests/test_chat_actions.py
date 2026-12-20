@@ -260,6 +260,64 @@ def test_studio_tools_refuse_paid_profiles_and_bad_arguments(temp_db_for_api):
     actions.revoke(token)
 
 
+def test_model_tools_work_through_the_chat_action_endpoint(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import app.main as main
+
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "custom_models_inventory.json").read_text()
+    )
+    monkeypatch.setattr(
+        main.model_inventory,
+        "build_inventory",
+        lambda **_kwargs: fixture,
+    )
+
+    async def managed():
+        return False
+
+    async def detect(*, managed_process_owned=False):
+        return SimpleNamespace(
+            reachable=False,
+            model_folders={},
+            filesystem_authority="unknown",
+        )
+
+    async def no_refresh():
+        return None
+
+    monkeypatch.setattr(main.model_setup, "_managed_process_owned", managed)
+    monkeypatch.setattr(main.model_setup.runtime_manager, "detect", detect)
+    monkeypatch.setattr(main.model_setup, "refresh_profile_gate", no_refresh)
+    token = _token()
+    with TestClient(main.app) as client:
+        status = _act(client, token, "kiyora_models_status")
+        requirements = _act(
+            client, token, "kiyora_model_requirements", profile="sdxl_photo",
+        )
+        find = _act(
+            client, token, "kiyora_find_model_file", query="juggernaut",
+        )
+        reloaded = _act(client, token, "kiyora_reload_profiles")
+    assert status.status_code == 200, status.text
+    assert status.json()["missing_profiles"][0]["profile_id"] == "sdxl_photo"
+    assert requirements.status_code == 200, requirements.text
+    assert requirements.json()["missing_models"] == [
+        "checkpoints/juggernaut.safetensors"
+    ]
+    assert find.status_code == 200, find.text
+    assert find.json()["candidates"]
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["reloaded"] is True
+    actions.revoke(token)
+
+
 def test_guide_permissions_and_plugin_cover_every_studio_tool():
     from pathlib import Path
 
