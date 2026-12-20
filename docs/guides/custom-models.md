@@ -18,7 +18,9 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
   recursive scan, and each distinct exact `requires_models` file under the
   configured root is checked directly and prioritized within the inventory cap,
   so a required nested checkpoint stays visible even when loose or duplicate
-  reported files fill the scan limit.
+  reported files fill the scan limit. Configured folders may use intentional
+  symlinks to external ext4 model storage; manifest paths must still be
+  relative and stay within the configured layout.
 - **Reload after changing files.** Add or remove a file, then choose **Reload
   profiles** in the Custom models card or the missing-model warning. Availability
   and the inventory update without restarting Kiyora. `kiyora restart` also
