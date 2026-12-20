@@ -529,6 +529,16 @@ button.chip:hover { filter: brightness(1.15); }
 #profile-notes span:empty { display: none; }
 #profile-notes span:not(:empty) + span:not(:empty) { margin-top: 2px; }
 .field-error { color: var(--danger); font-size: 12px; }
+#model-manager-error {
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  background: var(--danger-tint);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
 .error {
   padding: 8px 10px;
   border-radius: var(--r-sm);

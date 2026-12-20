@@ -1195,6 +1195,31 @@ class ComfyRuntimeManager:
             if len(valid_roots) == len(roots) and valid_roots:
                 authority = "verified_local"
 
+        # A local ComfyUI that reports folders inside Kiyora's explicitly
+        # configured models directory is using the directory Kiyora manages.
+        # Authorize that root so verify/install/repair can target it without
+        # requiring a separate adoption state file.
+        if (
+            kind == "adopted"
+            and authority != "verified_local"
+            and reachable
+            and self.models_root.is_dir()
+            and RuntimeDescriptor(kind="adopted", url=self.url).local_host
+        ):
+            configured_root = self.models_root.resolve()
+            for values in folders.values():
+                if any(
+                    (path := _native_reported_absolute(value)) is not None
+                    and (
+                        path.resolve() == configured_root
+                        or configured_root in path.resolve().parents
+                    )
+                    for value in values
+                ):
+                    self.authorized_adopted_roots = (configured_root,)
+                    authority = "verified_local"
+                    break
+
         return RuntimeDetection(
             kind=kind,
             reachable=reachable,

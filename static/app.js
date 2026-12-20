@@ -178,7 +178,7 @@ async function restoreModelOperation(entry) {
       return operation;
     } catch (error) {
       if (
-        !error.message.includes("OPERATION_NOT_FOUND")
+        !apiErrorCode(error, "OPERATION_NOT_FOUND")
         || kind === routes[routes.length - 1]
       ) {
         throw error;
@@ -580,7 +580,7 @@ async function loadModels() {
           state.modelManager.rememberedOperations.add(operationId);
           profilesChanged = operation.state === "ready" || profilesChanged;
         } catch (error) {
-          if (error.message.includes("OPERATION_NOT_FOUND")) {
+          if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
             state.modelManager.operations.delete(operationId);
             state.modelManager.rememberedOperations.delete(operationId);
           } else {
@@ -667,7 +667,7 @@ async function confirmModelSetup() {
       llmPartial ? "warn" : "ok",
     );
   } catch (error) {
-    if (error.message.includes("SETUP_PREVIEW_CHANGED")) {
+    if (apiErrorCode(error, "SETUP_PREVIEW_CHANGED")) {
       state.modelManager.preview = null;
       updateModelConfirm();
       modelError("The model plan changed. Review and confirm it again.");
@@ -1023,7 +1023,7 @@ async function refreshModelOperation(operationId) {
     renderModelOperations();
     if (operation.state === "ready") await loadProfiles();
   } catch (error) {
-    if (error.message.includes("OPERATION_NOT_FOUND")) {
+    if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
       saveModelOperationIds();
@@ -1051,7 +1051,7 @@ async function controlModelOperation(operationId, action) {
     renderModelOperations();
     if (operation.state === "ready") await loadProfiles();
   } catch (error) {
-    if (error.message.includes("OPERATION_NOT_FOUND")) {
+    if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
       saveModelOperationIds();
@@ -1206,6 +1206,32 @@ function adoptJobMode(job) {
     .catch((error) => console.warn("mode switch failed", error));
 }
 
+function apiErrorDetail(data) {
+  if (typeof data === "string") return { message: data, code: "" };
+  const detail = data && data.detail;
+  if (typeof detail === "string") return { message: detail, code: "" };
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const message = typeof detail.message === "string" ? detail.message : "";
+    const code = typeof detail.code === "string" ? detail.code : "";
+    return { message: message || JSON.stringify(detail), code };
+  }
+  if (
+    data
+    && typeof data === "object"
+    && typeof data.message === "string"
+  ) {
+    return {
+      message: data.message,
+      code: typeof data.code === "string" ? data.code : "",
+    };
+  }
+  return { message: JSON.stringify(detail || data), code: "" };
+}
+
+function apiErrorCode(error, code) {
+  return error?.code === code || (error?.message || "").includes(code);
+}
+
 async function api(path, opts = {}) {
   const headers = new Headers(opts.headers || {});
   if (state.token) headers.set("X-API-Token", state.token);
@@ -1220,14 +1246,10 @@ async function api(path, opts = {}) {
   if (type.includes("application/json")) data = await response.json();
   else data = await response.text();
   if (!response.ok) {
-    const detail = data && data.detail;
-    const message = typeof data === "string"
-      ? data
-      : typeof detail === "string"
-        ? detail
-        : JSON.stringify(detail || data);
+    const { message, code } = apiErrorDetail(data);
     const error = new Error(message);
     error.status = response.status;
+    error.code = code;
     error.data = data;
     throw error;
   }

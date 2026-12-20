@@ -207,6 +207,18 @@ const fetch = async (url, options = {}) => {
       }],
     });
   }
+  if (url === "/api/models/operations") {
+    const body = JSON.parse(options.body);
+    if (body.variant_id === "starter-heavy" && body.action === "verify") {
+      return jsonResponse({
+        detail: {
+          code: "FOLDER_FILESYSTEM_AUTHORITY_UNKNOWN",
+          message: "The selected ComfyUI model folder is not safely writable.",
+        },
+      }, 409);
+    }
+    throw new Error(`unexpected model operation ${options.body}`);
+  }
   if (url === "/api/models/operations/op-1/pause") {
     return jsonResponse({
       operation_id: "op-1",
@@ -319,7 +331,7 @@ vm.runInContext(
   fs.readFileSync(appPath, "utf8")
     + "\nglobalThis.modelManagerHarness = "
     + "{state, loadModels, reviewModelSetup, confirmModelSetup, "
-    + "controlModelOperation, renderModelOperations};",
+    + "controlModelOperation, renderModelOperations, createModelOperation};",
   context,
   { filename: appPath },
 );
@@ -441,6 +453,18 @@ async function main() {
   assert.match(
     bySelector("#model-manager-error").textContent,
     /Review and confirm/,
+  );
+  await harness.createModelOperation(
+    { bundle_id: "starter", variant_id: "starter-heavy" },
+    "verify",
+  );
+  assert.equal(
+    bySelector("#model-manager-error").textContent,
+    "The selected ComfyUI model folder is not safely writable.",
+  );
+  assert.doesNotMatch(
+    bySelector("#model-manager-error").textContent,
+    /FOLDER_|\{/,
   );
   assert.equal(posted.length, 2);
   harness.state.modelManager.operations.set(

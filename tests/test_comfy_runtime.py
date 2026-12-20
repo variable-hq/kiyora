@@ -1136,6 +1136,37 @@ async def test_detect_and_adopt_external_runtime_without_claiming_it(
 
 
 @pytest.mark.asyncio
+async def test_detect_authorizes_configured_local_models_root_for_reported_folders(
+    tmp_path,
+    monkeypatch,
+):
+    models = tmp_path / "models"
+    checkpoints = models / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    manager = manager_for(tmp_path, monkeypatch, models_root=models)
+
+    async def http_json(path):
+        if path == "/system_stats":
+            return {"system": {"comfyui_version": "external"}}
+        return {"folder_paths": {"checkpoints": [[str(checkpoints)], False]}}
+
+    monkeypatch.setattr(manager, "_http_json", http_json)
+
+    detection = await manager.detect()
+
+    assert detection.kind == "adopted"
+    assert detection.filesystem_authority == "verified_local"
+    assert manager.authorized_adopted_roots == (models.resolve(),)
+    resolution = resolve_model_folder(
+        detection.descriptor(manager),
+        "checkpoints",
+        reported_folders=detection.model_folders,
+    )
+    assert resolution.installable is True
+    assert resolution.reason_code == "ready"
+
+
+@pytest.mark.asyncio
 async def test_detect_does_not_claim_managed_install_for_unowned_endpoint(
     tmp_path,
     monkeypatch,
