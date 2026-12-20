@@ -761,20 +761,25 @@ def build_inventory(
 
     # Exact manifest requirements under the configured root are always visible
     # even if bounded traversal could not reach them (deep nesting, symlink
-    # loop or a tight cap). When discovery filled the cap, distinct configured
-    # requirement files replace reported, duplicate or unreferenced entries so
-    # they stay prioritized within the cap.
-    resolved_root = _safe_resolve(root)
+    # loop or a tight cap). Operator-configured folders may intentionally
+    # symlink to external model storage, so the manifest path is validated
+    # lexically rather than resolving inside the configured root. When
+    # discovery filled the cap, distinct configured requirement files replace
+    # reported, duplicate or unreferenced entries so they stay prioritized
+    # within the cap.
     configured_requirement_paths: set[str] = set()
     requirement_targets: dict[str, tuple[Path, os.stat_result]] = {}
     for requirement in sorted(referenced_by):
         if not requirement:
             continue
+        requirement_path = PurePosixPath(requirement)
+        if (
+            requirement_path.is_absolute()
+            or not requirement_path.parts
+            or ".." in requirement_path.parts
+        ):
+            continue
         candidate = root / requirement
-        if resolved_root is not None:
-            resolved_candidate = _safe_resolve(candidate)
-            if resolved_candidate is None or not _contained(resolved_candidate, resolved_root):
-                continue
         target = _safe_stat(candidate)
         if target is None or not stat.S_ISREG(target.st_mode):
             continue

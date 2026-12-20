@@ -798,3 +798,59 @@ def test_inventory_counts_files_per_physical_folder_not_folder_name(tmp_path):
     }
     assert by_path[str(configured)]["file_count"] == 1
     assert by_path[str(adopted)]["file_count"] == 1
+
+
+def test_inventory_prioritizes_required_models_behind_configured_symlinks(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "loose.safetensors").write_bytes(b"loose")
+
+    vendor_storage = tmp_path / "vendor_storage"
+    nested = vendor_storage / "v1"
+    nested.mkdir(parents=True)
+    (nested / "required.safetensors").write_bytes(b"required")
+    (checkpoints / "vendor").symlink_to(vendor_storage, target_is_directory=True)
+
+    profiles = [
+        _profile("vendor", ["checkpoints/vendor/v1/required.safetensors"]),
+    ]
+    inventory = model_inventory.build_inventory(
+        profiles=profiles,
+        models_root=root,
+        max_files=1,
+    )
+    assert [item["relative_path"] for item in inventory["files"]] == [
+        "checkpoints/vendor/v1/required.safetensors"
+    ]
+    required = inventory["files"][0]
+    assert required["source"] == "configured"
+    assert required["referenced_by"] == ["vendor"]
+    assert inventory["profiles"][0]["available"] is True
+    assert inventory["limits"]["truncated"] is True
+    folder = next(item for item in inventory["folders"] if item["path"] == str(checkpoints))
+    assert folder["file_count"] == 1
+
+
+def test_inventory_exact_requirements_reject_paths_outside_configured_layout(tmp_path):
+    root = tmp_path / "models"
+    checkpoints = root / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (tmp_path / "outside.safetensors").write_bytes(b"outside")
+    (checkpoints / "loose.safetensors").write_bytes(b"loose")
+
+    profiles = [
+        _profile(
+            "outside",
+            ["../outside.safetensors", str(tmp_path / "outside.safetensors")],
+        )
+    ]
+    inventory = model_inventory.build_inventory(
+        profiles=profiles,
+        models_root=root,
+        max_files=1,
+    )
+    assert [item["relative_path"] for item in inventory["files"]] == [
+        "checkpoints/loose.safetensors"
+    ]
+    assert all("outside" not in item["path"] for item in inventory["files"])
