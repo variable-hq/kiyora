@@ -1532,6 +1532,7 @@ function renderCustomModelsFolders(inventory) {
       details.push("sources: " + folder.sources.join(", "));
     }
     if (folder.exists === false) details.push("missing");
+    else if (folder.exists === null || folder.exists === undefined) details.push("status unknown");
     if (folder.writable === false) details.push("not writable");
     if (folder.file_count !== undefined && folder.file_count !== null) {
       const count = Number(folder.file_count) || 0;
@@ -2418,6 +2419,12 @@ function appendProfileOptions(select, profiles, { withTier = true, hideT2V = tru
   }
 }
 
+function profileDraftSignature(profile) {
+  if (!profile) return "";
+  const { available, missing_models, ...rest } = profile;
+  return JSON.stringify(rest);
+}
+
 async function loadProfiles() {
   // Fetch both scopes so the unified profile picker can show local models
   // first and the paid sections beneath them.
@@ -2434,9 +2441,11 @@ async function loadProfiles() {
     if (!merged.has(profile.id)) merged.set(profile.id, profile);
   }
   state.allProfiles = Array.from(merged.values());
-  state.profiles = state.allProfiles;
+  const previousProfiles = state.profiles || [];
   const select = $("#profile");
   const previous = (select.value || localStorage.getItem(PROFILE_STORAGE) || "").trim();
+  const previousProfile = previousProfiles.find((profile) => profile.id === previous) || null;
+  state.profiles = state.allProfiles;
   const explicitMode = Boolean(state.explicitMode);
   select.innerHTML = "";
   $("#btn-generate").disabled = false;
@@ -2471,12 +2480,25 @@ async function loadProfiles() {
   }
   select.value = preferred ? preferred.id : state.profiles[0].id;
   localStorage.setItem(PROFILE_STORAGE, select.value);
-  updateProfileMode(selectedProfile(), { persist: true });
+  const selected = selectedProfile();
+  const draftUnchanged = Boolean(
+    previousProfile
+    && previousProfile.id === selected?.id
+    && profileDraftSignature(previousProfile) === profileDraftSignature(selected)
+  );
+  updateProfileMode(selected, { persist: true });
   if (state.activeRecipeId && activeRecipe()?.profile !== select.value) {
     state.activeRecipeId = null;
     renderRecipes();
   }
-  renderProfileFields();
+  if (draftUnchanged) {
+    renderProfileHint(selected);
+    renderProfileWarnings(selected);
+    if (selected?.supports_loras) loadLoras();
+    updateComposerHint();
+  } else {
+    renderProfileFields();
+  }
   populateTelegramProfiles();
 }
 
@@ -2496,6 +2518,29 @@ function renderProfileHint(profile) {
   }
   hint.replaceChildren(...chips);
   hint.title = profile.description || "";
+}
+
+function renderProfileWarnings(profile) {
+  const warningsEl = $("#profile-warnings");
+  const missingModels = !profile.available && Array.isArray(profile.missing_models)
+    ? profile.missing_models.filter(Boolean)
+    : [];
+  const warnings = [];
+  if (!profile.available && !missingModels.length) warnings.push("Missing models: ");
+  if (profile.requires_input && !state.uploads.length) {
+    warnings.push(
+      Number(profile.max_inputs) > 1
+        ? `This profile needs 1–${profile.max_inputs} image references.`
+        : "This profile needs an image input.",
+    );
+  }
+  if (!warningsEl) return;
+  if (missingModels.length) {
+    renderMissingModelWarning(warningsEl, profile, missingModels, warnings);
+  } else {
+    warningsEl.textContent = warnings.join(" ");
+    warningsEl.classList.toggle("hidden", !warnings.length);
+  }
 }
 
 function renderProfileFields() {
@@ -2526,28 +2571,8 @@ function renderProfileFields() {
   }
 
   renderProfileHint(profile);
-  const warningsEl = $("#profile-warnings");
+  renderProfileWarnings(profile);
   const notes = $("#profile-notes");
-  const missingModels = !profile.available && Array.isArray(profile.missing_models)
-    ? profile.missing_models.filter(Boolean)
-    : [];
-  const warnings = [];
-  if (!profile.available && !missingModels.length) warnings.push("Missing models: ");
-  if (profile.requires_input && !state.uploads.length) {
-    warnings.push(
-      Number(profile.max_inputs) > 1
-        ? `This profile needs 1–${profile.max_inputs} image references.`
-        : "This profile needs an image input.",
-    );
-  }
-  if (warningsEl) {
-    if (missingModels.length) {
-      renderMissingModelWarning(warningsEl, profile, missingModels, warnings);
-    } else {
-      warningsEl.textContent = warnings.join(" ");
-      warningsEl.classList.toggle("hidden", !warnings.length);
-    }
-  }
   const description = (profile.description || "").trim();
   const helper = (profile.notes || "").trim();
   const descriptionEl = $("#profile-description");

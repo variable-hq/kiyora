@@ -14,15 +14,19 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
 
 - **Matching subfolders and exact filenames.** `checkpoints/foo.safetensors`
   means the file must be at `<KIYORA_MODELS_DIR>/checkpoints/foo.safetensors`.
-  Folder and filename case matter.
+  Folder and filename case matter. Nested subfolders are discovered by a bounded
+  recursive scan, and every exact `requires_models` path is checked directly, so
+  a nested checkpoint is still found and listed when the scan is capped.
 - **Reload after changing files.** Add or remove a file, then choose **Reload
   profiles** in the Custom models card or the missing-model warning. Availability
   and the inventory update without restarting Kiyora. `kiyora restart` also
   reloads them.
 - **Read-only inventory.** The card shows folders reported by ComfyUI for
-  context; a folder marked `reported · unverified` is never a write target.
-  Warnings such as `.part` files, broken symlinks or a slow `/mnt/c` mount are
-  informational.
+  context; a folder marked `reported · unverified` is shown by path only (status
+  unknown, not scanned) and is never a write target. Reported folders are only
+  inspected when their resolved path is inside an authorized local models root.
+  Warnings such as `.part` files, broken symlinks, search truncation or a slow
+  `/mnt/c` mount are informational.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The
@@ -53,7 +57,8 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
    profile becomes available.
 
 The inventory and warning also refresh when you reopen **Settings → Models** or
-return focus to the Kiyora window.
+return focus to the Kiyora window, without resetting an unchanged Create draft
+(manual size, presets or selected LoRAs).
 
 ## Path 2 — add a custom profile
 
@@ -143,4 +148,6 @@ Kira chat, profiles or workflow files.
   [operations.md](operations.md)).
 - **Need Kira's help:** choose **Ask Kira** beside a warning, missing profile or
   failed operation. Kira can read the live model inventory through her typed
-  tools but will not download or move files.
+  tools but will not download or move files. Reloading through
+  `kiyora_reload_profiles` compares against the last observed availability
+  snapshot and also reports which profiles are currently available.

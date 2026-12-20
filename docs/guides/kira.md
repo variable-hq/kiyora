@@ -82,7 +82,9 @@ Model onboarding is read-only and uses `kiyora_models_status`,
 `kiyora_reload_profiles`. They report the configured models root, reported
 folders, missing profile paths, near-misses and reload results; they never
 download weights, move or link files, write profiles or accept arbitrary paths.
-`kiyora_reload_profiles` is marked as a write so MCP read-only mode hides it.
+`kiyora_reload_profiles` compares against the last observed availability
+snapshot, reports currently available profiles, and is marked as a write so MCP
+read-only mode hides it.
 
 `kiyora ask` uses the same Guide agent and is therefore UI-only; `kiyora ask --admin`
 is the terminal path that can read the repo.

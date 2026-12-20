@@ -1048,6 +1048,14 @@ def test_outputs_gallery_lists_files_and_threads_the_token(temp_db_for_api, monk
     assert 'href="/?job=gallery1&amp;token=secret"' in token_page.text
 
 
+def test_folder_opener_uses_macos_open(monkeypatch):
+    import app.main as main
+
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    monkeypatch.setattr(main.shutil, "which", lambda _name: None)
+    assert main._folder_opener("/tmp/models") == ["/usr/bin/open", "/tmp/models"]
+
+
 def test_output_folder_open_uses_the_folder_opener(temp_db_for_api, monkeypatch):
     import app.main as main
     from app import config

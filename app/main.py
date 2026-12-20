@@ -1285,7 +1285,7 @@ async def lifespan(app: FastAPI):
     )
     if backfilled:
         log.info("job_modes_backfilled count=%s", backfilled)
-    _write_chat_catalog()
+    await asyncio.to_thread(_write_chat_catalog)
     await _refresh_assistant_runtime_binding(preserve_binding=False)
     await manager.start()
     telegram_task = None
@@ -3206,7 +3206,7 @@ def _assistant_browser_state(ui: dict | None) -> dict:
 
 
 async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
-    _write_chat_catalog()
+    await asyncio.to_thread(_write_chat_catalog)
     stack_state = await stack_manager.all_status()
     profiles = [
         {
@@ -3696,7 +3696,7 @@ async def reload_profiles(mode: str | None = None):
                 code=exc.code,
                 message=exc.message[:300],
             )
-    _write_chat_catalog()
+    await asyncio.to_thread(_write_chat_catalog)
     return {"profiles": _profiles_public(mode)}
 
 
@@ -4691,6 +4691,37 @@ async def model_catalog_status(operation_id: str | None = None):
         raise _setup_model_error(exc) from exc
 
 
+def _inventory_authorized_roots(detection: Any) -> list[Path]:
+    """Local roots whose reported folders may be probed read-only."""
+    roots: list[Path] = [config.MODELS_DIR]
+    if detection is None:
+        return roots
+    descriptor = None
+    descriptor_fn = getattr(detection, "descriptor", None)
+    if callable(descriptor_fn):
+        try:
+            descriptor = descriptor_fn(model_setup.runtime_manager)
+        except Exception:
+            descriptor = None
+    if descriptor is not None:
+        models_root = getattr(descriptor, "models_root", None)
+        if models_root is not None:
+            roots.append(Path(models_root))
+        roots.extend(
+            Path(item) for item in (getattr(descriptor, "authorized_roots", ()) or ())
+        )
+    else:
+        manager = model_setup.runtime_manager
+        roots.extend(
+            Path(item) for item in (getattr(manager, "authorized_adopted_roots", ()) or ())
+        )
+        if getattr(detection, "kind", "") == "managed":
+            managed_root = getattr(manager, "models_root", None)
+            if managed_root is not None:
+                roots.append(Path(managed_root))
+    return roots
+
+
 @app.get("/api/models/inventory")
 async def models_inventory():
     """Read-only inventory of configured and ComfyUI-reported model folders."""
@@ -4722,6 +4753,7 @@ async def models_inventory():
         models_root=config.MODELS_DIR,
         reported_folders=reported,
         reported_authority=authority,
+        authorized_roots=_inventory_authorized_roots(detection),
         operations=_recent_model_operations(),
     )
 
@@ -4869,7 +4901,7 @@ async def update_settings(data: SettingsUpdate):
         registry.reload()
         lora_registry.load()
         backends.load()
-        _write_chat_catalog()
+        await asyncio.to_thread(_write_chat_catalog)
     if assistant_keys.intersection(updates):
         _invalidate_assistant_runtime_binding()
         await _refresh_assistant_runtime_binding(preserve_binding=False)
@@ -5167,6 +5199,8 @@ def _folder_opener(path: str) -> list[str] | None:
         windows = _windows_path(path)
         if windows:
             return [explorer, windows]
+    if sys.platform == "darwin":
+        return [shutil.which("open") or "/usr/bin/open", path]
     candidates: list[list[str]] = [["xdg-open"], ["gio", "open"]]
     for name in ("nautilus", "thunar", "dolphin", "nemo"):
         candidates.append([name])

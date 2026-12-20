@@ -13,7 +13,7 @@ import difflib
 import inspect
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import PurePosixPath
 from typing import Any
@@ -58,6 +58,8 @@ class Settings:
     source: str = "mcp"
     # Prefix for output URLs in results; None follows `url`, "" keeps them relative.
     link_base: str | None = None
+    # Per-client observation memory (shared across Kira turns via dataclasses.replace).
+    observations: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 def slim_job(job: dict[str, Any], base_url: str = "") -> dict[str, Any]:
@@ -463,10 +465,38 @@ def _validate_model_filename(value: str) -> str:
     return normalized
 
 
+def _availability_from_inventory(inventory: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    snapshot: dict[str, dict[str, Any]] = {}
+    for item in inventory.get("profiles") or []:
+        if not isinstance(item, dict):
+            continue
+        profile_id = str(item.get("id") or "")
+        if not profile_id:
+            continue
+        snapshot[profile_id] = {
+            "name": item.get("name"),
+            "available": bool(item.get("available")),
+        }
+    return snapshot
+
+
+def _observe_availability(api: AgentAPI, inventory: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    snapshot = _availability_from_inventory(inventory)
+    api.settings.observations["profile_availability"] = snapshot
+    return snapshot
+
+
+async def _fetch_inventory(api: AgentAPI, *, observe: bool = True) -> dict[str, Any]:
+    data = await api.call("GET", "/api/models/inventory")
+    if observe:
+        _observe_availability(api, data)
+    return data
+
+
 @_tool()
 async def kiyora_models_status(api: AgentAPI) -> dict[str, Any]:
     """Show the configured models folder, reported folders, missing profile models, warnings, bounded inventory and recent failed model operations. Read-only."""
-    data = await api.call("GET", "/api/models/inventory")
+    data = await _fetch_inventory(api)
     root = data.get("models_root") or {}
     folders = data.get("folders") or []
     profiles = data.get("profiles") or []
@@ -563,7 +593,7 @@ async def kiyora_model_requirements(
         raise AgentToolError("Provide profile or filename.")
     if filename_value is not None:
         filename_value = _validate_model_filename(filename_value)
-    data = await api.call("GET", "/api/models/inventory")
+    data = await _fetch_inventory(api)
     profiles = [
         item for item in data.get("profiles") or [] if isinstance(item, dict)
     ]
@@ -653,7 +683,7 @@ async def kiyora_find_model_file(api: AgentAPI, query: str) -> dict[str, Any]:
         raise AgentToolError("query must not be empty.")
     if len(text) > 300:
         raise AgentToolError("query is too long.")
-    data = await api.call("GET", "/api/models/inventory")
+    data = await _fetch_inventory(api)
     files = [item for item in data.get("files") or [] if isinstance(item, dict)]
     near_misses = [
         item for item in data.get("near_misses") or [] if isinstance(item, dict)
@@ -746,30 +776,32 @@ async def kiyora_find_model_file(api: AgentAPI, query: str) -> dict[str, Any]:
 
 @_tool(writes=True)
 async def kiyora_reload_profiles(api: AgentAPI) -> dict[str, Any]:
-    """Reload workflow profiles and compare model availability before and after. Only refreshes in-memory profile state; it does not download, move or write model files."""
-    before = await api.call("GET", "/api/models/inventory")
+    """Reload workflow profiles and compare model availability with the last observed snapshot; also reports currently available profiles. Only refreshes in-memory profile state; it does not download, move or write model files."""
+    before = await _fetch_inventory(api, observe=False)
+    previous_snapshot = api.settings.observations.get("profile_availability")
+    baseline = (
+        dict(previous_snapshot)
+        if isinstance(previous_snapshot, dict) and previous_snapshot
+        else _availability_from_inventory(before)
+    )
     await api.call("POST", "/api/profiles/reload")
-    after = await api.call("GET", "/api/models/inventory")
-    before_profiles = {
-        str(item.get("id")): item
-        for item in before.get("profiles") or []
-        if isinstance(item, dict) and item.get("id")
-    }
+    after = await _fetch_inventory(api)
     after_profiles = [
         item
         for item in after.get("profiles") or []
         if isinstance(item, dict) and item.get("id")
     ]
     newly_available = []
+    available_profiles = []
     remaining_missing = []
     for item in after_profiles:
         profile_id = str(item.get("id"))
-        previous = before_profiles.get(profile_id) or {}
-        if item.get("available") and not previous.get("available"):
-            newly_available.append({
-                "profile_id": profile_id,
-                "name": item.get("name"),
-            })
+        previous = baseline.get(profile_id) or {}
+        if item.get("available"):
+            entry = {"profile_id": profile_id, "name": item.get("name")}
+            available_profiles.append(entry)
+            if not previous.get("available"):
+                newly_available.append(entry)
         missing = list(item.get("missing_models") or [])
         if missing:
             remaining_missing.append({
@@ -779,6 +811,7 @@ async def kiyora_reload_profiles(api: AgentAPI) -> dict[str, Any]:
     return {
         "reloaded": True,
         "newly_available": newly_available,
+        "available_profiles": available_profiles,
         "remaining_missing": remaining_missing,
     }
 

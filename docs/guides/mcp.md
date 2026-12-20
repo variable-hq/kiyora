@@ -57,7 +57,7 @@ downscaled), `kiyora_studio_templates`, `kiyora_studio_list_projects`,
 
 Reload profiles: `kiyora_reload_profiles` (marked as a write so read-only mode
 hides it; it only refreshes in-memory profile state and reports availability
-changes).
+changes against the last observed snapshot plus currently available profiles).
 
 Generate: `kiyora_generate`, `kiyora_revise_job`, `kiyora_use_output_as_input`,
 `kiyora_cancel_job`.
