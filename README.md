@@ -90,8 +90,8 @@ override, while impossible states (not enough disk, no runtime) always block.
 
 **Services.** ComfyUI and the LLM run as detached processes, so restarting Kiyora does
 not stop them. Start, stop or restart them from **Settings → Services**; stopping
-services is refused while a job is queued or running unless you force it. **Stop
-Kiyora** and **Restart Kiyora** leave the services up but interrupt any queued or
+services is refused while a job is queued or running unless you force it.
+**Stop Kiyora** and **Restart Kiyora** leave the services up but interrupt any queued or
 running job.
 
 **Freeing GPU and RAM.** ComfyUI keeps the last job's models in memory and the prompt LLM
@@ -227,8 +227,8 @@ delete, change settings or start paid jobs.
 | **Admin** | Also read the repository, `data/` and models, and run read-only shell inspection |
 | **Workspace** | Edit, test and commit in a throwaway clone; land it with `kiyora kira land <session>` |
 
-**Provider.** Chat and Enhance share one provider, chosen in **Settings → Assistant →
-Provider**. The default is **Qwen Local**, a keyless local model. You can use any
+**Provider.** Chat and Enhance share one provider, chosen in
+**Settings → Assistant → Provider**. The default is **Qwen Local**, a keyless local model. You can use any
 **OpenAI-compatible endpoint**, or **OpenCode** for agentic Admin and Workspace work.
 Admin and Workspace need OpenCode. If the selected provider is unavailable, Kira reports
 the error and does not switch providers.

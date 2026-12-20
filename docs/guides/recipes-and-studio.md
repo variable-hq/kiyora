@@ -27,8 +27,6 @@ seed, params, references and LoRA weights back onto the selected recipe.
 **Create │ Studio** toggle. Projects and starters are grouped under **Image**
 and **Video**, collapsed until they hold projects. It follows three phases:
 
-![Studio board with accepted takes and a cast member](../screenshots/studio-board.png)
-
 - **Draft** — one board item gets up to eight cheap takes (SDXL Fast by
   default) with random seeds, so you can find the direction before committing.
 - **Lock** — pick a finished take and lock it. Studio snapshots the prompt,
@@ -88,8 +86,6 @@ then tick it in any item's **Cast** list. Its snippet joins that item's prompt,
 and its reference fills a free slot after the item's own continuity.
 **Compare** on two takes opens the A/B modal, and **Accept A** / **Accept B**
 branch the item to the winner without leaving the comparison.
-
-![Editing a cast member](../screenshots/studio-cast.png)
 
 The board footer exports the accepted takes: a **sprite sheet** of every still,
 a **ZIP** of the outputs (plus the last stitch), or a **slideshow MP4** of two or
