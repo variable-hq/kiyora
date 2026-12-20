@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, hardware, rating_policy
+from . import config, hardware, rating_policy, setup_guidance
 from .comfy_runtime import (
     MACOS_MPS_RUNTIME_ID,
     ComfyRuntimeError,
@@ -831,7 +831,12 @@ class ModelSetupCoordinator:
                 item.get("disk") or {}
             ).get("destination_free_bytes") or 0,
         )
-        return {**base, "disk": selected["disk"]}
+        return {
+            **base,
+            "disk": selected["disk"],
+            "models_root": selected.get("models_root")
+            or base.get("models_root"),
+        }
 
     async def plan(self) -> dict[str, Any]:
         inputs = await self.inputs()
@@ -865,6 +870,7 @@ class ModelSetupCoordinator:
                 "disk_bytes": variant.disk_bytes_total,
                 "requires_override": fit["verdict"] == "exceeds_specs",
                 "selectable": fit["verdict"] != "unsupported",
+                "models_root": variant_hardware.get("models_root"),
                 "fit": fit,
             })
         defaults = [
@@ -962,6 +968,11 @@ class ModelSetupCoordinator:
                 "preflight": inputs.runtime_preflight,
                 "reasons": runtime_reasons,
             }
+        runtime_payload["reasons"] = [
+            setup_guidance.with_remediation(reason)
+            for reason in runtime_payload.get("reasons") or []
+            if isinstance(reason, dict)
+        ]
         body: dict[str, Any] = {
             "hardware": inputs.hardware,
             "runtime": {
@@ -993,6 +1004,11 @@ class ModelSetupCoordinator:
         }
         llm = self._llm_payload(inputs)
         if llm is not None:
+            llm["reasons"] = [
+                setup_guidance.with_remediation(reason)
+                for reason in llm.get("reasons") or []
+                if isinstance(reason, dict)
+            ]
             body["llm"] = llm
         return body
 
@@ -1543,6 +1559,47 @@ class ModelSetupCoordinator:
         }
         public["token"] = token
         return public
+
+    async def confirm_llm_setup(
+        self,
+        *,
+        expected_action: str | None = None,
+    ) -> dict[str, Any]:
+        """Start only the managed Local Qwen setup when ComfyUI is blocked."""
+        plan = await self.plan()
+        llm = plan.get("llm")
+        if llm is None:
+            raise SetupModelError(
+                "LLM_RUNTIME_UNAVAILABLE",
+                "The local Qwen runtime is not available on this host.",
+                status_code=409,
+            )
+        if llm.get("ready") is True:
+            return {**llm, "operation": None}
+        action = llm.get("action")
+        if expected_action is not None and action != expected_action:
+            raise SetupModelError(
+                "SETUP_PREVIEW_CHANGED",
+                "The Local Qwen setup state changed after preview; review the "
+                "repair plan again.",
+                status_code=409,
+            )
+        if action not in {"provision_managed", "start_managed"}:
+            reason = next(
+                iter(llm.get("reasons") or []),
+                {"message": "The local Qwen runtime cannot be set up right now."},
+            )
+            message = (
+                reason.get("message")
+                if isinstance(reason, dict)
+                else str(reason)
+            )
+            raise SetupModelError(
+                "LLM_SETUP_BLOCKED",
+                str(message or "The local Qwen runtime cannot be set up right now."),
+                status_code=409,
+            )
+        return self._confirm_llm(llm) or {**llm, "operation": None}
 
     def _confirm_llm(
         self,

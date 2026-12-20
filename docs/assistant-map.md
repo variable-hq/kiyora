@@ -31,6 +31,7 @@ and [kira.md](guides/kira.md).
 | `app/db.py` | SQLite schema and queries (`data/kiyora.db`) |
 | `app/stack.py` | start/stop/status for ComfyUI + prompt LLM |
 | `app/sysmon.py` | nvidia-smi + `/proc/meminfo` snapshot |
+| `app/setup_repair.py` | Read-only setup/repair detection and confirmed repair actions using existing setup flows |
 | `app/assistant_providers.py` | Inactive provider/capability contract, Qwen Local, OpenAI-compatible and OpenCode adapters |
 | `app/chat.py` | Kira identity, current OpenCode subprocess, streaming, modes, prompt rewrite |
 | `app/sandbox.py` | bubblewrap mount policy: staged Guide runtime, read-only Admin, workspace clones |
@@ -66,6 +67,11 @@ and [kira.md](guides/kira.md).
   and `POST /api/outputs/{job_id}/open` (reveal on the Kiyora machine).
 - Profiles/workflows: `GET /api/profiles`, `POST /api/profiles/reload`,
   `POST /api/profiles/{id}/resolve`.
+- Setup/models: `GET /api/setup`, `POST /api/setup/preview`, `POST /api/setup`,
+  `GET /api/setup/repair` (read-only detection), `POST /api/setup/repair`
+  (requires `confirmed: true` and the current `plan_token`), `GET /api/models`,
+  `POST /api/models/operations`, and the setup/model operation status and
+  control routes under `/api/setup/llm/operations` and `/api/models/operations`.
 - Jobs: `POST /api/jobs`, `GET /api/jobs`, `GET /api/jobs/{id}/events` (SSE),
   `POST /api/jobs/{id}/{cancel|retry|revise|upscale}`, `DELETE /api/jobs/{id}`.
 - Studio: `GET /api/studio/templates`, `GET|POST /api/studio/projects`,
@@ -99,7 +105,11 @@ and [kira.md](guides/kira.md).
   `#view-create-btn` / `#view-studio-btn` (follows `?view=`), the read-only
   `#kiyora-status` pill (`#kiyora-dot`, `#kiyora-label`; Ready / Generating /
   Starting / Partial / Offline / Error), and the icon buttons `#btn-chat` (Kira),
-  `#btn-theme`, `#btn-docs` and `#btn-settings`. There is no Local / Paid scope
+  `#btn-theme`, `#btn-docs` and `#btn-settings`, plus `#btn-setup-repair` (hidden
+  until `/api/setup/repair` detects incomplete setup or fixable issues; opens
+  `#setup-repair-modal` with `#setup-repair-issues`, `#setup-repair-actions`,
+  `#setup-repair-result`, `#setup-repair-error`, `#btn-cancel-setup-repair` and
+  `#btn-run-setup-repair`). There is no Local / Paid scope
   switch: a Paid profile shows a gold coin chip and Generate carries its
   estimate; `state.mode` and `?mode=` follow the selected profile. At 700 px and
   below the nav moves to the bottom bar `#phone-tabs` (Create, Studio, History,
@@ -114,8 +124,7 @@ and [kira.md](guides/kira.md).
   overrides.
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
-  `#result-error`, `#result-count` (n / N), `#result-actions`,
-  `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
+  `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
   `#result-icon-group` with `#btn-download`, `#btn-open-folder`, `#btn-delete`
   and `#btn-retry`, plus `#btn-use-input`, `#btn-upscale-2`,
   `#btn-compare-parent`, `#btn-compare-reference`, `#btn-cancel`,
@@ -206,7 +215,7 @@ and [kira.md](guides/kira.md).
 
 Panels are toggled by adding/removing `hidden`; Create and Studio are full-page
 views (`#view-create`, `#view-studio`), and `#settings-modal`,
-`#docs-modal`, `#compare-modal`, `#recipe-form-modal`,
+`#docs-modal`, `#compare-modal`, `#setup-repair-modal`, `#recipe-form-modal`,
 `#recipe-import-modal` and `#studio-project-modal` are the `.modal` elements.
 
 ### Deep links

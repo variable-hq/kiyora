@@ -55,7 +55,8 @@ The installer creates an isolated environment under
 **First run**
 
 1. `kiyora start` opens <http://127.0.0.1:7860>. Set `KIYORA_NO_BROWSER=1` to skip the browser.
-2. `kiyora setup --plan` shows the starter models that fit your hardware. Confirm with
+2. `kiyora setup --plan` shows the starter models that fit your hardware, plus
+   blocking requirements, detected/required values and how to fix them. Confirm with
    `kiyora setup --variant <variant-id>`, or use **Settings → Models**.
 3. Point Kiyora at ComfyUI and the prompt LLM, either running already or started by
    Kiyora. Set `KIYORA_COMFY_URL` / `KIYORA_LLM_URL`, or the `KIYORA_COMFY_COMMAND` /
@@ -65,6 +66,9 @@ The installer creates an isolated environment under
 
 `kiyora start` starts the UI only. `kiyora up` also starts the ComfyUI and LLM commands
 you configured. Run `kiyora status` and `kiyora doctor` any time to check readiness.
+When Kiyora detects incomplete setup or a fixable issue, a **Setup** / **Repair**
+button appears in the header; it lists the issues and exact steps and runs nothing
+until you confirm.
 
 ---
 

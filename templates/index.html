@@ -54,6 +54,12 @@
       </div>
       <span class="sep" aria-hidden="true"></span>
       <div class="top-actions">
+      <button class="ghost small warn hidden" id="btn-setup-repair" type="button"
+              title="Review setup or repair options" aria-controls="setup-repair-modal"
+              aria-expanded="false">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-wand"></use></svg>
+        <span id="setup-repair-label">Setup</span>
+      </button>
       <button class="icon-btn top-icon" id="btn-chat" type="button"
               title="Open Kira, the Kiyora assistant" aria-label="Open Kira, the Kiyora assistant"
               aria-controls="chat-drawer" aria-expanded="false">
@@ -811,6 +817,36 @@
     </form>
   </div>
 
+  <div class="modal hidden" id="setup-repair-modal" role="dialog" aria-modal="true"
+       aria-labelledby="setup-repair-title">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2 id="setup-repair-title">Setup &amp; repair</h2>
+        <button class="icon-btn" id="btn-close-setup-repair" type="button"
+                aria-label="Close setup and repair">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-close"></use></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="tiny muted" id="setup-repair-summary"></p>
+        <h3>Detected issues</h3>
+        <div class="setup-repair-issues" id="setup-repair-issues"></div>
+        <h3>What will run</h3>
+        <ul class="setup-repair-actions" id="setup-repair-actions"></ul>
+        <p class="tiny muted" id="setup-repair-note">
+          Nothing runs until you confirm.
+        </p>
+        <div class="tiny setup-repair-result hidden" id="setup-repair-result"
+             role="status"></div>
+        <div class="field-error hidden" id="setup-repair-error" role="alert"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost" id="btn-cancel-setup-repair" type="button">Cancel</button>
+        <button class="primary" id="btn-run-setup-repair" type="button">Run setup</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal hidden" id="settings-modal" role="dialog" aria-modal="true">
     <div class="modal-card wide settings-card">
       <div class="modal-head settings-head">
@@ -981,6 +1017,7 @@
               <p class="tiny muted" id="model-runtime">ComfyUI: checking…</p>
               <p class="tiny muted" id="model-llm">Local Qwen: checking…</p>
               <p class="tiny muted" id="model-hardware"></p>
+              <div class="tiny" id="model-runtime-reasons"></div>
             </div>
             <button class="ghost small" id="btn-refresh-models" type="button">
               Refresh

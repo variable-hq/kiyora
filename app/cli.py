@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from . import config, processes, stack
+from . import config, processes, setup_guidance, stack
 
 PID_FILE = config.STATE_DIR / "kiyora-ui.pid"
 META_FILE = config.STATE_DIR / "kiyora-ui.json"
@@ -619,6 +619,35 @@ async def _wait_for_model_operations(coordinator, operations: list[dict]) -> lis
     )
 
 
+def _print_setup_blockers(
+    reasons: list[dict[str, Any]],
+    *,
+    stream,
+    header: str = "Blocking issues:",
+) -> None:
+    if not reasons:
+        return
+    print(f"  {header}", file=stream)
+    for reason in reasons:
+        code = reason.get("code") or "blocked"
+        message = reason.get("message") or "Requirement not met."
+        print(f"  - {code}: {message}", file=stream)
+        details = []
+        if reason.get("detected") is not None:
+            details.append(
+                f"detected {setup_guidance.format_value(reason['detected'])}"
+            )
+        if reason.get("required") is not None:
+            details.append(
+                f"required {setup_guidance.format_value(reason['required'])}"
+            )
+        if details:
+            print("    " + "; ".join(details), file=stream)
+        remediation = reason.get("remediation")
+        if remediation:
+            print(f"    fix: {remediation}", file=stream)
+
+
 def _print_setup_plan(
     plan: dict[str, Any],
     *,
@@ -656,6 +685,12 @@ def _print_setup_plan(
             f"disk: {llm.get('disk_bytes') or 0} bytes",
             file=target,
         )
+        _print_setup_blockers(
+            setup_guidance.blocking_reasons(llm.get("reasons") or [])
+            if llm.get("blocked")
+            else [],
+            stream=target,
+        )
     print(
         "ComfyUI: "
         + (
@@ -675,6 +710,15 @@ def _print_setup_plan(
         ),
         file=target,
     )
+    _print_setup_blockers(
+        setup_guidance.runtime_blockers(plan),
+        stream=target,
+    )
+    _print_setup_blockers(
+        setup_guidance.variant_blockers(plan),
+        stream=target,
+        header="Selected model blocking issues:",
+    )
     selected = set(
         plan.get("requested_variant_ids") or plan["recommended"]
     )
@@ -688,20 +732,60 @@ def _print_setup_plan(
     print("Selected: " + ", ".join(selected), file=target)
     if plan.get("override_exceeds_specs"):
         print("Over-spec override: enabled", file=target)
+    if plan.get("blocked") and not setup_guidance.plan_blockers(plan):
+        print(
+            "Blocked: no compatible starter model was selected. Pick an "
+            "explicit variant or review the variant fit reasons.",
+            file=target,
+        )
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
     coordinator = _model_coordinator()
 
-    async def run() -> dict[str, Any]:
-        plan = await coordinator.preview(
-            variant_ids=args.variant or None,
-            override_exceeds_specs=args.override_exceeds_specs,
+    def blocked_error(plan: dict[str, Any]) -> CLIError:
+        blockers = setup_guidance.plan_blockers(plan)
+        if blockers:
+            first = (
+                blockers[0].get("message")
+                or blockers[0].get("code")
+                or "runtime or disk requirements"
+            )
+            extra = (
+                f" (+{len(blockers) - 1} more; see above)"
+                if len(blockers) > 1
+                else ""
+            )
+            return CLIError(f"Setup is blocked: {first}{extra}")
+        return CLIError(
+            "Setup is blocked: no compatible starter model was selected; "
+            "see above or run `kiyora setup --plan`."
         )
+
+    async def run() -> dict[str, Any]:
+        try:
+            plan = await coordinator.preview(
+                variant_ids=args.variant or None,
+                override_exceeds_specs=args.override_exceeds_specs,
+            )
+        except SetupModelError as exc:
+            if exc.code not in {"RENDERER_BLOCKED", "MODEL_BLOCKED"}:
+                raise
+            plan = await coordinator.plan()
+            plan["requested_variant_ids"] = list(
+                args.variant
+                or plan.get("recommended")
+                or []
+            )
+            if args.plan:
+                return {"plan": plan}
+            _print_setup_plan(plan, stream=sys.stderr)
+            raise blocked_error(plan) from exc
         if args.plan:
             return {"plan": plan}
         if plan["blocked"]:
-            raise CLIError("Setup is blocked by runtime or disk requirements")
+            _print_setup_plan(plan, stream=sys.stderr)
+            raise blocked_error(plan)
         if not args.yes and not sys.stdin.isatty():
             raise CLIError(
                 "Setup requires one confirmation; rerun interactively or pass --yes"
