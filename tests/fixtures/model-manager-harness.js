@@ -109,6 +109,8 @@ let raceGetStarted = null;
 let releaseRaceGet = null;
 let manualRaceGetStarted = null;
 let releaseManualRaceGet = null;
+let controlRacePostStarted = null;
+let releaseControlRacePost = null;
 let holdPreview = false;
 let heldPreview = null;
 let profilesUnavailable = false;
@@ -369,6 +371,33 @@ const fetch = async (url, options = {}) => {
       bytes_total: 10,
       bytes_done: 1,
       allowed_actions: ["resume", "cancel"],
+    });
+  }
+  if (url === "/api/models/operations/op-control-race") {
+    return jsonResponse({
+      operation_id: "op-control-race",
+      bundle_id: "starter",
+      variant_id: "starter-image",
+      action: "install",
+      state: "paused",
+      bytes_total: 10,
+      bytes_done: 1,
+      allowed_actions: ["resume", "cancel"],
+    });
+  }
+  if (url === "/api/models/operations/op-control-race/resume") {
+    if (controlRacePostStarted) controlRacePostStarted();
+    return new Promise((resolve) => {
+      releaseControlRacePost = () => resolve(jsonResponse({
+        operation_id: "op-control-race",
+        bundle_id: "starter",
+        variant_id: "starter-image",
+        action: "install",
+        state: "downloading",
+        bytes_total: 10,
+        bytes_done: 1,
+        allowed_actions: ["pause", "cancel"],
+      }));
     });
   }
   if (url === "/api/models/operations/op-race/pause") {
@@ -895,6 +924,39 @@ async function main() {
     harness.state.modelManager.operations.get("op-manual-race").state,
     "paused",
   );
+
+  // A refresh started during a control POST cannot drop the control result.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-control-race", {
+    operation_id: "op-control-race",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "paused",
+    allowed_actions: ["resume", "cancel"],
+  });
+  const controlRaceStarted = new Promise((resolve) => {
+    controlRacePostStarted = resolve;
+  });
+  const resumePromise = harness.controlModelOperation("op-control-race", "resume");
+  await controlRaceStarted;
+  await harness.refreshModelOperation("op-control-race");
+  assert.equal(
+    harness.state.modelManager.operations.get("op-control-race").state,
+    "paused",
+  );
+  releaseControlRacePost();
+  await resumePromise;
+  assert.equal(
+    harness.state.modelManager.operations.get("op-control-race").state,
+    "downloading",
+  );
+  assert.equal(
+    bySelector("#model-operation-list").children[0].children[0].children[1].textContent,
+    "downloading",
+  );
+  assert.notEqual(harness.state.modelManager.pollTimer, null);
 
   // Polling still renders operation and catalog state when profile reload fails.
   harness.state.modelManager.operations.clear();

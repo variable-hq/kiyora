@@ -23,6 +23,7 @@ const state = {
     pollTimer: null,
     polling: false,
     operationVersions: new Map(),
+    activeControls: new Map(),
     previewVersion: 0,
     previewPending: 0,
   },
@@ -1302,6 +1303,7 @@ async function refreshModelOperation(operationId) {
 async function controlModelOperation(operationId, action) {
   modelError("");
   const version = bumpModelOperationVersion(operationId);
+  state.modelManager.activeControls.set(operationId, version);
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1310,7 +1312,9 @@ async function controlModelOperation(operationId, action) {
         : `/api/models/operations/${encodeURIComponent(operationId)}/${action}`,
       { method: "POST" },
     );
-    if (modelOperationVersion(operationId) !== version) return;
+    if (state.modelManager.activeControls.get(operationId) !== version) return;
+    state.modelManager.activeControls.delete(operationId);
+    bumpModelOperationVersion(operationId);
     recordModelOperation(operation);
     saveModelOperationIds();
     const ready = operation.state === "ready";
@@ -1325,7 +1329,8 @@ async function controlModelOperation(operationId, action) {
     renderModelOperations();
     if (ready) await refreshModelProfiles();
   } catch (error) {
-    if (modelOperationVersion(operationId) !== version) return;
+    if (state.modelManager.activeControls.get(operationId) !== version) return;
+    state.modelManager.activeControls.delete(operationId);
     if (apiErrorCode(error, "OPERATION_NOT_FOUND")) {
       state.modelManager.operations.delete(operationId);
       state.modelManager.rememberedOperations.delete(operationId);
