@@ -1541,6 +1541,11 @@ function renderProfileFields() {
   const weightWraps = [];
   if (!profile) {
     $("#profile-hint").replaceChildren();
+    const warnings = $("#profile-warnings");
+    if (warnings) {
+      warnings.textContent = "";
+      warnings.classList.add("hidden");
+    }
     const notes = $("#profile-notes");
     notes.textContent = "";
     notes.classList.add("hidden");
@@ -1552,6 +1557,7 @@ function renderProfileFields() {
   }
 
   renderProfileHint(profile);
+  const warningsEl = $("#profile-warnings");
   const notes = $("#profile-notes");
   const warnings = [];
   if (!profile.available) warnings.push("Missing models: " + (profile.missing_models || []).join(", "));
@@ -1562,16 +1568,13 @@ function renderProfileFields() {
         : "This profile needs an image input.",
     );
   }
-  const messages = [...warnings];
-  if (profile.notes) messages.push(profile.notes);
-  if (messages.length) {
-    notes.textContent = messages.join(" ");
-    notes.classList.remove("hidden");
-    notes.classList.toggle("warn", warnings.length > 0);
-  } else {
-    notes.classList.add("hidden");
-    notes.classList.remove("warn");
+  if (warningsEl) {
+    warningsEl.textContent = warnings.join(" ");
+    warningsEl.classList.toggle("hidden", !warnings.length);
   }
+  const helper = (profile.notes || "").trim();
+  notes.textContent = helper;
+  notes.classList.toggle("hidden", !helper);
 
   for (const field of profile.fields || []) {
     state.fields.push(field);

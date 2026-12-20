@@ -86,6 +86,7 @@ def test_history_controls_support_first_page_twenty_results_and_inline_see_all()
 
 
 def test_profile_helper_text_is_neutral_and_warnings_stay_amber():
+    html = (ROOT / "templates/index.html").read_text()
     css = (ROOT / "static/app.css").read_text()
     js = (ROOT / "static/app.js").read_text()
 
@@ -93,7 +94,9 @@ def test_profile_helper_text_is_neutral_and_warnings_stay_amber():
     assert "border: 1px solid var(--line)" in note
     assert "background: var(--inset)" in note
     assert ".note.warn" in note
-    assert 'notes.classList.toggle("warn", warnings.length > 0)' in js
+    assert 'id="profile-warnings"' in html
+    assert 'warningsEl.textContent = warnings.join(" ")' in js
+    assert "notes.textContent = helper" in js
 
 
 def test_create_tabs_support_arrow_home_and_end_navigation():
