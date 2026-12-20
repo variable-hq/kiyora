@@ -111,6 +111,9 @@ let manualRaceGetStarted = null;
 let releaseManualRaceGet = null;
 let controlRacePostStarted = null;
 let releaseControlRacePost = null;
+let doubleResumePostStarted = null;
+let releaseDoubleResumePost = null;
+let doubleResumePosts = 0;
 let holdPreview = false;
 let heldPreview = null;
 let profilesUnavailable = false;
@@ -399,6 +402,42 @@ const fetch = async (url, options = {}) => {
         allowed_actions: ["pause", "cancel"],
       }));
     });
+  }
+  if (url === "/api/models/operations/op-double-resume") {
+    return jsonResponse({
+      operation_id: "op-double-resume",
+      bundle_id: "starter",
+      variant_id: "starter-image",
+      action: "install",
+      state: "paused",
+      bytes_total: 10,
+      bytes_done: 1,
+      allowed_actions: ["resume", "cancel"],
+    });
+  }
+  if (url === "/api/models/operations/op-double-resume/resume") {
+    doubleResumePosts += 1;
+    if (doubleResumePosts === 1) {
+      if (doubleResumePostStarted) doubleResumePostStarted();
+      return new Promise((resolve) => {
+        releaseDoubleResumePost = () => resolve(jsonResponse({
+          operation_id: "op-double-resume",
+          bundle_id: "starter",
+          variant_id: "starter-image",
+          action: "install",
+          state: "downloading",
+          bytes_total: 10,
+          bytes_done: 1,
+          allowed_actions: ["pause", "cancel"],
+        }));
+      });
+    }
+    return jsonResponse({
+      detail: {
+        code: "ACTION_NOT_ALLOWED",
+        message: "The operation has already been resumed.",
+      },
+    }, 409);
   }
   if (url === "/api/models/operations/op-race/pause") {
     return jsonResponse({
@@ -955,6 +994,46 @@ async function main() {
   assert.equal(
     bySelector("#model-operation-list").children[0].children[0].children[1].textContent,
     "downloading",
+  );
+  assert.notEqual(harness.state.modelManager.pollTimer, null);
+
+  // Two quick Resume clicks send one control POST and keep the result.
+  harness.state.modelManager.operations.clear();
+  harness.state.modelManager.operations.set("op-double-resume", {
+    operation_id: "op-double-resume",
+    kind: "model",
+    bundle_id: "starter",
+    variant_id: "starter-image",
+    action: "install",
+    state: "paused",
+    allowed_actions: ["resume", "cancel"],
+  });
+  harness.renderModelOperations();
+  const doubleResumeButton = bySelector("#model-operation-list")
+    .children[0]
+    .children[2]
+    .children[0];
+  assert.equal(doubleResumeButton.textContent, "Resume");
+  const doubleResumeStarted = new Promise((resolve) => {
+    doubleResumePostStarted = resolve;
+  });
+  const firstResume = doubleResumeButton.click();
+  await doubleResumeStarted;
+  assert.equal(
+    bySelector("#model-operation-list").children[0].children[2].children[0].disabled,
+    true,
+  );
+  await doubleResumeButton.click();
+  assert.equal(doubleResumePosts, 1);
+  releaseDoubleResumePost();
+  await firstResume;
+  assert.equal(
+    harness.state.modelManager.operations.get("op-double-resume").state,
+    "downloading",
+  );
+  assert.equal(
+    bySelector("#model-operation-list").children[0].children[2].children[0].disabled,
+    false,
   );
   assert.notEqual(harness.state.modelManager.pollTimer, null);
 

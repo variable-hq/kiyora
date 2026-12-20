@@ -1084,11 +1084,16 @@ function renderModelOperations() {
     detail.textContent = operation.error?.message || progress;
     const actions = document.createElement("div");
     actions.className = "row wrap";
+    const controlActive = state.modelManager.activeControls.has(
+      operation.operation_id,
+    );
     for (const action of operation.allowed_actions || []) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost small";
       button.textContent = action[0].toUpperCase() + action.slice(1);
+      button.disabled = controlActive;
+      if (controlActive) button.title = "Operation in progress";
       button.setAttribute(
         "aria-label",
         `${button.textContent} ${operation.variant_id || operation.operation_id}`,
@@ -1111,8 +1116,9 @@ function renderModelOperations() {
       repair.textContent = "Repair";
       const variant = modelVariant(operation.variant_id);
       const unsupportedAction = Boolean(variant && !variant.selectable);
-      repair.disabled = unsupportedAction;
+      repair.disabled = unsupportedAction || controlActive;
       if (unsupportedAction) repair.title = "Unsupported on this machine";
+      else if (controlActive) repair.title = "Operation in progress";
       repair.setAttribute(
         "aria-label",
         `Repair ${operation.variant_id || operation.operation_id}`,
@@ -1133,8 +1139,9 @@ function renderModelOperations() {
         const unsupportedAction = (
           action === "repair" && variant && !variant.selectable
         );
-        button.disabled = Boolean(unsupportedAction);
+        button.disabled = Boolean(unsupportedAction) || controlActive;
         if (unsupportedAction) button.title = "Unsupported on this machine";
+        else if (controlActive) button.title = "Operation in progress";
         button.setAttribute(
           "aria-label",
           `${button.textContent} ${operation.variant_id}`,
@@ -1301,9 +1308,11 @@ async function refreshModelOperation(operationId) {
 }
 
 async function controlModelOperation(operationId, action) {
+  if (state.modelManager.activeControls.has(operationId)) return;
   modelError("");
   const version = bumpModelOperationVersion(operationId);
   state.modelManager.activeControls.set(operationId, version);
+  renderModelOperations();
   try {
     const existing = state.modelManager.operations.get(operationId);
     const operation = await api(
@@ -1338,6 +1347,7 @@ async function controlModelOperation(operationId, action) {
       renderModelOperations();
       modelError("That remembered operation expired. Refresh the model row and retry.");
     } else {
+      renderModelOperations();
       modelError(error.message);
     }
   }
