@@ -22,6 +22,7 @@ class SetupRepairError(RuntimeError):
         self.code = code
         self.message = message
         self.status_code = status_code
+        self.operations: list[dict[str, Any]] = []
 
 
 class SetupRepairService:
@@ -141,12 +142,9 @@ class SetupRepairService:
         }
 
     @staticmethod
-    def _token(plan: dict[str, Any], setup_plan: dict[str, Any]) -> str:
-        runtime = setup_plan.get("runtime")
-        runtime = runtime if isinstance(runtime, dict) else {}
-        llm = setup_plan.get("llm")
-        llm = llm if isinstance(llm, dict) else None
-        runtime_keys = (
+    def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
+        mapping = runtime if isinstance(runtime, dict) else {}
+        keys = (
             "ready",
             "blocked",
             "install",
@@ -158,7 +156,13 @@ class SetupRepairService:
             "contract",
             "kind",
         )
-        llm_keys = (
+        return {key: mapping.get(key) for key in keys}
+
+    @staticmethod
+    def _llm_snapshot(llm: Any) -> dict[str, Any] | None:
+        if not isinstance(llm, dict):
+            return None
+        keys = (
             "ready",
             "blocked",
             "state",
@@ -170,7 +174,15 @@ class SetupRepairService:
             "kind",
             "completion_ready",
         )
-        payload = {
+        return {key: llm.get(key) for key in keys}
+
+    @classmethod
+    def _execution_snapshot(
+        cls,
+        plan: dict[str, Any],
+        setup_plan: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
             "actions": [
                 {
                     "id": action.get("id"),
@@ -198,27 +210,32 @@ class SetupRepairService:
             "recommended": [
                 str(item) for item in setup_plan.get("recommended") or []
             ],
-            "runtime": {key: runtime.get(key) for key in runtime_keys},
-            "llm": (
-                {key: llm.get(key) for key in llm_keys}
-                if llm is not None
-                else None
-            ),
+            "runtime": cls._runtime_snapshot(setup_plan.get("runtime")),
+            "llm": cls._llm_snapshot(setup_plan.get("llm")),
         }
+
+    @staticmethod
+    def _digest(snapshot: dict[str, Any]) -> str:
         return hashlib.sha256(
             json.dumps(
-                payload,
+                snapshot,
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
 
-    async def plan(self) -> dict[str, Any]:
+    async def _build_plan(
+        self,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         setup_plan = await self.model_setup.plan()
         stack_state = await self.stack_manager.all_status()
         issues: list[dict[str, Any]] = []
         actions: list[dict[str, Any]] = []
 
+        selected_variant_ids = [
+            str(item) for item in setup_plan.get("recommended") or []
+        ]
+        comfy_command_configured = stack.SERVICES["comfy"].command is not None
         runtime = setup_plan.get("runtime") or {}
         llm = setup_plan.get("llm")
         llm_mapping = llm if isinstance(llm, dict) else None
@@ -285,7 +302,29 @@ class SetupRepairService:
             )
         )
         if runtime_needs_setup:
-            installing = bool(runtime.get("install")) or runtime_action == "install_managed"
+            installing = (
+                bool(runtime.get("install"))
+                or runtime_action == "install_managed"
+            )
+            if not selected_variant_ids:
+                remediation = (
+                    "Select a starter model in Settings → Models before "
+                    "running setup to install the managed ComfyUI runtime."
+                    if installing
+                    else "Select a starter model in Settings → Models before "
+                    "running setup to start the managed ComfyUI runtime."
+                )
+            elif installing and comfy_command_configured:
+                remediation = (
+                    "Run setup to install the managed ComfyUI runtime and "
+                    "start ComfyUI using the configured command."
+                )
+            elif installing:
+                remediation = (
+                    "Run setup to install and start the managed ComfyUI runtime."
+                )
+            else:
+                remediation = "Run setup to start the managed ComfyUI runtime."
             issues.append(self._issue(
                 "runtime_setup_needed",
                 (
@@ -293,11 +332,7 @@ class SetupRepairService:
                     if installing
                     else "The ComfyUI runtime is not running."
                 ),
-                remediation=(
-                    "Run setup to install and start the managed ComfyUI runtime."
-                    if installing
-                    else "Run setup to start the managed ComfyUI runtime."
-                ),
+                remediation=remediation,
                 source="runtime",
             ))
 
@@ -324,16 +359,42 @@ class SetupRepairService:
                 source="llm",
             ))
 
-        can_run_setup = not plan_blocked and (
-            runtime_needs_setup or bool(missing_models)
+        runtime_installing = (
+            bool(runtime.get("install"))
+            or runtime_action == "install_managed"
+        )
+        run_setup_starts_comfy = (
+            not plan_blocked
+            and bool(selected_variant_ids)
+            and runtime_needs_setup
+            and (
+                runtime_installing
+                or runtime_action in {"install_managed", "start_managed"}
+            )
+        )
+        can_run_setup = (
+            not plan_blocked
+            and bool(selected_variant_ids)
+            and (runtime_needs_setup or bool(missing_models))
         )
         if can_run_setup:
             steps: list[str] = []
             if runtime_needs_setup:
-                if bool(runtime.get("install")) or runtime_action == "install_managed":
-                    steps.append("Install and start the managed ComfyUI runtime")
+                if runtime_installing:
+                    if comfy_command_configured:
+                        steps.append("Install the managed ComfyUI runtime")
+                        steps.append("Start ComfyUI (configured command)")
+                    else:
+                        steps.append(
+                            "Install and start the managed ComfyUI runtime"
+                        )
                 else:
-                    steps.append("Start the managed ComfyUI runtime")
+                    source_label = (
+                        "configured command"
+                        if comfy_command_configured
+                        else "managed runtime"
+                    )
+                    steps.append(f"Start ComfyUI ({source_label})")
             for item in missing_models:
                 steps.append(f"Download and verify {item['variant'].name}")
             if llm_needs_setup:
@@ -381,11 +442,10 @@ class SetupRepairService:
         comfy_state = str(
             (services.get("comfy") or {}).get("state") or "stopped"
         )
-        comfy_command_configured = stack.SERVICES["comfy"].command is not None
         if comfy_state not in {"running", "starting"}:
             covered_by_setup = (
-                any(action["id"] == "run_setup" for action in actions)
-                and runtime_action in {"install_managed", "start_managed"}
+                run_setup_starts_comfy
+                and any(action["id"] == "run_setup" for action in actions)
             )
             managed_installed = (
                 bool(runtime.get("installed"))
@@ -452,8 +512,11 @@ class SetupRepairService:
 
         action_ids = {action["id"] for action in actions}
         for issue in issues:
-            if issue["code"] in {
-                "runtime_setup_needed",
+            if issue["code"] == "runtime_setup_needed":
+                issue["fixable"] = bool(
+                    {"run_setup", "start_comfy"} & action_ids
+                )
+            elif issue["code"] in {
                 "model_missing",
                 "model_incomplete",
             }:
@@ -494,13 +557,16 @@ class SetupRepairService:
             "blocked": plan_blocked,
             "summary": summary,
             "confirm_label": "Run repair" if label == "Repair" else "Run setup",
-            "variant_ids": [
-                str(item) for item in setup_plan.get("recommended") or []
-            ],
+            "variant_ids": selected_variant_ids,
             "issues": issues,
             "actions": actions,
         }
-        plan["token"] = self._token(plan, setup_plan)
+        snapshot = self._execution_snapshot(plan, setup_plan)
+        return plan, snapshot
+
+    async def plan(self) -> dict[str, Any]:
+        plan, snapshot = await self._build_plan()
+        plan["token"] = self._digest(snapshot)
         return plan
 
     async def execute(
@@ -514,8 +580,8 @@ class SetupRepairService:
                 "CONFIRMATION_REQUIRED",
                 "Review and confirm the setup or repair plan before running it.",
             )
-        plan = await self.plan()
-        if not plan_token or plan_token != plan["token"]:
+        plan, reviewed = await self._build_plan()
+        if not plan_token or plan_token != self._digest(reviewed):
             raise SetupRepairError(
                 "SETUP_REPAIR_PLAN_CHANGED",
                 "The detected setup state changed; review the repair plan again.",
@@ -529,7 +595,11 @@ class SetupRepairService:
         results: list[dict[str, Any]] = []
         for action in actions:
             try:
-                outcome = await self._execute_action(action, plan=plan)
+                outcome = await self._execute_action(
+                    action,
+                    plan=plan,
+                    reviewed=reviewed,
+                )
                 results.append({
                     "id": action["id"],
                     "title": action["title"],
@@ -542,7 +612,9 @@ class SetupRepairService:
                     "title": action["title"],
                     "ok": False,
                     "message": getattr(exc, "message", None) or str(exc),
-                    "operations": [],
+                    "operations": list(
+                        getattr(exc, "operations", []) or []
+                    ),
                 })
             except Exception as exc:
                 results.append({
@@ -553,7 +625,9 @@ class SetupRepairService:
                         "The action could not be completed "
                         f"({exc.__class__.__name__})."
                     ),
-                    "operations": [],
+                    "operations": list(
+                        getattr(exc, "operations", []) or []
+                    ),
                 })
         ok = all(result["ok"] for result in results)
         if ok:
@@ -595,11 +669,67 @@ class SetupRepairService:
             )
         return {"label": label, "state": state}
 
+    def _verify_preview_matches_reviewed(
+        self,
+        preview: dict[str, Any],
+        reviewed: dict[str, Any],
+        reviewed_ids: list[str],
+    ) -> list[str]:
+        input_ids = [
+            str(item) for item in preview.get("input_variant_ids") or []
+        ]
+        resolved_ids = [
+            str(item) for item in preview.get("requested_variant_ids") or []
+        ]
+        if reviewed_ids:
+            if input_ids and input_ids != reviewed_ids:
+                raise SetupRepairError(
+                    "SETUP_REPAIR_PLAN_CHANGED",
+                    "The selected models changed after preview; review the "
+                    "setup plan again.",
+                )
+            if resolved_ids and resolved_ids != reviewed_ids:
+                raise SetupRepairError(
+                    "SETUP_REPAIR_PLAN_CHANGED",
+                    "The resolved models changed after preview; review the "
+                    "setup plan again.",
+                )
+        if "runtime" in preview and self._runtime_snapshot(
+            preview.get("runtime")
+        ) != reviewed.get("runtime"):
+            raise SetupRepairError(
+                "SETUP_REPAIR_PLAN_CHANGED",
+                "The ComfyUI runtime steps changed after preview; review "
+                "the repair plan again.",
+            )
+        if "llm" in preview and self._llm_snapshot(
+            preview.get("llm")
+        ) != reviewed.get("llm"):
+            raise SetupRepairError(
+                "SETUP_REPAIR_PLAN_CHANGED",
+                "The Local Qwen setup steps changed after preview; review "
+                "the repair plan again.",
+            )
+        return resolved_ids or input_ids
+
+    async def _confirm_llm_setup_reviewed(
+        self,
+        expected_action: str | None,
+    ) -> dict[str, Any]:
+        method = self.model_setup.confirm_llm_setup
+        try:
+            return await method(expected_action=expected_action)
+        except TypeError as exc:
+            if "unexpected keyword argument" not in str(exc):
+                raise
+            return await method()
+
     async def _execute_action(
         self,
         action: dict[str, Any],
         *,
         plan: dict[str, Any],
+        reviewed: dict[str, Any],
     ) -> dict[str, Any]:
         action_id = str(action.get("id") or "")
         if action_id == "run_setup":
@@ -610,16 +740,11 @@ class SetupRepairService:
                 variant_ids=reviewed_ids or None,
                 override_exceeds_specs=False,
             )
-            selected = preview.get("input_variant_ids") or preview.get(
-                "requested_variant_ids"
+            resolved = self._verify_preview_matches_reviewed(
+                preview,
+                reviewed,
+                reviewed_ids,
             )
-            resolved = [str(item) for item in selected or []]
-            if reviewed_ids and resolved and resolved != reviewed_ids:
-                raise SetupRepairError(
-                    "SETUP_REPAIR_PLAN_CHANGED",
-                    "The selected models changed after preview; review the "
-                    "setup plan again.",
-                )
             selected = resolved or reviewed_ids or None
             result = await self.model_setup.confirm(
                 variant_ids=list(selected) if selected else None,
@@ -662,7 +787,21 @@ class SetupRepairService:
                     + str(renderer_action).replace("_", " ")
                 )
             if not renderer and result.get("runtime"):
-                started = await self._start_service("comfy")
+                try:
+                    started = await self._start_service("comfy")
+                except (SetupRepairError, stack.StackError) as exc:
+                    if isinstance(exc, SetupRepairError):
+                        error = exc
+                    else:
+                        error = SetupRepairError(
+                            "SERVICE_START_FAILED",
+                            getattr(exc, "message", None) or str(exc),
+                            status_code=409,
+                        )
+                    error.operations = list(operations)
+                    if error is exc:
+                        raise
+                    raise error from exc
                 parts.append(
                     f"ComfyUI start requested ({started['state']})"
                 )
@@ -683,7 +822,15 @@ class SetupRepairService:
                 message = "Kiyora setup is already complete."
             return {"message": message, "operations": operations}
         if action_id == "llm_setup":
-            result = await self.model_setup.confirm_llm_setup()
+            reviewed_llm = reviewed.get("llm")
+            expected_action = (
+                reviewed_llm.get("action")
+                if isinstance(reviewed_llm, dict)
+                else None
+            )
+            result = await self._confirm_llm_setup_reviewed(
+                expected_action,
+            )
             operation = result.get("operation") or {}
             operations = (
                 [{

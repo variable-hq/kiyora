@@ -623,10 +623,11 @@ def _print_setup_blockers(
     reasons: list[dict[str, Any]],
     *,
     stream,
+    header: str = "Blocking issues:",
 ) -> None:
     if not reasons:
         return
-    print("  Blocking issues:", file=stream)
+    print(f"  {header}", file=stream)
     for reason in reasons:
         code = reason.get("code") or "blocked"
         message = reason.get("message") or "Requirement not met."
@@ -713,6 +714,11 @@ def _print_setup_plan(
         setup_guidance.runtime_blockers(plan),
         stream=target,
     )
+    _print_setup_blockers(
+        setup_guidance.variant_blockers(plan),
+        stream=target,
+        header="Selected model blocking issues:",
+    )
     selected = set(
         plan.get("requested_variant_ids") or plan["recommended"]
     )
@@ -763,7 +769,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                 override_exceeds_specs=args.override_exceeds_specs,
             )
         except SetupModelError as exc:
-            if exc.code != "RENDERER_BLOCKED":
+            if exc.code not in {"RENDERER_BLOCKED", "MODEL_BLOCKED"}:
                 raise
             plan = await coordinator.plan()
             plan["requested_variant_ids"] = list(

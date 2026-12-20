@@ -1554,7 +1554,11 @@ class ModelSetupCoordinator:
         public["token"] = token
         return public
 
-    async def confirm_llm_setup(self) -> dict[str, Any]:
+    async def confirm_llm_setup(
+        self,
+        *,
+        expected_action: str | None = None,
+    ) -> dict[str, Any]:
         """Start only the managed Local Qwen setup when ComfyUI is blocked."""
         plan = await self.plan()
         llm = plan.get("llm")
@@ -1567,6 +1571,13 @@ class ModelSetupCoordinator:
         if llm.get("ready") is True:
             return {**llm, "operation": None}
         action = llm.get("action")
+        if expected_action is not None and action != expected_action:
+            raise SetupModelError(
+                "SETUP_PREVIEW_CHANGED",
+                "The Local Qwen setup state changed after preview; review the "
+                "repair plan again.",
+                status_code=409,
+            )
         if action not in {"provision_managed", "start_managed"}:
             reason = next(
                 iter(llm.get("reasons") or []),

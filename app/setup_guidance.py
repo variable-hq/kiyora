@@ -108,6 +108,32 @@ def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
             "Free space at the managed ComfyUI runtime destination: "
             f"{available} bytes available, at least {needed} bytes required."
         )
+    if code == "insufficient_destination_disk":
+        target = (
+            reason.get("location")
+            or reason.get("path")
+            or "the selected model destination"
+        )
+        available = format_value(detected) if detected is not None else "unknown"
+        needed = format_value(required) if required is not None else "required"
+        return (
+            f"Free space at {target}: {available} bytes available, "
+            f"at least {needed} bytes required."
+        )
+    if code == "insufficient_staging_disk":
+        target = reason.get("location") or "the model download staging directory"
+        available = format_value(detected) if detected is not None else "unknown"
+        needed = format_value(required) if required is not None else "required"
+        return (
+            f"Free space at {target}: {available} bytes available, "
+            f"at least {needed} bytes required."
+        )
+    if code == "destination_not_writable":
+        target = reason.get("location") or "the selected model destination"
+        return f"Make {target} writable, then rerun `kiyora setup --plan`."
+    if code == "staging_not_writable":
+        target = reason.get("location") or "the model download staging directory"
+        return f"Make {target} writable, then rerun `kiyora setup --plan`."
     if code in {"runtime_destination_unavailable", "runtime_destination_not_writable"}:
         target = format_value(detected) if detected is not None else "the managed runtime directory"
         return f"Ensure the parent directory of {target} exists and is writable."
@@ -205,5 +231,50 @@ def llm_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
     return blocking_reasons(llm.get("reasons") or [])
 
 
+def variant_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
+    selected = {
+        str(item)
+        for item in (
+            plan.get("requested_variant_ids")
+            or plan.get("recommended")
+            or []
+        )
+    }
+    if not selected:
+        return []
+    hardware = plan.get("hardware")
+    hardware = hardware if isinstance(hardware, Mapping) else {}
+    models_root = hardware.get("models_root")
+    blockers: list[dict[str, Any]] = []
+    for item in plan.get("variants") or []:
+        if not isinstance(item, Mapping):
+            continue
+        variant_id = str(item.get("variant_id") or "")
+        if variant_id not in selected:
+            continue
+        fit = item.get("fit")
+        if not isinstance(fit, Mapping):
+            continue
+        for reason in fit.get("reasons") or []:
+            if not isinstance(reason, Mapping) or not reason.get("blocking"):
+                continue
+            enriched = dict(reason)
+            if (
+                models_root
+                and reason.get("code")
+                in {
+                    "insufficient_destination_disk",
+                    "destination_not_writable",
+                }
+                and not enriched.get("location")
+            ):
+                enriched["location"] = str(models_root)
+            enriched = with_remediation(enriched)
+            enriched["variant_id"] = variant_id
+            enriched["variant_name"] = item.get("name")
+            blockers.append(enriched)
+    return blockers
+
+
 def plan_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return runtime_blockers(plan) + llm_blockers(plan)
+    return runtime_blockers(plan) + llm_blockers(plan) + variant_blockers(plan)

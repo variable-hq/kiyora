@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import copy
 import io
 
 from app import cli, setup_guidance
+from app.model_setup import SetupModelError
 
 
 def _blocked_plan() -> dict:
@@ -188,3 +190,90 @@ def test_cli_setup_blocked_without_reasons_explains_model_selection(
     assert (
         "kiyora: Setup is blocked: no compatible starter model was selected"
     ) in captured.err
+
+
+def _disk_blocked_plan() -> dict:
+    return {
+        "hardware": {
+            "os": "linux",
+            "arch": "x86_64",
+            "models_root": "/mnt/models",
+        },
+        "runtime": {
+            "ready": True,
+            "install": False,
+            "blocked": False,
+            "reasons": [],
+        },
+        "llm": {
+            "ready": True,
+            "blocked": False,
+            "state": "ready",
+            "actions": [],
+            "reasons": [],
+        },
+        "recommended": [],
+        "requested_variant_ids": [],
+        "variants": [{
+            "bundle_id": "starter-image-sdxl",
+            "variant_id": "starter-image-sdxl-4step",
+            "name": "SDXL 4-step",
+            "fit_label": "Unsupported",
+            "fit": {
+                "verdict": "unsupported",
+                "reasons": [{
+                    "code": "insufficient_destination_disk",
+                    "blocking": True,
+                    "detected": 1024,
+                    "required": 4096,
+                    "message": "Fresh installed files do not fit.",
+                }],
+            },
+        }],
+        "blocked": False,
+    }
+
+
+def test_cli_surfaces_selected_model_fit_blockers(monkeypatch, capsys):
+    plan = _disk_blocked_plan()
+
+    class ModelBlockedCoordinator:
+        async def preview(self, **_kwargs):
+            raise SetupModelError(
+                "MODEL_BLOCKED",
+                "The selected model cannot be installed on this machine.",
+                status_code=409,
+            )
+
+        async def plan(self):
+            return copy.deepcopy(plan)
+
+    monkeypatch.setattr(cli, "_model_coordinator", ModelBlockedCoordinator)
+
+    assert cli.main([
+        "setup",
+        "--variant",
+        "starter-image-sdxl-4step",
+        "--plan",
+    ]) == 0
+    planned = capsys.readouterr().out
+    assert "Selected model blocking issues:" in planned
+    assert "insufficient_destination_disk: Fresh installed files do not fit." in planned
+    assert "detected 1024; required 4096" in planned
+    assert "Free space at /mnt/models:" in planned
+    assert "1024 bytes available" in planned
+    assert "4096 bytes required" in planned
+
+    assert cli.main([
+        "setup",
+        "--variant",
+        "starter-image-sdxl-4step",
+        "--yes",
+    ]) == 1
+    blocked = capsys.readouterr()
+    assert "Selected model blocking issues:" in blocked.err
+    assert "insufficient_destination_disk" in blocked.err
+    assert "1024 bytes available" in blocked.err
+    assert "4096 bytes required" in blocked.err
+    assert "Setup is blocked: Fresh installed files do not fit." in blocked.err
+    assert blocked.out == ""
