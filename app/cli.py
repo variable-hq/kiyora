@@ -13,7 +13,6 @@ import subprocess
 import sys
 import time
 import uuid
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -216,6 +215,76 @@ def _resolved_child_env(host: str, port: int, boot_id: str) -> dict[str, str]:
     return env
 
 
+def _in_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    with contextlib.suppress(OSError):
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    return False
+
+
+def _browser_command(url: str) -> list[str] | None:
+    """Pick a browser opener for this environment, or None when headless."""
+    in_wsl = _in_wsl()
+    if in_wsl:
+        wslview = shutil.which("wslview")
+        if wslview:
+            return [wslview, url]
+        powershell = shutil.which("powershell.exe")
+        if powershell:
+            return [
+                powershell,
+                "-NoProfile",
+                "-Command",
+                f"Start-Process '{url}'",
+            ]
+        cmd = shutil.which("cmd.exe")
+        if cmd:
+            return [cmd, "/c", "start", "", url]
+        explorer = shutil.which("explorer.exe")
+        if explorer:
+            return [explorer, url]
+    if sys.platform == "darwin":
+        return [shutil.which("open") or "/usr/bin/open", url]
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return None
+    candidates: list[list[str]] = [["xdg-open"]]
+    # WSL has gio but no desktop portal, so it silently fails or hangs.
+    if not in_wsl:
+        candidates.append(["gio", "open"])
+    for candidate in candidates:
+        executable = shutil.which(candidate[0])
+        if executable:
+            return [executable, *candidate[1:], url]
+    return None
+
+
+def _open_browser(url: str) -> bool:
+    if sys.platform == "win32":
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+        except (AttributeError, OSError):
+            return False
+        return True
+    command = _browser_command(url)
+    if command is None:
+        return False
+    try:
+        # Detach so a slow or broken desktop opener (for example gio waiting
+        # on a missing portal) cannot block the CLI or hold the terminal.
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    return True
+
+
 def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
     if not 1 <= port <= 65535:
         raise CLIError("port must be between 1 and 65535")
@@ -303,7 +372,7 @@ def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
         raise
     url = _base_url(port, host)
     if open_browser:
-        webbrowser.open(url)
+        _open_browser(url)
     return {"started": True, "already_running": False, "pid": process.pid, "url": url}
 
 

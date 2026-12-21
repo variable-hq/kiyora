@@ -7,7 +7,8 @@ the everyday commands.
 
 ```bash
 kiyora start [-p PORT]  # start the portable UI (default 7860)
-                        # (KIYORA_NO_BROWSER=1 skips opening)
+                        # opens the detected desktop browser; detaches the
+                        # opener; headless skips it (KIYORA_NO_BROWSER=1 opt out)
 kiyora up              # start the UI plus explicitly configured services
 kiyora status          # Kiyora / ComfyUI / LLM readiness
 kiyora stop [--force]  # stop the UI, keep services
@@ -69,7 +70,12 @@ health checks fail outside the restart flow).
 
 ### Normal use
 
-- `kiyora start` starts the UI. Use **Settings → Services** (or `kiyora up`) for services.
+- `kiyora start` starts the UI and opens the browser when a desktop is detected:
+  WSL uses `wslview`, PowerShell, `cmd.exe` or Explorer; macOS uses `open`;
+  Linux desktops use `xdg-open` then `gio` (skipped on WSL where it can hang).
+  With no display, or with `--no-browser` / `KIYORA_NO_BROWSER=1`, it only prints
+  the URL. The opener runs detached, so a slow opener never blocks startup.
+  Use **Settings → Services** (or `kiyora up`) for services.
 - ComfyUI and the LLM are detached process groups: restarting the Kiyora UI does
   **not** stop them.
 - `kiyora-wsl down` stops services and the UI; `kiyora-wsl services stop` stops only the

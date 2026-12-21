@@ -117,6 +117,147 @@ def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
     assert kwargs["env"]["KIYORA_PORT"] == "9124"
 
 
+def test_browser_command_detects_wsl_and_prefers_windows_openers(monkeypatch):
+    from app import cli
+
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    available = ["wslview", "powershell.exe", "cmd.exe", "explorer.exe", "gio"]
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in available else None,
+    )
+
+    assert cli._browser_command(url) == ["/usr/bin/wslview", url]
+
+    available.remove("wslview")
+    assert cli._browser_command(url) == [
+        "/usr/bin/powershell.exe",
+        "-NoProfile",
+        "-Command",
+        f"Start-Process '{url}'",
+    ]
+
+    available.remove("powershell.exe")
+    assert cli._browser_command(url) == [
+        "/usr/bin/cmd.exe",
+        "/c",
+        "start",
+        "",
+        url,
+    ]
+
+    available.remove("cmd.exe")
+    assert cli._browser_command(url) == ["/usr/bin/explorer.exe", url]
+
+    available.remove("explorer.exe")
+    assert cli._browser_command(url) is None
+
+
+def test_browser_command_skips_gio_when_headless(monkeypatch):
+    from app import cli
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    assert cli._browser_command("http://127.0.0.1:7860") is None
+
+
+def test_browser_command_prefers_xdg_open_then_gio_on_desktop(monkeypatch):
+    from app import cli
+
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    available = {"xdg-open", "gio"}
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in available else None,
+    )
+
+    assert cli._browser_command(url) == ["/usr/bin/xdg-open", url]
+
+    available.remove("xdg-open")
+    assert cli._browser_command(url) == ["/usr/bin/gio", "open", url]
+
+
+def test_open_browser_detaches_desktop_opener(monkeypatch):
+    from app import cli
+
+    url = "http://127.0.0.1:7860"
+    calls = []
+
+    class Process:
+        pass
+
+    def popen(command, **kwargs):
+        calls.append((command, kwargs))
+        return Process()
+
+    monkeypatch.setattr(cli, "_browser_command", lambda target: ["/usr/bin/xdg-open", target])
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+
+    assert cli._open_browser(url) is True
+    command, kwargs = calls[0]
+    assert command == ["/usr/bin/xdg-open", url]
+    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+    assert kwargs["start_new_session"] is True
+    assert kwargs["close_fds"] is True
+
+
+def test_open_browser_skips_headless_and_handles_failures(monkeypatch):
+    from app import cli
+
+    spawned = []
+    monkeypatch.setattr(cli, "_browser_command", lambda url: None)
+    monkeypatch.setattr(
+        cli.subprocess,
+        "Popen",
+        lambda *args, **kwargs: spawned.append((args, kwargs)),
+    )
+    assert cli._open_browser("http://127.0.0.1:7860") is False
+    assert spawned == []
+
+    def broken_popen(*args, **kwargs):
+        raise OSError("missing opener")
+
+    monkeypatch.setattr(cli, "_browser_command", lambda url: ["/usr/bin/xdg-open", url])
+    monkeypatch.setattr(cli.subprocess, "Popen", broken_popen)
+    assert cli._open_browser("http://127.0.0.1:7860") is False
+
+
+def test_open_browser_uses_platform_helpers(monkeypatch):
+    from app import cli
+
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    assert cli._browser_command(url) == ["/bin/open", url]
+
+    opened = []
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(
+        cli.os,
+        "startfile",
+        lambda target: opened.append(target),
+        raising=False,
+    )
+    assert cli._open_browser(url) is True
+    assert opened == [url]
+
+
 def test_child_imports_keep_invocation_relative_config(tmp_path):
     runtime = tmp_path / "runtime"
     state = runtime / "state"
