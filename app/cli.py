@@ -231,22 +231,56 @@ def _is_remote_session() -> bool:
     )
 
 
+def _windows_command_tokens(line: str) -> list[str]:
+    """Tokenize a native Windows command line, including embedded quotes."""
+    tokens: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    token_started = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\":
+            end = index
+            while end < len(line) and line[end] == "\\":
+                end += 1
+            count = end - index
+            if end < len(line) and line[end] == '"':
+                current.append("\\" * (count // 2))
+                token_started = True
+                if count % 2:
+                    current.append('"')
+                    index = end + 1
+                else:
+                    index = end
+                continue
+            current.append("\\" * count)
+            token_started = True
+            index = end
+            continue
+        if char == '"':
+            in_quotes = not in_quotes
+            token_started = True
+            index += 1
+            continue
+        if char.isspace() and not in_quotes:
+            if token_started:
+                tokens.append("".join(current))
+                current = []
+                token_started = False
+            index += 1
+            continue
+        current.append(char)
+        token_started = True
+        index += 1
+    if token_started:
+        tokens.append("".join(current))
+    return tokens
+
+
 def _browser_override_tokens(entry: str) -> list[str]:
     if sys.platform == "win32":
-        try:
-            parts = shlex.split(entry, posix=False)
-        except ValueError:
-            return []
-        tokens = []
-        for part in parts:
-            if (
-                len(part) >= 2
-                and part[0] == part[-1]
-                and part[0] in {'"', "'"}
-            ):
-                part = part[1:-1]
-            tokens.append(part)
-        return tokens
+        return _windows_command_tokens(entry)
     try:
         return shlex.split(entry)
     except ValueError:
@@ -329,6 +363,7 @@ def _browser_command(url: str) -> list[str] | None:
     return commands[0] if commands else None
 
 
+BROWSER_HELPER_TIMEOUT_S = 2.0
 _BROWSER_WORKER_CODE = r"""
 import base64
 import json
@@ -336,6 +371,19 @@ import os
 import subprocess
 import sys
 
+HELPER_NAMES = {
+    "cmd.exe",
+    "explorer.exe",
+    "gio",
+    "gnome-open",
+    "kde-open",
+    "open",
+    "powershell.exe",
+    "sensible-browser",
+    "wslview",
+    "xdg-open",
+}
+HELPER_TIMEOUT_S = 2.0
 commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
 for command in commands:
     try:
@@ -348,7 +396,20 @@ for command in commands:
         )
     except OSError:
         continue
-    if process.wait() == 0:
+    basename = os.path.basename(command[0].replace("\\", "/")).lower()
+    if basename in HELPER_NAMES:
+        try:
+            returncode = process.wait(timeout=HELPER_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            continue
+    else:
+        returncode = process.wait()
+    if returncode == 0:
         raise SystemExit(0)
 if len(sys.argv) > 2 and sys.argv[2] == "startfile":
     try:
