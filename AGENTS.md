@@ -26,7 +26,7 @@ Read this file first, then only what the task needs.
 | MCP server | [docs/guides/mcp.md](docs/guides/mcp.md) |
 | Everything else (guides, reference, user handbook) | [docs/README.md](docs/README.md) |
 | Visual and verbal identity | `BRANDS.md` (repo root, checkout only) |
-| Tests and CI | `CONTRIBUTING.md` (repo root, checkout only) |
+| Tests, CI and contribution workflow | [CONTRIBUTING.md](CONTRIBUTING.md) (repo root, checkout only) |
 
 ## Everyday commands
 
@@ -85,5 +85,14 @@ under `KIYORA_MODELS_DIR`. Adding a profile needs only the two JSON files.
 - Small modules, type hints, `from __future__ import annotations`, explicit errors,
   structured `event()` logging.
 - Tests should be proportionate to the change; see `CONTRIBUTING.md` (repo root).
+- Follow the branch, commit, PR, validation and review conventions in
+  `CONTRIBUTING.md` (repo root).
+- Write commit messages, PR descriptions and review reports in an impersonal,
+  imperative voice, with no personal pronouns.
+- Run and report the checks the change needs; never present an unrun check as
+  passing. The same session does not independently review work it authored.
+- Do not put internal conventions, process references or historical artefacts in
+  code or PRs. They belong only in the docs meant for them or where an explicit
+  requirement calls for them.
 - When behaviour changes, update the matching doc. Keep this file short: put detail in
   `docs/` and link to it.
