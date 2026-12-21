@@ -857,7 +857,13 @@ async function refreshSetupRepair({ force = false } = {}) {
   }
   if (repair.executing) return null;
   if (!force && repair.waiting) return null;
-  if (!force && Date.now() - repair.checkedAt < 30000) return null;
+  if (
+    !force
+    && !repair.conflictPending
+    && Date.now() - repair.checkedAt < 30000
+  ) {
+    return null;
+  }
   repair.loading = true;
   let request = null;
   request = (async () => {
@@ -866,6 +872,23 @@ async function refreshSetupRepair({ force = false } = {}) {
       repair.plan = plan;
       repair.checkedAt = Date.now();
       repair.refreshError = null;
+      const errorBox = $("#setup-repair-error");
+      if (errorBox) {
+        errorBox.textContent = "";
+        errorBox.classList.toggle("hidden", true);
+      }
+      const conflictPending = Boolean(repair.conflictPending);
+      const conflictServices = repair.conflictServices || [];
+      const conflictActions = repair.executedActions || [];
+      repair.conflictPending = false;
+      repair.conflictServices = [];
+      if (conflictPending && !plan.needed) {
+        await settleSetupRepairReadyServices(
+          plan,
+          conflictServices,
+          conflictActions,
+        );
+      }
       return plan;
     } catch (error) {
       console.warn("setup repair detection failed", error);
@@ -1241,12 +1264,13 @@ async function openSetupRepairModal() {
   repair.result = null;
   repair.waiting = false;
   repair.awaitedServices = [];
-  repair.executedActions = [];
+  if (!repair.conflictPending) {
+    repair.executedActions = [];
+    repair.conflictServices = [];
+  }
   repair.healthUnavailable = false;
   repair.services = null;
   repair.refreshError = null;
-  repair.conflictPending = false;
-  repair.conflictServices = [];
   const plan = await refreshSetupRepair({ force: true });
   if (!plan) {
     const error = $("#setup-repair-error");
@@ -1286,8 +1310,6 @@ function closeSetupRepairModal() {
   repair.awaitedServices = [];
   repair.healthUnavailable = false;
   repair.services = null;
-  repair.conflictPending = false;
-  repair.conflictServices = [];
   $("#setup-repair-modal")?.classList.add("hidden");
   $("#btn-setup-repair")?.setAttribute("aria-expanded", "false");
 }
@@ -1311,25 +1333,12 @@ async function retrySetupRepairRefresh() {
     if (setupRepairModalOpen()) renderSetupRepairModal(repair.plan, repair.result);
     return false;
   }
-  const conflictPending = Boolean(repair.conflictPending);
-  const conflictServices = repair.conflictServices || [];
-  const executedActions = repair.executedActions || [];
-  repair.conflictPending = false;
-  repair.conflictServices = [];
   if (box) {
     box.textContent = "";
     box.classList.add("hidden");
   }
   renderSetupRepairButton();
-  if (conflictPending && !plan.needed) {
-    await settleSetupRepairReadyServices(
-      plan,
-      conflictServices,
-      executedActions,
-    );
-  } else if (setupRepairModalOpen()) {
-    renderSetupRepairModal(plan, repair.result);
-  }
+  if (setupRepairModalOpen()) renderSetupRepairModal(plan, repair.result);
   return true;
 }
 

@@ -1407,6 +1407,56 @@ async function main() {
   stackComfy = null;
   setupRepairPlanNeeded = true;
 
+  // A background plan refresh consumes a pending conflict and resumes polling.
+  harness.state.setupRepair.executing = false;
+  harness.state.setupRepair.waiting = false;
+  harness.state.setupRepair.refreshError = "temporary setup failure";
+  harness.state.setupRepair.result = null;
+  harness.state.setupRepair.plan = {
+    needed: false,
+    label: "Repair",
+    summary: "Kiyora setup looks complete.",
+    token: "plan-stale-conflict",
+    issues: [],
+    actions: [],
+  };
+  harness.state.setupRepair.conflictPending = true;
+  harness.state.setupRepair.conflictServices = ["comfy"];
+  harness.state.setupRepair.executedActions = [
+    { id: "start_comfy", title: "Start ComfyUI", service: "comfy" },
+  ];
+  harness.state.setupRepair.checkedAt = Date.now();
+  bySelector("#setup-repair-error").textContent = "Old conflict error";
+  bySelector("#setup-repair-error").classList.remove("hidden");
+  setupRepairPlanNeeded = false;
+  setupRepairPlanFail = false;
+  stackComfy = "starting";
+  healthComfy = "running";
+  const backgroundPlan = await harness.refreshSetupRepair();
+  assert.equal(backgroundPlan.needed, false);
+  assert.equal(harness.state.setupRepair.conflictPending, false);
+  assert.equal(harness.state.setupRepair.refreshError, null);
+  assert.equal(harness.state.setupRepair.waiting, true);
+  assert.deepEqual(
+    Array.from(harness.state.setupRepair.awaitedServices),
+    ["comfy"],
+  );
+  assert.notEqual(harness.state.setupRepair.pollTimer, null);
+  assert.equal(bySelector("#setup-repair-error").textContent, "");
+  assert.equal(bySelector("#setup-repair-error").classList.hidden, true);
+  stackComfy = "running";
+  await harness.pollSetupRepairProgress();
+  assert.equal(harness.state.setupRepair.waiting, false);
+  assert.equal(harness.state.setupRepair.pollTimer, null);
+  assert.match(
+    harness.state.setupRepair.result.summary,
+    /Repair complete — ComfyUI is ready/,
+  );
+  clearTimeout(harness.state.setupRepair.closeTimer);
+  harness.state.setupRepair.closeTimer = null;
+  stackComfy = null;
+  setupRepairPlanNeeded = true;
+
   // Polling refreshes the catalog row when an install finishes.
   harness.state.modelManager.operations.clear();
   harness.state.modelManager.operations.set("op-ready", {
