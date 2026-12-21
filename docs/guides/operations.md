@@ -75,15 +75,15 @@ health checks fail outside the restart flow).
   Linux desktops use `xdg-open` then `gio` (skipped on WSL where it can hang).
   With no display, or with `--no-browser` / `KIYORA_NO_BROWSER=1`, it only prints
   the URL. The opener runs detached, so a slow opener never blocks startup.
-  Each opener candidate gets one 3.5 s monotonic deadline. Exit 0 acknowledges
-  dispatch and stops the chain; a spawn error or nonzero exit before the
-  deadline tries the next candidate once (the worker exits `1` if all candidates
-  definitively fail). Any candidate still running at the deadline—including a
-  stalled helper, an attached foreground browser, or a custom `BROWSER`
-  command—is inconclusive: the worker exits `2` without sending a signal,
-  launching fallback, or revisiting the decision if that process exits later,
-  and relies on the printed URL. Process tree inspection is not used to guess
-  whether a browser opened.
+  Each opener candidate gets one 3.5 s monotonic deadline. Exit 0 observed before
+  the deadline acknowledges dispatch and stops the chain; a spawn error or
+  nonzero exit before the deadline tries the next candidate once (the worker
+  exits `1` if all candidates definitively fail). If no status is observed
+  before the deadline—including a candidate still running then or a wait that
+  reports a status at or after the deadline—the attempt is inconclusive: the
+  worker exits `2` without sending a signal, launching fallback, or revisiting
+  the decision if that process exits later, and relies on the printed URL.
+  Process tree inspection is not used to guess whether a browser opened.
   Use **Settings → Services** (or `kiyora up`) for services.
 - ComfyUI and the LLM are detached process groups: restarting the Kiyora UI does
   **not** stop them.
