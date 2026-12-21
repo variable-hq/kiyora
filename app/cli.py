@@ -435,6 +435,7 @@ _BROWSER_WORKER_CODE = r"""
 import base64
 import json
 import os
+import signal
 import subprocess
 import sys
 
@@ -540,16 +541,45 @@ def _process_is_known_helper(pid):
     return False
 
 
+def _terminate_tree(process):
+    if os.name != "nt":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except OSError:
+            pass
+    else:
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        if os.name != "nt":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        else:
+            process.kill()
+        try:
+            process.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
 for command in commands:
+    popen_kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
     try:
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
+        process = subprocess.Popen(command, **popen_kwargs)
     except OSError:
         continue
     basename = os.path.basename(command[0].replace("\\", "/")).lower()
@@ -557,35 +587,36 @@ for command in commands:
         try:
             returncode = process.wait(timeout=HELPER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            original = _helper_still_original(process.pid, basename)
-            if not original and not _process_is_known_helper(process.pid):
-                raise SystemExit(0)
-            if not original:
-                try:
-                    returncode = process.wait(timeout=HELPER_GRACE_S)
-                except subprocess.TimeoutExpired:
-                    if (
-                        not _helper_still_original(process.pid, basename)
-                        and not _process_is_known_helper(process.pid)
-                    ):
-                        raise SystemExit(0)
-                    if not _descendants(process.pid):
-                        process.terminate()
-                        try:
-                            process.wait(timeout=0.5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                        continue
-                    returncode = process.wait()
-            elif not _descendants(process.pid):
-                process.terminate()
-                try:
-                    process.wait(timeout=0.5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                continue
+            if process.poll() is not None:
+                returncode = process.returncode
             else:
-                returncode = process.wait()
+                original = _helper_still_original(process.pid, basename)
+                if not original and not _process_is_known_helper(process.pid):
+                    raise SystemExit(0)
+                descendants = _descendants(process.pid)
+                if original and not descendants:
+                    _terminate_tree(process)
+                    continue
+                all_known = _process_is_known_helper(process.pid) and all(
+                    _process_is_known_helper(child_pid)
+                    for child_pid in descendants
+                )
+                if all_known:
+                    try:
+                        returncode = process.wait(timeout=HELPER_GRACE_S)
+                    except subprocess.TimeoutExpired:
+                        tree_pids = [process.pid]
+                        tree_pids.extend(_descendants(process.pid))
+                        if any(
+                            not _process_is_known_helper(tree_pid)
+                            for tree_pid in tree_pids
+                        ):
+                            returncode = process.wait()
+                        else:
+                            _terminate_tree(process)
+                            continue
+                else:
+                    returncode = process.wait()
     else:
         returncode = process.wait()
     if returncode == 0:
