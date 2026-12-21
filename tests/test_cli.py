@@ -201,16 +201,17 @@ def _clear_remote_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def _run_browser_worker(attempts, *, timeout=None):
+def _run_browser_worker(commands, *, timeout=None, env=None):
     from app import cli
 
     if timeout is None:
         timeout = cli.BROWSER_ATTEMPT_DEADLINE_S + 5.0
     return subprocess.run(
-        cli._browser_worker_argv(attempts),
+        cli._browser_worker_argv(commands),
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=env,
         check=False,
     )
 
@@ -305,14 +306,10 @@ def test_browser_override_windows_paths_preserve_backslashes(monkeypatch):
     monkeypatch.setattr(
         cli,
         "_spawn_browser_worker",
-        lambda attempts, **kwargs: calls.append((attempts, kwargs)) or True,
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
     )
     assert cli._open_browser(url) is True
-    expected_attempts = [
-        {"command": command, "mode": "custom"}
-        for command in expected
-    ]
-    assert calls == [(expected_attempts, {"startfile_url": url})]
+    assert calls == [(expected, {"startfile_url": url})]
 
 
 def test_browser_override_windows_embedded_quoted_argument(monkeypatch):
@@ -338,14 +335,10 @@ def test_browser_override_windows_embedded_quoted_argument(monkeypatch):
     monkeypatch.setattr(
         cli,
         "_spawn_browser_worker",
-        lambda attempts, **kwargs: calls.append((attempts, kwargs)) or True,
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
     )
     assert cli._open_browser(url) is True
-    expected_attempts = [
-        {"command": command, "mode": "custom"}
-        for command in expected
-    ]
-    assert calls == [(expected_attempts, {"startfile_url": url})]
+    assert calls == [(expected, {"startfile_url": url})]
 
 
 def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
@@ -374,10 +367,7 @@ def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable
     assert argv[1] == "-c"
-    assert json.loads(base64.urlsafe_b64decode(argv[3])) == [
-        {"command": command, "mode": "helper"}
-        for command in commands
-    ]
+    assert json.loads(base64.urlsafe_b64decode(argv[3])) == commands
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["stdout"] is subprocess.DEVNULL
     assert kwargs["stderr"] is subprocess.DEVNULL
@@ -385,233 +375,71 @@ def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
     assert kwargs["close_fds"] is True
 
 
+def _marker_command(marker, text="ok"):
+    return [
+        sys.executable,
+        "-c",
+        (
+            "import sys; from pathlib import Path; "
+            f"Path(sys.argv[1]).write_text({text!r}, encoding='utf-8')"
+        ),
+        str(marker),
+    ]
+
+
+def test_browser_worker_accepts_exit_zero_without_fallback(tmp_path):
+    accepted = tmp_path / "accepted.txt"
+    fallback = tmp_path / "fallback.txt"
+    commands = [
+        _marker_command(accepted),
+        _marker_command(fallback, "fallback"),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert accepted.read_text(encoding="utf-8") == "ok"
+    assert not fallback.exists()
+
+
+def test_browser_worker_skips_unspawnable_candidate(tmp_path):
+    marker = tmp_path / "opened.txt"
+    unexpected = tmp_path / "unexpected.txt"
+    commands = [
+        [str(tmp_path / "missing-opener"), "http://127.0.0.1:7860"],
+        _marker_command(marker),
+        _marker_command(unexpected, "unexpected"),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ok"
+    assert not unexpected.exists()
+
+
 def test_browser_worker_falls_back_after_delayed_failure(tmp_path):
     from app import cli
 
     marker = tmp_path / "opened.txt"
-    attempts = [
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                "import time; time.sleep(0.75); raise SystemExit(1)",
-            ],
-            "mode": "helper",
-        },
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
-                ),
-                str(marker),
-            ],
-            "mode": "helper",
-        },
+    commands = [
+        [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(0.75); raise SystemExit(1)",
+        ],
+        _marker_command(marker),
     ]
     started = time.monotonic()
-    result = _run_browser_worker(attempts)
+    result = _run_browser_worker(commands)
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "ok"
     assert time.monotonic() - started < cli.BROWSER_ATTEMPT_DEADLINE_S
 
 
-def test_browser_worker_bounds_direct_stall(tmp_path):
-    from app import cli
-
-    if os.name == "nt":
-        pytest.skip("uses a POSIX helper shim")
-    url = "http://127.0.0.1:7860"
-    helper = tmp_path / "xdg-open"
-    helper.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys, time\n"
-        "from pathlib import Path\n"
-        "Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
-        "time.sleep(30)\n",
-        encoding="utf-8",
-    )
-    helper.chmod(0o755)
-    pid_file = tmp_path / "helper.pid"
-    marker = tmp_path / "opened.txt"
-    attempts = [
-        {
-            "command": [str(helper), str(pid_file), url],
-            "mode": "helper",
-        },
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
-                ),
-                str(marker),
-            ],
-            "mode": "helper",
-        },
+def test_browser_worker_exits_one_when_all_candidates_fail():
+    commands = [
+        [sys.executable, "-c", "raise SystemExit(1)"],
+        [sys.executable, "-c", "raise SystemExit(2)"],
     ]
-    started = time.monotonic()
-    result = _run_browser_worker(attempts)
-    elapsed = time.monotonic() - started
-    assert result.returncode == 0
-    assert marker.read_text(encoding="utf-8") == "ok"
-    assert elapsed >= cli.BROWSER_ATTEMPT_DEADLINE_S - 0.1
-    assert elapsed < cli.BROWSER_ATTEMPT_DEADLINE_S + 2.0
-    pid = int(pid_file.read_text(encoding="utf-8"))
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
-
-
-def test_browser_worker_leaves_inconclusive_foreground_child(tmp_path):
-    from app import cli
-
-    if os.name == "nt":
-        pytest.skip("uses a POSIX helper shim")
-    deadline = cli.BROWSER_ATTEMPT_DEADLINE_S
-    url = "http://127.0.0.1:7860"
-    helper = tmp_path / "xdg-open"
-    child_sleep = deadline + 1.0
-    helper.write_text(
-        f"#!{sys.executable}\n"
-        "import subprocess, sys\n"
-        "code = (\n"
-        "    \"import sys, time; from pathlib import Path; \"\n"
-        "    \"Path(sys.argv[1]).write_text('launched', encoding='utf-8'); \"\n"
-        f"    \"time.sleep({child_sleep}); \"\n"
-        "    \"Path(sys.argv[2]).write_text('survived', encoding='utf-8')\"\n"
-        ")\n"
-        "child = subprocess.Popen([\n"
-        "    sys.executable, '-c', code, sys.argv[1], sys.argv[2]\n"
-        "])\n"
-        "raise SystemExit(child.wait())\n",
-        encoding="utf-8",
-    )
-    helper.chmod(0o755)
-    launch = tmp_path / "launch.txt"
-    survive = tmp_path / "survive.txt"
-    fallback = tmp_path / "fallback.txt"
-    attempts = [
-        {
-            "command": [str(helper), str(launch), str(survive), url],
-            "mode": "helper",
-        },
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('fallback', encoding='utf-8')"
-                ),
-                str(fallback),
-            ],
-            "mode": "helper",
-        },
-    ]
-    started = time.monotonic()
-    result = _run_browser_worker(attempts)
-    assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
-    assert time.monotonic() - started < deadline + 2.0
-    assert launch.exists()
-    assert not fallback.exists()
-    limit = time.monotonic() + 3.0
-    while time.monotonic() < limit and not survive.exists():
-        time.sleep(0.05)
-    assert survive.exists()
-    assert not fallback.exists()
-
-
-@pytest.mark.parametrize("child_name", ["sensible-browser", "portal-probe"])
-def test_browser_worker_stops_inconclusively_on_delegated_stall(
-    tmp_path,
-    child_name,
-):
-    from app import cli
-
-    if os.name == "nt":
-        pytest.skip("uses POSIX helper shims")
-    url = "http://127.0.0.1:7860"
-    child = tmp_path / child_name
-    child.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys, time\n"
-        "from pathlib import Path\n"
-        "Path(sys.argv[1]).write_text(\n"
-        "    f'{os.getpid()} {os.getpgrp()}', encoding='utf-8'\n"
-        ")\n"
-        "time.sleep(30)\n",
-        encoding="utf-8",
-    )
-    child.chmod(0o755)
-    pid_file = tmp_path / "child.pid"
-    gio = tmp_path / "gio"
-    gio.write_text(
-        f"#!{sys.executable}\n"
-        "import subprocess, sys\n"
-        "child = subprocess.Popen([sys.argv[1], sys.argv[2], sys.argv[3]])\n"
-        "raise SystemExit(child.wait())\n",
-        encoding="utf-8",
-    )
-    gio.chmod(0o755)
-    xdg_open = tmp_path / "xdg-open"
-    xdg_open.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        "os.execv(\n"
-        "    sys.argv[1],\n"
-        "    [sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]],\n"
-        ")\n",
-        encoding="utf-8",
-    )
-    xdg_open.chmod(0o755)
-    fallback = tmp_path / "fallback.txt"
-    attempts = [
-        {
-            "command": [
-                str(xdg_open),
-                str(gio),
-                str(child),
-                str(pid_file),
-                url,
-            ],
-            "mode": "helper",
-        },
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('fallback', encoding='utf-8')"
-                ),
-                str(fallback),
-            ],
-            "mode": "helper",
-        },
-    ]
-    started = time.monotonic()
-    try:
-        result = _run_browser_worker(attempts)
-        assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
-        assert time.monotonic() - started < (
-            cli.BROWSER_ATTEMPT_DEADLINE_S + 2.0
-        )
-        assert not fallback.exists()
-        pid_text = pid_file.read_text(encoding="utf-8")
-        pid, pgid = (int(part) for part in pid_text.split())
-        os.kill(pid, 0)
-    finally:
-        if pid_file.exists():
-            pid, pgid = (
-                int(part)
-                for part in pid_file.read_text(encoding="utf-8").split()
-            )
-            with contextlib.suppress(OSError):
-                os.killpg(pgid, signal.SIGKILL)
+    result = _run_browser_worker(commands)
+    assert result.returncode == 1
 
 
 def test_browser_worker_observes_replacement_failure_before_deadline(tmp_path):
@@ -638,32 +466,18 @@ def test_browser_worker_observes_replacement_failure_before_deadline(tmp_path):
     )
     helper.chmod(0o755)
     marker = tmp_path / "opened.txt"
-    attempts = [
-        {
-            "command": [str(helper), str(replacement), url],
-            "mode": "helper",
-        },
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
-                ),
-                str(marker),
-            ],
-            "mode": "helper",
-        },
+    commands = [
+        [str(helper), str(replacement), url],
+        _marker_command(marker),
     ]
     started = time.monotonic()
-    result = _run_browser_worker(attempts)
+    result = _run_browser_worker(commands)
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "ok"
     assert time.monotonic() - started < cli.BROWSER_ATTEMPT_DEADLINE_S
 
 
-def test_browser_worker_observes_replacement_failure_after_fork(tmp_path):
+def test_browser_worker_observes_forked_failure_before_deadline(tmp_path):
     if os.name == "nt":
         pytest.skip("uses a POSIX helper shim")
     url = "http://127.0.0.1:7860"
@@ -678,32 +492,56 @@ def test_browser_worker_observes_replacement_failure_after_fork(tmp_path):
     )
     helper.chmod(0o755)
     marker = tmp_path / "opened.txt"
-    attempts = [
-        {"command": [str(helper), url], "mode": "helper"},
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
-                ),
-                str(marker),
-            ],
-            "mode": "helper",
-        },
+    commands = [
+        [str(helper), url],
+        _marker_command(marker),
     ]
-    result = _run_browser_worker(attempts)
+    result = _run_browser_worker(commands)
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "ok"
 
 
-def test_browser_worker_custom_browser_command_policy(tmp_path):
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "direct_stall",
+        "known_chain",
+        "unknown_chain",
+        "exec_replacement",
+        "custom_browser",
+    ],
+)
+def test_browser_worker_inconclusive_deadline_is_bounded_and_non_destructive(
+    tmp_path,
+    monkeypatch,
+    scenario,
+):
+    from app import cli
+
     if os.name == "nt":
-        pytest.skip("uses a POSIX custom browser shim")
+        pytest.skip("uses POSIX helper shims")
+    deadline = cli.BROWSER_ATTEMPT_DEADLINE_S
     url = "http://127.0.0.1:7860"
-    live = tmp_path / "custom-browser"
-    live.write_text(
+    fallback = tmp_path / "fallback.txt"
+    pid_file = tmp_path / "running.pid"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ps_marker = tmp_path / "ps-called.txt"
+    fake_ps = bin_dir / "ps"
+    fake_ps.write_text(
+        f"#!{sys.executable}\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        f"Path({str(ps_marker)!r}).write_text('called', encoding='utf-8')\n"
+        "time.sleep(10)\n",
+        encoding="utf-8",
+    )
+    fake_ps.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir)
+
+    running = tmp_path / "running"
+    running.write_text(
         f"#!{sys.executable}\n"
         "import os, sys, time\n"
         "from pathlib import Path\n"
@@ -713,96 +551,187 @@ def test_browser_worker_custom_browser_command_policy(tmp_path):
         "time.sleep(30)\n",
         encoding="utf-8",
     )
-    live.chmod(0o755)
-    pid_file = tmp_path / "browser.pid"
-    fallback = tmp_path / "fallback.txt"
-    fallback_attempt = {
-        "command": [
-            sys.executable,
-            "-c",
-            (
-                "import sys; from pathlib import Path; "
-                "Path(sys.argv[1]).write_text('fallback', encoding='utf-8')"
-            ),
-            str(fallback),
-        ],
-        "mode": "helper",
-    }
-    try:
-        result = _run_browser_worker([
-            {
-                "command": [str(live), str(pid_file), url],
-                "mode": "custom",
-            },
-            fallback_attempt,
-        ])
-        assert result.returncode == 0
-        assert not fallback.exists()
-        pid, pgid = (
-            int(part)
-            for part in pid_file.read_text(encoding="utf-8").split()
+    running.chmod(0o755)
+    if scenario == "direct_stall":
+        commands = [
+            [str(running), str(pid_file), url],
+            _marker_command(fallback, "fallback"),
+        ]
+    elif scenario in {"known_chain", "unknown_chain"}:
+        child_name = (
+            "sensible-browser"
+            if scenario == "known_chain"
+            else "portal-probe"
         )
+        child = tmp_path / child_name
+        child.write_text(running.read_text(encoding="utf-8"), encoding="utf-8")
+        child.chmod(0o755)
+        gio = tmp_path / "gio"
+        gio.write_text(
+            f"#!{sys.executable}\n"
+            "import subprocess, sys\n"
+            "child = subprocess.Popen([sys.argv[1], sys.argv[2], sys.argv[3]])\n"
+            "raise SystemExit(child.wait())\n",
+            encoding="utf-8",
+        )
+        gio.chmod(0o755)
+        helper = tmp_path / "xdg-open"
+        helper.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "os.execv(\n"
+            "    sys.argv[1],\n"
+            "    [sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]],\n"
+            ")\n",
+            encoding="utf-8",
+        )
+        helper.chmod(0o755)
+        commands = [
+            [str(helper), str(gio), str(child), str(pid_file), url],
+            _marker_command(fallback, "fallback"),
+        ]
+    else:
+        if scenario == "exec_replacement":
+            replacement = tmp_path / "portal-probe"
+            replacement.write_text(
+                running.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            replacement.chmod(0o755)
+            helper = tmp_path / "xdg-open"
+            helper.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "os.execv(sys.argv[1], [sys.argv[1], sys.argv[2]])\n",
+                encoding="utf-8",
+            )
+            helper.chmod(0o755)
+            commands = [
+                [str(helper), str(replacement), str(pid_file), url],
+                _marker_command(fallback, "fallback"),
+            ]
+        else:
+            custom = tmp_path / "custom-browser"
+            custom.write_text(
+                running.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            custom.chmod(0o755)
+            commands = [
+                [str(custom), str(pid_file), url],
+                _marker_command(fallback, "fallback"),
+            ]
+
+    started = time.monotonic()
+    try:
+        result = _run_browser_worker(commands, env=env)
+        elapsed = time.monotonic() - started
+        assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
+        assert elapsed >= deadline - 0.1
+        assert elapsed < deadline + 1.5
+        assert not fallback.exists()
+        assert not ps_marker.exists()
+        pid_text = pid_file.read_text(encoding="utf-8")
+        pid, pgid = (int(part) for part in pid_text.split())
         os.kill(pid, 0)
     finally:
         if pid_file.exists():
-            pid, pgid = (
+            _, pgid = (
                 int(part)
                 for part in pid_file.read_text(encoding="utf-8").split()
             )
             with contextlib.suppress(OSError):
                 os.killpg(pgid, signal.SIGKILL)
-    marker = tmp_path / "opened.txt"
-    failed = tmp_path / "failing-browser"
-    failed.write_text(
-        f"#!{sys.executable}\nraise SystemExit(1)\n",
-        encoding="utf-8",
-    )
-    failed.chmod(0o755)
-    result = _run_browser_worker([
-        {"command": [str(failed), url], "mode": "custom"},
-        {
-            "command": [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
-                ),
-                str(marker),
-            ],
-            "mode": "helper",
-        },
-    ])
-    assert result.returncode == 0
-    assert marker.read_text(encoding="utf-8") == "ok"
 
 
-def test_browser_attempts_marks_browser_overrides_custom(monkeypatch):
+def test_browser_worker_foreground_survival_and_no_late_fallback(tmp_path):
     from app import cli
 
-    _clear_remote_env(monkeypatch)
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    deadline = cli.BROWSER_ATTEMPT_DEADLINE_S
     url = "http://127.0.0.1:7860"
-    monkeypatch.setattr(cli.sys, "platform", "linux")
-    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setenv("BROWSER", "custom-browser %s")
-    available = {"custom-browser", "xdg-open", "gio"}
-    monkeypatch.setattr(
-        cli.shutil,
-        "which",
-        lambda name: f"/usr/bin/{name}" if name in available else None,
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    env = os.environ.copy()
+    env["PATH"] = str(empty_bin)
+    helper = tmp_path / "xdg-open"
+    launch = tmp_path / "launch.txt"
+    survive = tmp_path / "survive.txt"
+    release = tmp_path / "release.txt"
+    finished = tmp_path / "finished.txt"
+    pid_file = tmp_path / "child.pid"
+    fallback = tmp_path / "fallback.txt"
+    child_sleep = deadline + 1.0
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "code = (\n"
+        "    \"import os, sys, time\\n\"\n"
+        "    \"from pathlib import Path\\n\"\n"
+        "    \"Path(sys.argv[1]).write_text(\"\n"
+        "    \"f'{os.getpid()} {os.getpgrp()}', encoding='utf-8')\\n\"\n"
+        "    \"Path(sys.argv[2]).write_text('launched', encoding='utf-8')\\n\"\n"
+        f"    \"time.sleep({child_sleep})\\n\"\n"
+        "    \"Path(sys.argv[3]).write_text('survived', encoding='utf-8')\\n\"\n"
+        "    \"while not Path(sys.argv[4]).exists():\\n\"\n"
+        "    \"    time.sleep(0.02)\\n\"\n"
+        "    \"Path(sys.argv[5]).write_text('exited', encoding='utf-8')\\n\"\n"
+        "    \"raise SystemExit(1)\\n\"\n"
+        ")\n"
+        "child = subprocess.Popen([\n"
+        "    sys.executable, '-c', code, *sys.argv[1:6]\n"
+        "])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
     )
-
-    attempts = cli._browser_attempts(url)
-
-    assert attempts[0] == {
-        "command": ["/usr/bin/custom-browser", url],
-        "mode": "custom",
-    }
-    assert attempts[1:] == [
-        {"command": ["/usr/bin/xdg-open", url], "mode": "helper"},
-        {"command": ["/usr/bin/gio", "open", url], "mode": "helper"},
+    helper.chmod(0o755)
+    commands = [
+        [
+            str(helper),
+            str(pid_file),
+            str(launch),
+            str(survive),
+            str(release),
+            str(finished),
+            url,
+        ],
+        _marker_command(fallback, "fallback"),
     ]
+    started = time.monotonic()
+    try:
+        result = _run_browser_worker(commands, env=env)
+        worker_finished_wall = time.time()
+        assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
+        assert time.monotonic() - started < deadline + 1.5
+        assert launch.exists()
+        assert launch.stat().st_mtime <= worker_finished_wall + 0.05
+        assert not survive.exists()
+        assert not fallback.exists()
+        pid_text = pid_file.read_text(encoding="utf-8")
+        pid, pgid = (int(part) for part in pid_text.split())
+        os.kill(pid, 0)
+        limit = time.monotonic() + 3.0
+        while time.monotonic() < limit and not survive.exists():
+            time.sleep(0.05)
+        assert survive.exists()
+        assert survive.stat().st_mtime > worker_finished_wall
+        assert not fallback.exists()
+        release.write_text("1", encoding="utf-8")
+        limit = time.monotonic() + 2.0
+        while time.monotonic() < limit and not finished.exists():
+            time.sleep(0.05)
+        assert finished.exists()
+        time.sleep(0.2)
+        assert not fallback.exists()
+    finally:
+        if pid_file.exists():
+            _, pgid = (
+                int(part)
+                for part in pid_file.read_text(encoding="utf-8").split()
+            )
+            with contextlib.suppress(OSError):
+                os.killpg(pgid, signal.SIGKILL)
 
 
 def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
@@ -851,10 +780,7 @@ def test_open_browser_detaches_desktop_opener(monkeypatch):
     assert command[0] == sys.executable
     assert command[1] == "-c"
     assert json.loads(base64.urlsafe_b64decode(command[3])) == [
-        {
-            "command": ["/usr/bin/xdg-open", url],
-            "mode": "helper",
-        },
+        ["/usr/bin/xdg-open", url],
     ]
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["stdout"] is subprocess.DEVNULL
