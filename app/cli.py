@@ -430,13 +430,15 @@ def _browser_command(url: str) -> list[str] | None:
 
 
 # One monotonic 3.5 s deadline applies to each opener candidate.
-# Accepted: the candidate exits 0 (dispatch acknowledged, not proof of render).
+# Accepted: the candidate exits 0 before the deadline (dispatch acknowledged,
+# not proof of render).
 # Failed: spawn error or nonzero exit before the deadline; try the next
 # candidate once. If every candidate definitively fails, worker exits 1.
-# Inconclusive: still running at the deadline (stalled helper, attached
-# browser, or custom BROWSER command). The worker exits 2 without sending a
-# signal, without launching fallback, and relies on the already-printed URL.
-# A later exit is not revisited.
+# Inconclusive: no status observed before the deadline, including a wait that
+# returns a status first observed at or after the deadline (stalled helper,
+# attached browser, or custom BROWSER command). The worker exits 2 without
+# sending a signal, without launching fallback, and relies on the already-printed
+# URL. A later exit is not revisited.
 BROWSER_ATTEMPT_DEADLINE_S = 3.5
 BROWSER_WORKER_INCONCLUSIVE = 2
 _BROWSER_WORKER_CODE = r"""
@@ -471,6 +473,8 @@ def _run_attempt(command):
     try:
         returncode = process.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
+        return "inconclusive"
+    if time.monotonic() >= deadline:
         return "inconclusive"
     return "accepted" if returncode == 0 else "failed"
 

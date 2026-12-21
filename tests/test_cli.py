@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import builtins
 import contextlib
 import json
 import os
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import types
 import urllib.request
 from pathlib import Path
 
@@ -415,8 +417,6 @@ def test_browser_worker_skips_unspawnable_candidate(tmp_path):
 
 
 def test_browser_worker_falls_back_after_delayed_failure(tmp_path):
-    from app import cli
-
     marker = tmp_path / "opened.txt"
     commands = [
         [
@@ -426,11 +426,9 @@ def test_browser_worker_falls_back_after_delayed_failure(tmp_path):
         ],
         _marker_command(marker),
     ]
-    started = time.monotonic()
     result = _run_browser_worker(commands)
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "ok"
-    assert time.monotonic() - started < cli.BROWSER_ATTEMPT_DEADLINE_S
 
 
 def test_browser_worker_exits_one_when_all_candidates_fail():
@@ -443,8 +441,6 @@ def test_browser_worker_exits_one_when_all_candidates_fail():
 
 
 def test_browser_worker_observes_replacement_failure_before_deadline(tmp_path):
-    from app import cli
-
     if os.name == "nt":
         pytest.skip("uses POSIX helper shims")
     url = "http://127.0.0.1:7860"
@@ -470,11 +466,69 @@ def test_browser_worker_observes_replacement_failure_before_deadline(tmp_path):
         [str(helper), str(replacement), url],
         _marker_command(marker),
     ]
-    started = time.monotonic()
     result = _run_browser_worker(commands)
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "ok"
-    assert time.monotonic() - started < cli.BROWSER_ATTEMPT_DEADLINE_S
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_browser_worker_rejects_status_first_observed_at_deadline(
+    monkeypatch,
+    returncode,
+):
+    deadline = (
+        100.0 + cli.BROWSER_ATTEMPT_DEADLINE_S
+    )
+    times = iter([100.0, 100.1])
+    monotonic_calls = 0
+    spawned = []
+    wait_timeouts = []
+
+    class FakeProcess:
+        def wait(self, timeout=None):
+            wait_timeouts.append(timeout)
+            return returncode
+
+    class FakeSubprocess:
+        DEVNULL = subprocess.DEVNULL
+        TimeoutExpired = subprocess.TimeoutExpired
+
+        @staticmethod
+        def Popen(command, **kwargs):
+            spawned.append(command)
+            return FakeProcess()
+
+    def monotonic():
+        nonlocal monotonic_calls
+        monotonic_calls += 1
+        return next(times, deadline)
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "time":
+            return types.SimpleNamespace(monotonic=monotonic)
+        if name == "subprocess":
+            return FakeSubprocess()
+        return real_import(name, *args, **kwargs)
+
+    commands = [["candidate"], ["fallback"]]
+    payload = base64.urlsafe_b64encode(
+        json.dumps(commands).encode("utf-8")
+    ).decode("ascii")
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    monkeypatch.setattr(sys, "argv", ["browser-worker", payload])
+
+    with pytest.raises(SystemExit) as exc:
+        exec(
+            compile(cli._BROWSER_WORKER_CODE, "<browser-worker>", "exec"),
+            {},
+        )
+
+    assert exc.value.code == cli.BROWSER_WORKER_INCONCLUSIVE
+    assert spawned == [["candidate"]]
+    assert wait_timeouts == [pytest.approx(3.4)]
+    assert monotonic_calls == 3
 
 
 def test_browser_worker_observes_forked_failure_before_deadline(tmp_path):
