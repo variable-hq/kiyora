@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import importlib.util
 import json
@@ -230,19 +231,39 @@ def _is_remote_session() -> bool:
     )
 
 
+def _browser_override_tokens(entry: str) -> list[str]:
+    if sys.platform == "win32":
+        try:
+            parts = shlex.split(entry, posix=False)
+        except ValueError:
+            return []
+        tokens = []
+        for part in parts:
+            if (
+                len(part) >= 2
+                and part[0] == part[-1]
+                and part[0] in {'"', "'"}
+            ):
+                part = part[1:-1]
+            tokens.append(part)
+        return tokens
+    try:
+        return shlex.split(entry)
+    except ValueError:
+        return []
+
+
 def _browser_override_commands(url: str) -> list[list[str]]:
     raw = os.environ.get("BROWSER", "").strip()
     if not raw:
         return []
+    separator = ";" if sys.platform == "win32" else os.pathsep
     commands: list[list[str]] = []
-    for entry in raw.split(os.pathsep):
+    for entry in raw.split(separator):
         entry = entry.strip()
         if not entry:
             continue
-        try:
-            parts = shlex.split(entry)
-        except ValueError:
-            continue
+        parts = _browser_override_tokens(entry)
         if not parts:
             continue
         has_placeholder = any("%s" in part for part in parts)
@@ -252,7 +273,7 @@ def _browser_override_commands(url: str) -> list[list[str]]:
         ]
         if not has_placeholder:
             command.append(url)
-        if os.sep not in command[0]:
+        if not any(sep in command[0] for sep in ("/", "\\")):
             resolved = shutil.which(command[0])
             if resolved:
                 command[0] = resolved
@@ -262,31 +283,32 @@ def _browser_override_commands(url: str) -> list[list[str]]:
 
 def _browser_commands(url: str) -> list[list[str]]:
     """Ordered browser opener candidates for this environment."""
-    if _is_remote_session():
-        return []
-    commands = _browser_override_commands(url)
+    remote = _is_remote_session()
+    commands = [] if remote else _browser_override_commands(url)
     in_wsl = _in_wsl()
-    if in_wsl:
-        wslview = shutil.which("wslview")
-        if wslview:
-            commands.append([wslview, url])
-        powershell = shutil.which("powershell.exe")
-        if powershell:
-            commands.append([
-                powershell,
-                "-NoProfile",
-                "-Command",
-                f"Start-Process '{url}'",
-            ])
-        cmd = shutil.which("cmd.exe")
-        if cmd:
-            commands.append([cmd, "/c", "start", "", url])
-        explorer = shutil.which("explorer.exe")
-        if explorer:
-            commands.append([explorer, url])
-    elif sys.platform == "darwin":
-        commands.append([shutil.which("open") or "/usr/bin/open", url])
-    if sys.platform == "darwin" and not in_wsl:
+    if not remote:
+        if in_wsl:
+            wslview = shutil.which("wslview")
+            if wslview:
+                commands.append([wslview, url])
+            powershell = shutil.which("powershell.exe")
+            if powershell:
+                commands.append([
+                    powershell,
+                    "-NoProfile",
+                    "-Command",
+                    f"Start-Process '{url}'",
+                ])
+            cmd = shutil.which("cmd.exe")
+            if cmd:
+                commands.append([cmd, "/c", "start", "", url])
+            explorer = shutil.which("explorer.exe")
+            if explorer:
+                commands.append([explorer, url])
+        elif sys.platform == "darwin":
+            commands.append([shutil.which("open") or "/usr/bin/open", url])
+            return commands
+    if sys.platform == "darwin":
         return commands
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return commands
@@ -307,41 +329,72 @@ def _browser_command(url: str) -> list[str] | None:
     return commands[0] if commands else None
 
 
-def _launch_detached(command: list[str]) -> bool:
+_BROWSER_WORKER_CODE = r"""
+import base64
+import json
+import os
+import subprocess
+import sys
+
+commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
+for command in commands:
     try:
-        # Detach so a slow or broken desktop opener (for example gio waiting
-        # on a missing portal) cannot block the CLI or hold the terminal.
         process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
-            start_new_session=True,
         )
     except OSError:
+        continue
+    if process.wait() == 0:
+        raise SystemExit(0)
+if len(sys.argv) > 2 and sys.argv[2] == "startfile":
+    try:
+        os.startfile(sys.argv[3])
+    except (AttributeError, OSError):
+        raise SystemExit(1)
+    raise SystemExit(0)
+raise SystemExit(1)
+""".strip()
+
+
+def _spawn_browser_worker(
+    commands: list[list[str]],
+    *,
+    startfile_url: str | None = None,
+) -> bool:
+    payload = base64.urlsafe_b64encode(
+        json.dumps(commands, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    argv = [sys.executable, "-c", _BROWSER_WORKER_CODE, payload]
+    if startfile_url:
+        argv.extend(["startfile", startfile_url])
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen(argv, **kwargs)
+    except OSError:
         return False
-    poll = getattr(process, "poll", None)
-    if not callable(poll):
-        return getattr(process, "returncode", None) in (None, 0)
-    deadline = time.monotonic() + 0.4
-    while True:
-        code = poll()
-        if code is not None:
-            return code == 0
-        if time.monotonic() >= deadline:
-            # Still running: treat as launched so startup stays nonblocking.
-            return True
-        time.sleep(0.05)
+    return True
 
 
 def _open_browser(url: str) -> bool:
     if sys.platform == "win32":
         if _is_remote_session():
             return False
-        for command in _browser_override_commands(url):
-            if _launch_detached(command):
-                return True
+        overrides = _browser_override_commands(url)
+        if overrides:
+            return _spawn_browser_worker(overrides, startfile_url=url)
         try:
             os.startfile(url)  # type: ignore[attr-defined]
         except (AttributeError, OSError):
@@ -353,7 +406,9 @@ def _open_browser(url: str) -> bool:
         commands = [preferred, *[
             command for command in commands if command != preferred
         ]]
-    return any(_launch_detached(command) for command in commands)
+    if not commands:
+        return False
+    return _spawn_browser_worker(commands)
 
 
 def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
