@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import socket
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -222,13 +224,15 @@ def test_browser_command_honors_browser_override(monkeypatch):
     ]
 
 
-def test_browser_command_skips_remote_sessions(monkeypatch):
+def test_browser_command_skips_remote_platform_launchers(monkeypatch):
     from app import cli
 
     _clear_remote_env(monkeypatch)
     url = "http://127.0.0.1:7860"
     monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
 
     monkeypatch.setattr(cli, "_in_wsl", lambda: True)
     monkeypatch.setattr(cli.sys, "platform", "linux")
@@ -238,52 +242,125 @@ def test_browser_command_skips_remote_sessions(monkeypatch):
     monkeypatch.setattr(cli.sys, "platform", "darwin")
     assert cli._browser_command(url) is None
 
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert cli._browser_command(url) is None
+
+    # X11-forwarded SSH still has a real Linux display to open onto.
+    monkeypatch.setenv("DISPLAY", "localhost:10.0")
+    assert cli._browser_commands(url) == [
+        ["/usr/bin/xdg-open", url],
+        ["/usr/bin/gio", "open", url],
+    ]
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    assert cli._browser_commands(url) == [["/usr/bin/xdg-open", url]]
+
     monkeypatch.delenv("SSH_CONNECTION")
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
     assert cli._browser_command(url) == ["/usr/bin/open", url]
 
 
-def test_open_browser_tries_next_opener_on_failure(monkeypatch):
+def test_browser_override_windows_paths_preserve_backslashes(monkeypatch):
     from app import cli
 
     _clear_remote_env(monkeypatch)
     url = "http://127.0.0.1:7860"
-    attempts = []
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Program Files\Kiyora\browser.exe" --profile "C:\My Profile" %s;'
+        r"C:\Tools\plain.exe %s",
+    )
 
-    class BrokenExit:
-        def poll(self):
-            return 1
+    expected = [
+        [
+            r"C:\Program Files\Kiyora\browser.exe",
+            "--profile",
+            r"C:\My Profile",
+            url,
+        ],
+        [r"C:\Tools\plain.exe", url],
+    ]
+    assert cli._browser_override_commands(url) == expected
 
-    class Running:
-        def poll(self):
-            return None
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_spawn_browser_worker",
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
+    )
+    assert cli._open_browser(url) is True
+    assert calls == [(expected, {"startfile_url": url})]
 
-    def popen(command, **kwargs):
-        attempts.append(command)
-        if command[0] == "/usr/bin/wslview":
-            raise OSError("broken opener")
-        if command[0] == "/usr/bin/powershell.exe":
-            return BrokenExit()
-        return Running()
 
+def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
     commands = [
         ["/usr/bin/wslview", url],
         ["/usr/bin/powershell.exe", "-Command", "Start-Process"],
         ["/usr/bin/explorer.exe", url],
     ]
+    calls = []
+
+    def popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return object()
+
     monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
     monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
     monkeypatch.setattr(cli.subprocess, "Popen", popen)
 
+    started = time.monotonic()
     assert cli._open_browser(url) is True
-    assert attempts == [command for command in commands]
+    assert time.monotonic() - started < 0.5
+    argv, kwargs = calls[0]
+    assert argv[0] == sys.executable
+    assert argv[1] == "-c"
+    assert json.loads(base64.urlsafe_b64decode(argv[3])) == commands
+    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+    assert kwargs["start_new_session"] is True
+    assert kwargs["close_fds"] is True
 
-    attempts.clear()
-    monkeypatch.setattr(
-        cli.subprocess,
-        "Popen",
-        lambda command, **kwargs: (_ for _ in ()).throw(OSError("missing")),
-    )
-    assert cli._open_browser(url) is False
+
+def test_browser_worker_falls_back_after_delayed_failure(tmp_path, monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(0.75); raise SystemExit(1)",
+        ],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
+            ),
+            str(marker),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    started = time.monotonic()
+    assert cli._open_browser(url) is True
+    assert time.monotonic() - started < 0.5
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.05)
+    assert marker.read_text(encoding="utf-8") == "ok"
 
 
 def test_open_browser_detaches_desktop_opener(monkeypatch):
@@ -293,8 +370,7 @@ def test_open_browser_detaches_desktop_opener(monkeypatch):
     calls = []
 
     class Process:
-        def poll(self):
-            return 0
+        pass
 
     def popen(command, **kwargs):
         calls.append((command, kwargs))
@@ -306,7 +382,11 @@ def test_open_browser_detaches_desktop_opener(monkeypatch):
 
     assert cli._open_browser(url) is True
     command, kwargs = calls[0]
-    assert command == ["/usr/bin/xdg-open", url]
+    assert command[0] == sys.executable
+    assert command[1] == "-c"
+    assert json.loads(base64.urlsafe_b64decode(command[3])) == [
+        ["/usr/bin/xdg-open", url],
+    ]
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["stdout"] is subprocess.DEVNULL
     assert kwargs["stderr"] is subprocess.DEVNULL
