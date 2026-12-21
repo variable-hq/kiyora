@@ -160,12 +160,16 @@ def _process_identity(pid: int) -> dict | None:
     if not argv or start_id is None or cwd is None:
         return None
     executable = Path(argv[0]).resolve() if Path(argv[0]).is_absolute() else argv[0]
+    session_id = None
+    with contextlib.suppress(AttributeError, OSError):
+        session_id = os.getsid(pid)
     return {
         "pid": pid,
         "argv": argv,
         "executable": str(executable),
         "start_id": start_id,
         "working_dir": cwd,
+        "session_id": session_id,
     }
 
 
@@ -184,13 +188,27 @@ def _owned(service: Service, pid: int | None) -> bool:
     actual_identity = _process_identity(pid)
     expected_argv = identity.get("argv")
     expected_executable = identity.get("executable")
-    return not (
+    if (
         actual_identity is None
         or identity.get("pid") != pid
         or not isinstance(expected_argv, list)
-        or actual_identity.get("argv") != expected_argv
-        or actual_identity.get("executable") != expected_executable
         or actual_identity.get("start_id") != identity.get("start_id")
+    ):
+        return False
+    expected_session = identity.get("session_id")
+    # Service start commands are often wrapper scripts that exec the real
+    # server (and may cd first), changing argv and cwd while keeping the PID,
+    # kernel start time and session we launched. Treat that same process as
+    # ours; fall back to exact argv/cwd matching for older identity files.
+    if (
+        expected_session is not None
+        and expected_session == pid
+        and actual_identity.get("session_id") == expected_session
+    ):
+        return True
+    return not (
+        actual_identity.get("argv") != expected_argv
+        or actual_identity.get("executable") != expected_executable
         or actual_identity.get("working_dir") != identity.get("working_dir")
     )
 

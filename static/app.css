@@ -2602,6 +2602,10 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
 }
 .setup-repair-result.error { border-left-color: var(--danger); }
 .setup-repair-result p { margin: 2px 0; }
+.setup-repair-line { color: var(--muted); }
+.setup-repair-line[data-state="ready"] { color: var(--ok); }
+.setup-repair-line[data-state="starting"] { color: var(--warn); }
+.setup-repair-line[data-state="error"] { color: var(--danger); }
 .model-manager-head,
 .model-operation-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .model-manager-head p { margin: 2px 0; }

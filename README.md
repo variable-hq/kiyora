@@ -68,7 +68,8 @@ The installer creates an isolated environment under
 you configured. Run `kiyora status` and `kiyora doctor` any time to check readiness.
 When Kiyora detects incomplete setup or a fixable issue, a **Setup** / **Repair**
 button appears in the header; it lists the issues and exact steps and runs nothing
-until you confirm.
+until you confirm. When a repair starts services, the dialog shows each service's
+progress and closes once they report ready.
 
 ---
 
