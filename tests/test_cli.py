@@ -432,6 +432,79 @@ def test_browser_worker_bounds_hung_handoff_helper(tmp_path, monkeypatch):
     assert time.monotonic() - started < cli.BROWSER_HELPER_TIMEOUT_S + 2.0
 
 
+def test_browser_worker_preserves_foreground_handoff(tmp_path, monkeypatch):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    helper = tmp_path / "xdg-open"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "code = (\n"
+        "    \"import sys, time; from pathlib import Path; \"\n"
+        "    \"time.sleep(3.0); \"\n"
+        "    \"Path(sys.argv[1]).write_text('ok', encoding='utf-8')\"\n"
+        ")\n"
+        "child = subprocess.Popen([sys.executable, '-c', code, sys.argv[1]])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    handoff = tmp_path / "handoff.txt"
+    fallback = tmp_path / "fallback.txt"
+    commands = [
+        [str(helper), str(handoff), url],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('fallback', encoding='utf-8')"
+            ),
+            str(fallback),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    started = time.monotonic()
+    assert cli._open_browser(url) is True
+    assert time.monotonic() - started < 0.5
+    deadline = time.monotonic() + cli.BROWSER_HELPER_TIMEOUT_S + 3.0
+    while time.monotonic() < deadline and not handoff.exists():
+        time.sleep(0.05)
+    assert handoff.exists()
+    assert handoff.read_text(encoding="utf-8") == "ok"
+    assert not fallback.exists()
+
+
+def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Tools\browser.exe" '
+        r'--user-data-dir="C:\Profiles\Work;Home" %s;'
+        r"C:\Tools\other.exe %s",
+    )
+
+    expected = [
+        [
+            r"C:\Tools\browser.exe",
+            r"--user-data-dir=C:\Profiles\Work;Home",
+            url,
+        ],
+        [r"C:\Tools\other.exe", url],
+    ]
+    assert cli._browser_override_commands(url) == expected
+
+
 def test_open_browser_detaches_desktop_opener(monkeypatch):
     from app import cli
 

@@ -287,13 +287,79 @@ def _browser_override_tokens(entry: str) -> list[str]:
         return []
 
 
+def _split_browser_entries(raw: str, separator: str) -> list[str]:
+    """Split BROWSER alternatives only at separators outside quotes."""
+    entries: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(raw):
+        char = raw[index]
+        if sys.platform == "win32":
+            if char == "\\":
+                end = index
+                while end < len(raw) and raw[end] == "\\":
+                    end += 1
+                count = end - index
+                if end < len(raw) and raw[end] == '"':
+                    current.append(raw[index:end + 1])
+                    if count % 2 == 0:
+                        quote = None if quote == '"' else '"'
+                    index = end + 1
+                    continue
+                current.append(raw[index:end])
+                index = end
+                continue
+            if char == '"':
+                quote = None if quote == '"' else '"'
+                current.append(char)
+                index += 1
+                continue
+            if char == separator and quote is None:
+                entries.append("".join(current))
+                current = []
+                index += 1
+                continue
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and quote != "'":
+            current.append(char)
+            if index + 1 < len(raw):
+                current.append(raw[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if quote is not None:
+            current.append(char)
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        if char == separator:
+            entries.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    entries.append("".join(current))
+    return entries
+
+
 def _browser_override_commands(url: str) -> list[list[str]]:
     raw = os.environ.get("BROWSER", "").strip()
     if not raw:
         return []
     separator = ";" if sys.platform == "win32" else os.pathsep
     commands: list[list[str]] = []
-    for entry in raw.split(separator):
+    for entry in _split_browser_entries(raw, separator):
         entry = entry.strip()
         if not entry:
             continue
@@ -384,6 +450,86 @@ HELPER_NAMES = {
     "xdg-open",
 }
 HELPER_TIMEOUT_S = 2.0
+
+
+def _descendants(pid):
+    children = {}
+    if os.path.isdir("/proc"):
+        try:
+            names = os.listdir("/proc")
+        except OSError:
+            names = []
+        for entry in names:
+            if not entry.isdigit():
+                continue
+            try:
+                with open(
+                    os.path.join("/proc", entry, "stat"),
+                    encoding="utf-8",
+                    errors="replace",
+                ) as handle:
+                    data = handle.read()
+                end = data.rfind(")")
+                fields = data[end + 2:].split()
+                parent = int(fields[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            children.setdefault(parent, []).append(int(entry))
+    else:
+        try:
+            output = subprocess.check_output(
+                ["ps", "-axo", "pid=,ppid="],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return []
+        for line in output.splitlines():
+            parts = line.split()
+            if len(parts) != 2:
+                continue
+            try:
+                child, parent = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            children.setdefault(parent, []).append(child)
+    found = []
+    stack = list(children.get(pid, []))
+    while stack:
+        child = stack.pop()
+        found.append(child)
+        stack.extend(children.get(child, []))
+    return found
+
+
+def _process_arguments(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            raw = handle.read()
+        return [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+    except OSError:
+        pass
+    try:
+        output = subprocess.check_output(
+            ["ps", "-p", str(pid), "-o", "command="],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return output.split()
+
+
+def _helper_still_original(pid, helper_name):
+    arguments = _process_arguments(pid)
+    if not arguments:
+        return True
+    for argument in arguments:
+        if os.path.basename(argument.replace("\\", "/")).lower() == helper_name:
+            return True
+    return False
+
+
 commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
 for command in commands:
     try:
@@ -401,6 +547,11 @@ for command in commands:
         try:
             returncode = process.wait(timeout=HELPER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
+            if _descendants(process.pid) or not _helper_still_original(
+                process.pid,
+                basename,
+            ):
+                raise SystemExit(0)
             process.terminate()
             try:
                 process.wait(timeout=0.5)
