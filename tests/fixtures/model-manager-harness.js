@@ -110,6 +110,10 @@ let setupRepairPlanNeeded = true;
 let healthComfy = "running";
 let healthLlm = "running";
 let healthUnavailable = false;
+let stackComfy = null;
+let stackLlm = null;
+let stackUnavailable = false;
+let setupRepairPlanFail = false;
 let raceGetStarted = null;
 let releaseRaceGet = null;
 let manualRaceGetStarted = null;
@@ -207,6 +211,22 @@ const fetch = async (url, options = {}) => {
     }
     return jsonResponse({ profiles: [] });
   }
+  if (url === "/api/stack") {
+    if (stackUnavailable) {
+      return jsonResponse({ detail: "temporary stack failure" }, 503);
+    }
+    const comfy = stackComfy ?? healthComfy;
+    const llm = stackLlm ?? healthLlm;
+    return jsonResponse({
+      services: {
+        comfy: { id: "comfy", state: comfy, ok: comfy === "running" },
+        llm: { id: "llm", state: llm, ok: llm === "running" },
+      },
+      on: comfy !== "stopped" || llm !== "stopped",
+      ready: comfy === "running" && llm === "running",
+      summary: "ready",
+    });
+  }
   if (url === "/api/health") {
     if (healthUnavailable) {
       return jsonResponse({ detail: "temporary health failure" }, 503);
@@ -266,6 +286,9 @@ const fetch = async (url, options = {}) => {
       }, 409);
     }
     setupRepairPlanGets += 1;
+    if (setupRepairPlanFail) {
+      return jsonResponse({ detail: "temporary setup failure" }, 503);
+    }
     return jsonResponse({
       needed: setupRepairPlanNeeded,
       label: "Repair",
@@ -624,7 +647,8 @@ vm.runInContext(
     + "{state, loadModels, reviewModelSetup, confirmModelSetup, "
     + "controlModelOperation, renderModelOperations, createModelOperation, "
     + "pollModelOperations, refreshModelOperation, runSetupRepair, "
-    + "refreshSetupRepair, renderSetupRepairModal, pollSetupRepairProgress};",
+    + "refreshSetupRepair, retrySetupRepairRefresh, renderSetupRepairModal, "
+    + "pollSetupRepairProgress};",
   context,
   { filename: appPath },
 );
@@ -1095,7 +1119,7 @@ async function main() {
   };
   harness.state.setupRepair.pollTimer = 1;
   harness.state.setupRepair.healthUnavailable = false;
-  healthUnavailable = true;
+  stackUnavailable = true;
   await harness.pollSetupRepairProgress();
   assert.equal(harness.state.setupRepair.waiting, true);
   assert.equal(harness.state.setupRepair.pollTimer, 1);
@@ -1106,9 +1130,9 @@ async function main() {
   );
   assert.match(
     bySelector("#setup-repair-result").children.at(-1).textContent,
-    /Health check unavailable/,
+    /Stack status unavailable/,
   );
-  healthUnavailable = false;
+  stackUnavailable = false;
   healthComfy = "running";
   healthLlm = "running";
   await harness.pollSetupRepairProgress();
@@ -1166,6 +1190,143 @@ async function main() {
   );
   healthComfy = "running";
   setupRepairPlanNeeded = false;
+
+  // Repair polling follows the local /api/stack services rather than /api/health.
+  harness.state.setupRepair.executing = false;
+  harness.state.setupRepair.plan = {
+    needed: true,
+    label: "Repair",
+    summary: "ComfyUI is starting",
+    token: "plan-stack",
+    issues: [],
+    actions: [{ id: "start_comfy", title: "Start ComfyUI", service: "comfy" }],
+  };
+  harness.state.setupRepair.result = {
+    ok: true,
+    summary: "ComfyUI is starting.",
+    results: [
+      { id: "start_comfy", title: "Start ComfyUI", ok: true, message: "starting" },
+    ],
+  };
+  harness.state.setupRepair.waiting = true;
+  harness.state.setupRepair.awaitedServices = ["comfy"];
+  harness.state.setupRepair.executedActions = [
+    { id: "start_comfy", title: "Start ComfyUI", service: "comfy" },
+  ];
+  harness.state.setupRepair.pollTimer = 1;
+  harness.state.setupRepair.healthUnavailable = false;
+  healthComfy = "running";
+  stackComfy = "starting";
+  await harness.pollSetupRepairProgress();
+  assert.equal(harness.state.setupRepair.waiting, true);
+  harness.renderSetupRepairModal(
+    harness.state.setupRepair.plan,
+    harness.state.setupRepair.result,
+  );
+  assert.match(
+    bySelector("#setup-repair-result").children[1].textContent,
+    /ComfyUI is starting/,
+  );
+  stackComfy = "running";
+  await harness.pollSetupRepairProgress();
+  assert.equal(harness.state.setupRepair.waiting, false);
+  assert.match(
+    harness.state.setupRepair.result.summary,
+    /ComfyUI is ready/,
+  );
+  clearTimeout(harness.state.setupRepair.closeTimer);
+  harness.state.setupRepair.closeTimer = null;
+  stackComfy = null;
+
+  // A failed forced plan refresh keeps retry refresh available and hides stale actions.
+  harness.state.setupRepair.executing = false;
+  harness.state.setupRepair.plan = {
+    needed: false,
+    label: "Repair",
+    summary: "Kiyora setup looks complete.",
+    token: "plan-stale",
+    issues: [],
+    actions: [],
+  };
+  harness.state.setupRepair.result = {
+    ok: true,
+    summary: "ComfyUI is starting.",
+    results: [
+      { id: "start_comfy", title: "Start ComfyUI", ok: true, message: "starting" },
+    ],
+  };
+  harness.state.setupRepair.waiting = true;
+  harness.state.setupRepair.awaitedServices = ["comfy"];
+  harness.state.setupRepair.executedActions = [
+    { id: "start_comfy", title: "Start ComfyUI", service: "comfy" },
+  ];
+  harness.state.setupRepair.pollTimer = 1;
+  harness.state.setupRepair.healthUnavailable = false;
+  harness.state.setupRepair.refreshError = null;
+  healthComfy = "stopped";
+  setupRepairPlanNeeded = true;
+  setupRepairPlanFail = true;
+  const failedRefreshGets = setupRepairPlanGets;
+  await harness.pollSetupRepairProgress();
+  assert.equal(harness.state.setupRepair.waiting, false);
+  assert.equal(harness.state.setupRepair.pollTimer, null);
+  assert.equal(setupRepairPlanGets, failedRefreshGets + 1);
+  assert.equal(harness.state.setupRepair.plan.needed, false);
+  assert.ok(harness.state.setupRepair.refreshError);
+  assert.equal(bySelector("#btn-setup-repair").classList.hidden, false);
+  harness.renderSetupRepairModal(
+    harness.state.setupRepair.plan,
+    harness.state.setupRepair.result,
+  );
+  assert.match(bySelector("#setup-repair-error").textContent, /Could not refresh/);
+  assert.equal(bySelector("#btn-refresh-setup-repair").classList.hidden, false);
+  assert.equal(bySelector("#btn-run-setup-repair").classList.hidden, true);
+  assert.match(bySelector("#setup-repair-note").textContent, /Retry refresh/);
+  setupRepairPlanFail = false;
+  assert.equal(await harness.retrySetupRepairRefresh(), true);
+  assert.equal(harness.state.setupRepair.refreshError, null);
+  assert.equal(harness.state.setupRepair.plan.token, "plan-2");
+  assert.equal(harness.state.setupRepair.plan.needed, true);
+  assert.equal(bySelector("#btn-refresh-setup-repair").classList.hidden, true);
+  assert.equal(bySelector("#setup-repair-error").textContent, "");
+  healthComfy = "running";
+  setupRepairPlanNeeded = false;
+
+  // A failed refresh in the stale-token path does not reoffer rejected actions.
+  harness.state.setupRepair.executing = false;
+  harness.state.setupRepair.waiting = false;
+  harness.state.setupRepair.refreshError = null;
+  harness.state.setupRepair.plan = {
+    needed: true,
+    label: "Repair",
+    summary: "Stale token plan",
+    token: "old-token",
+    issues: [],
+    actions: [{ id: "refresh", title: "Refresh" }],
+  };
+  harness.state.setupRepair.result = null;
+  setupRepairPostMode = "conflict";
+  setupRepairPlanFail = true;
+  await harness.runSetupRepair();
+  assert.equal(harness.state.setupRepair.waiting, false);
+  assert.ok(harness.state.setupRepair.refreshError);
+  assert.equal(harness.state.setupRepair.plan.token, "old-token");
+  assert.match(
+    bySelector("#setup-repair-error").textContent,
+    /could not be loaded/,
+  );
+  harness.renderSetupRepairModal(harness.state.setupRepair.plan, null);
+  assert.equal(bySelector("#btn-run-setup-repair").classList.hidden, true);
+  assert.equal(bySelector("#btn-refresh-setup-repair").classList.hidden, false);
+  assert.match(
+    bySelector("#setup-repair-actions").children[0].textContent,
+    /hidden/i,
+  );
+  setupRepairPlanFail = false;
+  setupRepairPlanNeeded = true;
+  assert.equal(await harness.retrySetupRepairRefresh(), true);
+  assert.equal(harness.state.setupRepair.plan.token, "plan-2");
+  assert.equal(harness.state.setupRepair.refreshError, null);
 
   // Polling refreshes the catalog row when an install finishes.
   harness.state.modelManager.operations.clear();
