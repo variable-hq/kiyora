@@ -648,7 +648,7 @@ vm.runInContext(
     + "controlModelOperation, renderModelOperations, createModelOperation, "
     + "pollModelOperations, refreshModelOperation, runSetupRepair, "
     + "refreshSetupRepair, retrySetupRepairRefresh, renderSetupRepairModal, "
-    + "pollSetupRepairProgress};",
+    + "pollSetupRepairProgress, openSetupRepairModal};",
   context,
   { filename: appPath },
 );
@@ -1444,6 +1444,57 @@ async function main() {
   assert.notEqual(harness.state.setupRepair.pollTimer, null);
   assert.equal(bySelector("#setup-repair-error").textContent, "");
   assert.equal(bySelector("#setup-repair-error").classList.hidden, true);
+  stackComfy = "running";
+  await harness.pollSetupRepairProgress();
+  assert.equal(harness.state.setupRepair.waiting, false);
+  assert.equal(harness.state.setupRepair.pollTimer, null);
+  assert.match(
+    harness.state.setupRepair.result.summary,
+    /Repair complete — ComfyUI is ready/,
+  );
+  clearTimeout(harness.state.setupRepair.closeTimer);
+  harness.state.setupRepair.closeTimer = null;
+  stackComfy = null;
+  setupRepairPlanNeeded = true;
+
+  // Reopening repair during a conflict continuation shows the waiting dialog
+  // instead of reporting completion while readiness polling is active.
+  harness.state.setupRepair.executing = false;
+  harness.state.setupRepair.waiting = false;
+  harness.state.setupRepair.refreshError = "temporary setup failure";
+  harness.state.setupRepair.result = null;
+  harness.state.setupRepair.awaitedServices = [];
+  harness.state.setupRepair.plan = {
+    needed: false,
+    label: "Repair",
+    summary: "Kiyora setup looks complete.",
+    token: "plan-reopen",
+    issues: [],
+    actions: [],
+  };
+  harness.state.setupRepair.conflictPending = true;
+  harness.state.setupRepair.conflictServices = ["comfy"];
+  harness.state.setupRepair.executedActions = [
+    { id: "start_comfy", title: "Start ComfyUI", service: "comfy" },
+  ];
+  delete bySelector("#btn-setup-repair")["aria-expanded"];
+  setupRepairPlanNeeded = false;
+  setupRepairPlanFail = false;
+  stackComfy = "starting";
+  healthComfy = "running";
+  const toastsBeforeReopen = bySelector("#toasts").children.length;
+  await harness.openSetupRepairModal();
+  assert.equal(harness.state.setupRepair.conflictPending, false);
+  assert.equal(harness.state.setupRepair.waiting, true);
+  assert.deepEqual(
+    Array.from(harness.state.setupRepair.awaitedServices),
+    ["comfy"],
+  );
+  assert.notEqual(harness.state.setupRepair.pollTimer, null);
+  assert.equal(bySelector("#toasts").children.length, toastsBeforeReopen);
+  assert.match(bySelector("#setup-repair-summary").textContent, /waiting/i);
+  assert.equal(bySelector("#btn-run-setup-repair").classList.hidden, true);
+  assert.equal(bySelector("#btn-setup-repair")["aria-expanded"], "true");
   stackComfy = "running";
   await harness.pollSetupRepairProgress();
   assert.equal(harness.state.setupRepair.waiting, false);
