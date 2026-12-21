@@ -178,10 +178,14 @@ def _discover_models(payload) -> list[dict] | None:
             continue
         if record.get("enabled") is False:
             continue
-        provider = str(record.get("providerID") or "").strip()
-        model_id = str(record.get("id") or "").strip()
+        provider_value = record.get("providerID")
+        model_value = record.get("id")
+        if not isinstance(provider_value, str) or not isinstance(model_value, str):
+            return None
+        provider = provider_value.strip()
+        model_id = model_value.strip()
         if not provider or not model_id:
-            continue
+            return None
         selector = f"{provider}/{model_id}"
         if selector in seen:
             continue
