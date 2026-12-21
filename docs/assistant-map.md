@@ -34,7 +34,7 @@ and [kira.md](guides/kira.md).
 | `app/sysmon.py` | nvidia-smi + `/proc/meminfo` snapshot |
 | `app/setup_repair.py` | Read-only setup/repair detection and confirmed repair actions using existing setup flows |
 | `app/assistant_providers.py` | Inactive provider/capability contract, Qwen Local, OpenAI-compatible and OpenCode adapters |
-| `app/chat.py` | Kira identity, current OpenCode subprocess, streaming, modes, prompt rewrite |
+| `app/chat.py` | Kira identity, OpenCode model discovery/cache, streaming, modes, prompt rewrite |
 | `app/sandbox.py` | bubblewrap mount policy: staged Guide runtime, read-only Admin, workspace clones |
 | `app/actions.py` | per-turn tokens for Kira's typed stack tools |
 | `app/kira_cli.py` | `kiyora kira list` / `kiyora kira land` workspace landing |
@@ -182,10 +182,12 @@ and [kira.md](guides/kira.md).
     (`#btn-custom-models-import`) and **Refresh inventory**
     (`#btn-custom-models-refresh`); then the Model Manager with fit labels,
     downloads, verify and repair (`#btn-refresh-models`).
-  - **Assistant**: `#assistant-provider`, `#assistant-model`,
-    `#assistant-endpoint`, `#assistant-api-key-env`, `#btn-test-assistant`,
-    `#assistant-status`, `#assistant-capabilities` and `#enhance-engine`
-    (stored metadata only; the provider decides Enhance).
+  - **Assistant**: `#assistant-provider`, `#assistant-model` (with
+    `#assistant-model-options` datalist), `#assistant-endpoint`,
+    `#assistant-api-key-env`, `#btn-test-assistant`, `#assistant-status`,
+    `#assistant-capabilities`, `#assistant-model-source` (OpenCode catalog vs
+    built-in fallback) and `#enhance-engine` (stored metadata only; the provider
+    decides Enhance).
   - **Paid** (global) holds `#paid-backend-list` (per-backend dot, URL, flags and
     a **Test** button), `#paid-confirm` and `#paid-ledger` (last five rows).
   Paths and inbound intake live in the Docs modal.
@@ -222,7 +224,8 @@ and [kira.md](guides/kira.md).
 - Recipe modals: `#recipe-form-modal`, `#recipe-import-modal` and
   `#recipe-view-modal`, opened from the Create Recipes tab.
 - Kira drawer: `#chat-drawer`, `#chat-log`, `#chat-input`, `#chat-admin`,
-  `#chat-workspace`, `#chat-workspace-wrap`, `#chat-model`, `#chat-context`
+  `#chat-workspace`, `#chat-workspace-wrap`, `#chat-model` (populated from
+  OpenCode's live catalog, built-in fallback on failure), `#chat-context`
   (amber at 60%, red at 85%) inside `#chat-context-view`, whose hover/focus
   reveals `#btn-chat-compact`; `#chat-suggest` is rendered context-aware (max 3,
   horizontal scroll) by `renderChatSuggestions` from

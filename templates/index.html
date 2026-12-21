@@ -1151,7 +1151,7 @@
             <label class="field">
               <span>Model</span>
               <input id="assistant-model" maxlength="200" autocomplete="off"
-                     placeholder="qwen3">
+                     list="assistant-model-options" placeholder="qwen3">
             </label>
             <label class="field">
               <span>Endpoint</span>
@@ -1177,6 +1177,8 @@
             </p>
           </div>
           <p class="tiny muted" id="assistant-capabilities"></p>
+          <p class="tiny muted" id="assistant-model-source"></p>
+          <datalist id="assistant-model-options"></datalist>
           <input type="hidden" id="enhance-engine" value="qwen3">
         </div>
         </section>

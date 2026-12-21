@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from . import actions, config, sandbox
 
@@ -36,8 +37,7 @@ ASSISTANT_IDENTITY = {
     "tagline": "The thread through Kiyora.",
 }
 
-# Curated on purpose: the local catalog lists 23 models, but Kiyora offers the two
-# Flash tiers so the choice stays predictable and the free default is explicit.
+# Built-in fallback: used when OpenCode's live model catalog cannot be read.
 CURATED_MODELS: tuple[dict, ...] = (
     {
         "id": "opencode/deepseek-v4.1-flash-free",
@@ -68,6 +68,16 @@ COMPACT_AT = {
     "opencode/deepseek-v4.1-flash-free": 160_000,
     "opencode-go/deepseek-v4.1-flash": 400_000,
 }
+MODEL_COMPACT_RATIO = 0.8
+MODEL_CONTEXT_FALLBACK = 32_768
+MODEL_DISCOVERY_TTL_S = 30.0
+MODEL_DISCOVERY_TIMEOUT_S = 2.0
+_MODEL_CATALOG: dict = {
+    "models": [dict(item) for item in CURATED_MODELS],
+    "source": "builtin",
+    "error": None,
+    "fetched_at": 0.0,
+}
 
 
 class ChatError(RuntimeError):
@@ -86,34 +96,232 @@ def available() -> bool:
 
 
 def list_models() -> list[dict]:
-    """The curated model selector offered in the drawer."""
-    return [dict(item) for item in CURATED_MODELS]
+    """Current model selector, cached from OpenCode or built-in fallback."""
+    return [dict(item) for item in _MODEL_CATALOG["models"]]
+
+
+def model_catalog_source() -> str:
+    return str(_MODEL_CATALOG.get("source") or "builtin")
+
+
+def model_catalog_error() -> str | None:
+    value = _MODEL_CATALOG.get("error")
+    return str(value) if value else None
+
+
+def reset_model_catalog() -> None:
+    """Reset discovery state; used on tests and when the catalog is invalidated."""
+    _MODEL_CATALOG.update({
+        "models": [dict(item) for item in CURATED_MODELS],
+        "source": "builtin",
+        "error": None,
+        "fetched_at": 0.0,
+    })
+
+
+def _positive_int(value) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _model_is_free(cost) -> bool:
+    if not isinstance(cost, list) or not cost:
+        return False
+    for entry in cost:
+        if not isinstance(entry, dict):
+            return False
+        prices = [entry.get(key) for key in (
+            "input",
+            "output",
+            "cache_read",
+            "cache_write",
+        )]
+        cache = entry.get("cache")
+        if isinstance(cache, dict):
+            prices.extend(cache.get(key) for key in ("read", "write"))
+        for raw in prices:
+            try:
+                price = float(raw or 0)
+            except (TypeError, ValueError):
+                return False
+            if price > 0:
+                return False
+    return True
+
+
+def _model_context_limit(record: dict) -> int:
+    limit = record.get("limit")
+    if not isinstance(limit, dict):
+        limit = {}
+    context = _positive_int(limit.get("context"))
+    input_limit = _positive_int(limit.get("input"))
+    if context and input_limit:
+        return min(context, input_limit)
+    return context or input_limit or MODEL_CONTEXT_FALLBACK
+
+
+def _discover_models(payload) -> list[dict] | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return None
+    models: list[dict] = []
+    seen: set[str] = set()
+    for record in data:
+        if not isinstance(record, dict):
+            return None
+        if record.get("type") not in (None, "chat"):
+            continue
+        if record.get("enabled") is False:
+            continue
+        provider_value = record.get("providerID")
+        model_value = record.get("id")
+        if not isinstance(provider_value, str) or not isinstance(model_value, str):
+            return None
+        provider = provider_value.strip()
+        model_id = model_value.strip()
+        if not provider or not model_id:
+            return None
+        selector = f"{provider}/{model_id}"
+        if selector in seen:
+            continue
+        seen.add(selector)
+        capabilities = record.get("capabilities")
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+        inputs = capabilities.get("input")
+        if not isinstance(inputs, list):
+            inputs = []
+        models.append({
+            "id": selector,
+            "name": str(record.get("name") or model_id).strip() or model_id,
+            "provider": provider,
+            "free": _model_is_free(record.get("cost")),
+            "context": _model_context_limit(record),
+            "image": "image" in inputs,
+            "tools": capabilities.get("tools") is not False,
+        })
+    return models
+
+
+def _discovery_failed(
+    message: str,
+    now: float,
+    *,
+    preserve_live: bool = True,
+) -> list[dict]:
+    if (
+        preserve_live
+        and _MODEL_CATALOG.get("source") == "opencode"
+        and _MODEL_CATALOG.get("models")
+    ):
+        _MODEL_CATALOG["error"] = message
+        _MODEL_CATALOG["fetched_at"] = now
+        return list_models()
+    _MODEL_CATALOG.update({
+        "models": [dict(item) for item in CURATED_MODELS],
+        "source": "builtin",
+        "error": message,
+        "fetched_at": now,
+    })
+    return list_models()
+
+
+async def refresh_models(*, force: bool = False) -> list[dict]:
+    """Read OpenCode's available chat models, with a cached fallback."""
+    now = time.monotonic()
+    fetched_at = float(_MODEL_CATALOG.get("fetched_at") or 0.0)
+    if not force and fetched_at and now - fetched_at < MODEL_DISCOVERY_TTL_S:
+        return list_models()
+    if not available():
+        return _discovery_failed("OpenCode CLI is not available", now)
+    query = urlencode({"location[directory]": str(config.ASSETS_DIR)})
+    try:
+        raw = await _opencode_api(
+            "get",
+            f"/api/model?{query}",
+            timeout=MODEL_DISCOVERY_TIMEOUT_S,
+        )
+    except Exception:
+        raw = None
+    if raw is None:
+        return _discovery_failed("could not read OpenCode models", now)
+    try:
+        payload = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return _discovery_failed("OpenCode returned an invalid model list", now)
+    discovered = _discover_models(payload)
+    if discovered is None:
+        return _discovery_failed("OpenCode returned an invalid model list", now)
+    if not discovered:
+        return _discovery_failed(
+            "OpenCode reported no available models",
+            now,
+            preserve_live=False,
+        )
+    _MODEL_CATALOG.update({
+        "models": discovered,
+        "source": "opencode",
+        "error": None,
+        "fetched_at": now,
+    })
+    return list_models()
+
+
+def _model_compact_at(item: dict) -> int:
+    limit = int(item.get("context") or MODEL_CONTEXT_FALLBACK)
+    explicit = item.get("compact_at")
+    if isinstance(explicit, int) and 0 < explicit <= limit:
+        return explicit
+    return max(1, int(limit * MODEL_COMPACT_RATIO))
 
 
 def default_model(admin: bool) -> str:
-    """Guide uses the free Flash tier; admin uses the paid tier by default."""
+    """Configured default when available, else a suitable live fallback."""
+    models = list_models()
+    ids = {item["id"] for item in models}
     configured = config.CHAT_MODEL_ADMIN if admin else config.CHAT_MODEL_GUIDE
-    if configured in _MODEL_IDS:
+    if configured in ids:
         return configured
-    return CURATED_MODELS[1]["id"] if admin else CURATED_MODELS[0]["id"]
+    curated = CURATED_MODELS[1]["id"] if admin else CURATED_MODELS[0]["id"]
+    if curated in ids:
+        return curated
+    candidates = [item for item in models if item.get("tools", True)]
+    if not admin:
+        free_candidates = [item for item in candidates if item.get("free")]
+        if free_candidates:
+            return free_candidates[0]["id"]
+    if candidates:
+        return candidates[0]["id"]
+    return models[0]["id"] if models else configured
 
 
 def _accepts_image(model_id: str) -> bool:
-    return any(item["id"] == model_id and item["image"] for item in CURATED_MODELS)
+    return any(item["id"] == model_id and item.get("image") for item in list_models())
 
 
 def resolve_model(requested: str | None, admin: bool, has_image: bool) -> str:
     """Validate a requested model and fall back for image-only turns."""
     model = (requested or "").strip() or default_model(admin)
-    if model not in _MODEL_IDS:
+    models = list_models()
+    ids = {item["id"] for item in models}
+    if model not in ids:
         raise ChatError(f"unknown model: {model}")
     if has_image and not _accepts_image(model):
         fallback = config.CHAT_VISION_MODEL
-        model = (
-            fallback
-            if fallback in _MODEL_IDS and _accepts_image(fallback)
-            else default_model(admin)
-        )
+        if fallback in ids and _accepts_image(fallback):
+            return fallback
+        default = default_model(admin)
+        if _accepts_image(default):
+            return default
+        for item in models:
+            if item.get("image"):
+                return item["id"]
+        raise ChatError("no assistant model supports images")
     return model
 
 
@@ -124,6 +332,8 @@ def public_status() -> dict:
         "model": default_model(False),
         "vision_model": config.CHAT_VISION_MODEL or default_model(False),
         "models": list_models(),
+        "models_source": model_catalog_source(),
+        "models_error": model_catalog_error(),
         "defaults": {"guide": default_model(False), "admin": default_model(True)},
         "agents": {
             "guide": config.CHAT_AGENT_GUIDE,
@@ -165,13 +375,16 @@ def job_suggestions(latest: dict | None) -> list[dict[str, str]]:
 
 def context_info(model_id: str | None, tokens: int | None) -> dict:
     """Shape one context-usage reading for the drawer and the pre-flight."""
-    item = next((m for m in CURATED_MODELS if m["id"] == model_id), CURATED_MODELS[0])
-    limit = int(item["context"])
+    models = list_models()
+    item = next((m for m in models if m["id"] == model_id), None)
+    if item is None:
+        item = models[0] if models else dict(CURATED_MODELS[0])
+    limit = int(item.get("context") or MODEL_CONTEXT_FALLBACK)
     return {
         "model": item["id"],
         "tokens": int(tokens or 0),
         "limit": limit,
-        "compact_at": COMPACT_AT.get(item["id"], int(limit * 0.75)),
+        "compact_at": _model_compact_at(item),
     }
 
 
@@ -555,6 +768,11 @@ class ChatManager:
         if session_id and tokens is not None:
             self._usage[session_id] = max(0, int(tokens))
 
+    async def load_provider(self, *, refresh: bool = False) -> OpenCodeProvider:
+        """Refresh OpenCode's model catalog, then expose the provider."""
+        await refresh_models(force=refresh)
+        return self.as_provider()
+
     def as_provider(self) -> OpenCodeProvider:
         """Expose the current OpenCode path without changing the active default."""
         from .assistant_providers import (
@@ -563,25 +781,29 @@ class ChatManager:
             ProviderModel,
         )
 
-        capabilities = ProviderCapabilities(
-            chat_stream=True,
-            rewrite=True,
-            vision=True,
-            tool_calls=True,
-            repository_tools=True,
-            session_context=True,
-        )
-        models = (
-            ProviderModel(
-                id=item["id"],
-                name=item["name"],
-                provider=OpenCodeProvider.provider_id,
-                context_limit=item["context"],
-                compact_at=COMPACT_AT.get(item["id"]),
-                capabilities=capabilities,
+        models = []
+        for item in list_models():
+            supports_tools = bool(item.get("tools", True))
+            capabilities = ProviderCapabilities(
+                chat_stream=True,
+                rewrite=True,
+                vision=bool(item.get("image")),
+                tool_calls=supports_tools,
+                repository_tools=supports_tools,
+                session_context=True,
+                local_lifecycle=False,
             )
-            for item in CURATED_MODELS
-        )
+            models.append(
+                ProviderModel(
+                    id=item["id"],
+                    name=item["name"],
+                    provider=OpenCodeProvider.provider_id,
+                    context_limit=int(item.get("context") or MODEL_CONTEXT_FALLBACK),
+                    compact_at=_model_compact_at(item),
+                    capabilities=capabilities,
+                    free=bool(item.get("free")) if isinstance(item.get("free"), bool) else None,
+                )
+            )
         return OpenCodeProvider(self, models=models, available=available)
 
     async def rewrite_prompt(
@@ -659,6 +881,7 @@ class ChatManager:
 
         mode = "admin" if admin else "guide"
         nsfw = bool((ui_state.get("settings") or {}).get("nsfw_enabled"))
+        await refresh_models()
         chosen_model = resolve_model(model, admin, bool(attachments))
         chosen_agent = agent or (
             config.CHAT_AGENT_ADMIN if admin else config.CHAT_AGENT_GUIDE

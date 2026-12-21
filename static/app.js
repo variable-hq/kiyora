@@ -97,6 +97,7 @@ const state = {
     maxImageBytes: 10 * 1024 * 1024,
     busy: false,
     enabled: true,
+    adminAllowed: true,
     messages: [],
     provider: null,
     providerName: null,
@@ -7884,25 +7885,70 @@ function formatContext(tokens) {
   return tokens ? " · " + formatTokens(tokens) : "";
 }
 
+function updateAssistantModelSource(info) {
+  const source = $("#assistant-model-source");
+  if (!source) return;
+  const providerId = info.provider?.id || "";
+  if (providerId !== "opencode") {
+    source.textContent = "";
+    return;
+  }
+  if (info.models_source === "opencode") {
+    source.textContent =
+      `Models come from OpenCode (${(info.models || []).length} available). ` +
+      "Add providers with `opencode auth login` or `/connect`, then refresh.";
+  } else {
+    const detail = info.models_error ? ` (${info.models_error})` : "";
+    source.textContent =
+      "Using built-in fallback models" + detail + ". " +
+      "Add providers with `opencode auth login` or `/connect`, then refresh.";
+  }
+}
+
 function populateChatModels(info) {
   state.chat.models = Array.isArray(info.models) ? info.models : [];
   state.chat.defaults = info.defaults || state.chat.defaults;
   const select = $("#chat-model");
   if (!select) return;
   select.innerHTML = "";
+  const datalist = $("#assistant-model-options");
+  if (datalist) datalist.innerHTML = "";
   for (const item of state.chat.models) {
     const option = document.createElement("option");
     option.value = item.id;
     option.textContent = `${item.name}${item.free ? " · free" : ""}${formatContext(item.context)}`;
+    option.title = item.id;
     select.appendChild(option);
+    if (datalist) {
+      const suggestion = document.createElement("option");
+      suggestion.value = item.id;
+      suggestion.label = `${item.name}${item.free ? " · free" : ""}`;
+      datalist.appendChild(suggestion);
+    }
   }
   const stored = localStorage.getItem(CHAT_MODEL_STORAGE);
   const valid = state.chat.models.some((item) => item.id === stored);
   state.chat.model = valid ? stored : defaultModelForMode();
   if (state.chat.model) select.value = state.chat.model;
   select.disabled = state.chat.models.length < 2 || state.chat.busy;
+  const source = info.models_source === "opencode"
+    ? "Models from OpenCode"
+    : info.provider?.id === "opencode"
+      ? "Built-in fallback models"
+      : "";
+  select.title = source
+    ? `${source} · choose the model powering Kira`
+    : "Model powering Kira";
+  updateAssistantModelSource(info);
   applySelectedModelCapabilities();
   updateChatCapabilities();
+}
+
+function selectedModelCapabilities() {
+  const selected = state.chat.models.find(
+    (item) => item.id === state.chat.model,
+  );
+  return selected?.capabilities || state.chat.capabilities || {};
 }
 
 function applySelectedModelCapabilities() {
@@ -7912,6 +7958,11 @@ function applySelectedModelCapabilities() {
   if (selected?.capabilities) {
     state.chat.capabilities = selected.capabilities;
   }
+}
+
+function selectedModelSupportsAdmin() {
+  if (!state.chat.enabled || !state.chat.adminAllowed) return false;
+  return Boolean(selectedModelCapabilities().repository_tools);
 }
 
 function updateChatCapabilities() {
@@ -7940,16 +7991,32 @@ function updateChatCapabilities() {
 }
 
 function updateChatMode() {
+  const capabilitiesKnown = Boolean(
+    state.chat.statusLoaded && state.chat.models.length,
+  );
+  const canAdmin = capabilitiesKnown && selectedModelSupportsAdmin();
+  if (capabilitiesKnown && !canAdmin) {
+    state.chat.admin = false;
+  }
   const admin = state.chat.admin;
   const workspace = admin && state.chat.workspace;
   $("#chat-mode-badge").textContent = admin
     ? (workspace ? "admin · clone" : "admin · read-only")
     : "guide";
-  $("#chat-admin").checked = admin;
+  const adminToggle = $("#chat-admin");
+  if (adminToggle) {
+    adminToggle.checked = admin;
+    adminToggle.disabled = capabilitiesKnown ? !canAdmin : true;
+    adminToggle.title = !capabilitiesKnown
+      ? "Loading assistant capabilities…"
+      : canAdmin
+        ? ""
+        : "The selected model does not support Admin / Workspace.";
+  }
   const box = $("#chat-workspace");
   if (box) {
     const blocked = !state.chat.sandbox || !state.chat.sandbox.enabled;
-    box.checked = state.chat.workspace;
+    box.checked = workspace;
     box.disabled = !admin || blocked;
     box.title = blocked
       ? "Workspace mode needs bubblewrap, which is unavailable on this machine."
@@ -7975,7 +8042,9 @@ function updateChatMode() {
   if (state.chat.statusLoaded && state.chat.enabled) {
     $("#chat-sub").textContent = chatModeSubText();
   }
-  localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
+  if (capabilitiesKnown) {
+    localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
+  }
   // Until the user picks a model explicitly, follow the mode default.
   if (!localStorage.getItem(CHAT_MODEL_STORAGE) && state.chat.models.length) {
     state.chat.model = defaultModelForMode();
@@ -8179,6 +8248,17 @@ function applyChatStatus(info) {
   state.chat.providerName = info.provider?.name || state.chat.provider;
   state.chat.capabilities = info.capabilities || {};
   state.chat.enabled = Boolean(info.available);
+  const adminPolicy = typeof info.admin_policy_enabled === "boolean"
+    ? info.admin_policy_enabled
+    : typeof info.admin_enabled === "boolean"
+      ? (
+        info.admin_enabled
+        || (info.models || []).some(
+          (item) => item?.capabilities?.repository_tools,
+        )
+      )
+      : true;
+  state.chat.adminAllowed = Boolean(info.available && adminPolicy);
   state.chat.statusLoaded = true;
   state.chat.bootId = info.boot_id || null;
   state.chat.sandbox = info.sandbox || null;
@@ -8191,8 +8271,7 @@ function applyChatStatus(info) {
   }
   applyAssistantIdentity(info.identity);
   populateChatModels(info);
-  $("#chat-admin").disabled = !info.available || !info.admin_enabled;
-  if (!info.admin_enabled) {
+  if (!state.chat.adminAllowed) {
     state.chat.admin = false;
   } else if (localStorage.getItem(CHAT_ADMIN_STORAGE) === null) {
     state.chat.admin = Boolean(info.admin);
@@ -9536,6 +9615,8 @@ function bind() {
       refreshChatContext();
     } catch (error) {
       console.warn("chat mode save failed", error);
+      state.chat.admin = false;
+      updateChatMode();
     }
   });
   $("#chat-workspace").addEventListener("change", () => {
