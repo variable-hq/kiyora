@@ -115,5 +115,7 @@ and **Free memory**. Click the
 **Metrics** heading to open `/metrics` for the full breakdown: success rate,
 volume, per-profile success and duration, the last seven days, and recent jobs.
 
-**Assistant** — guide/admin chat with optional screen capture. Press `Enter` to
-send, `Shift+Enter` for a newline.
+**Assistant** — guide/admin chat with optional screen capture. The model selector
+lists OpenCode's currently available models; add providers in OpenCode with
+`opencode auth login` or `/connect`. Press `Enter` to send, `Shift+Enter` for a
+newline.

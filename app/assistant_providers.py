@@ -59,6 +59,7 @@ class ProviderModel:
     context_limit: int | None
     compact_at: int | None = None
     capabilities: ProviderCapabilities = field(default_factory=ProviderCapabilities)
+    free: bool | None = None
 
     def __post_init__(self) -> None:
         if not self.id.strip() or not self.name.strip():
@@ -83,7 +84,7 @@ class ProviderModel:
         }
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "provider": self.provider,
@@ -91,6 +92,9 @@ class ProviderModel:
             "compact_at": self.compact_at,
             "capabilities": self.capabilities.as_dict(),
         }
+        if self.free is not None:
+            payload["free"] = self.free
+        return payload
 
 
 @dataclass(frozen=True)
@@ -495,6 +499,7 @@ class OpenAICompatibleProvider(AssistantProvider):
                 context_limit=model.context_limit,
                 compact_at=model.compact_at,
                 capabilities=model.capabilities,
+                free=model.free,
             )
             for model in models
         )
@@ -1016,6 +1021,7 @@ class LocalQwenProvider(OpenAICompatibleProvider):
             context_limit=model.context_limit,
             compact_at=model.compact_at,
             capabilities=capabilities,
+            free=model.free,
         )
         super().__init__(
             base_url=base_url,
@@ -1058,6 +1064,7 @@ class OpenCodeProvider(AssistantProvider):
                     context_limit=model.context_limit,
                     compact_at=model.compact_at,
                     capabilities=model.capabilities,
+                    free=model.free,
                 )
                 for model in models
             ),

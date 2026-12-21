@@ -415,6 +415,8 @@ def _remember_assistant_tested_model(configured: dict, model: dict) -> None:
         "compact_at": compact,
         "tested_at": db.now_iso(),
     }
+    if isinstance(model.get("free"), bool):
+        record["free"] = model["free"]
     updated = [
         item for item in entries
         if isinstance(item, dict) and str(item.get("id") or "") != model_id
@@ -448,6 +450,7 @@ def _assistant_record_model(
         context_limit=context,
         compact_at=compact,
         capabilities=capabilities,
+        free=record.get("free") if isinstance(record.get("free"), bool) else None,
     )
 
 
@@ -470,19 +473,24 @@ def _provider_catalog(
     configured: dict | None = None,
 ) -> list[dict]:
     provider_models = list(provider.models)
-    tested = _assistant_tested_models(configured) if configured is not None else []
+    is_opencode = provider.provider_id == "opencode"
+    tested = (
+        []
+        if is_opencode
+        else (_assistant_tested_models(configured) if configured is not None else [])
+    )
     tested_ids = {
         str(item.get("id") or "").strip()
         for item in tested
         if str(item.get("id") or "").strip()
     }
-    if pinned_model:
+    if pinned_model and not is_opencode:
         allowed = {pinned_model, *tested_ids}
         models = [model for model in provider_models if model.id in allowed]
     else:
         models = provider_models
     known = {model.id for model in models}
-    if provider.provider_id != DEFAULT_PROVIDER_ID:
+    if provider.provider_id != DEFAULT_PROVIDER_ID and not is_opencode:
         for record in tested:
             model_id = str(record.get("id") or "").strip()
             if not model_id or model_id in known:
@@ -517,8 +525,8 @@ def _assistant_defaults(
     }
     if selected and selected in available_ids:
         return {"guide": selected, "admin": selected}
-    pinned = configured.get("model")
-    if pinned:
+    pinned = str(configured.get("model") or "").strip()
+    if pinned and pinned in available_ids:
         return {"guide": pinned, "admin": pinned}
     if configured.get("provider_id", configured.get("provider")) == "opencode":
         return {
@@ -799,8 +807,8 @@ def _openai_provider(selection: ProviderSelection) -> OpenAICompatibleProvider:
     )
 
 
-def _opencode_provider(_selection: ProviderSelection):
-    return chat_manager.as_provider()
+async def _opencode_provider(_selection: ProviderSelection):
+    return await chat_manager.load_provider()
 
 
 assistant_provider_resolver = ProviderResolver({
@@ -829,8 +837,10 @@ def _assistant_selection(
     selected_model = model or stored_default or configured_model
     if effective_provider == DEFAULT_PROVIDER_ID and not selected_model:
         selected_model = "qwen3"
-    elif effective_provider == "opencode" and not selected_model:
-        selected_model = chat.default_model(admin)
+    elif effective_provider == "opencode":
+        known_ids = {item["id"] for item in chat.list_models()}
+        if not selected_model or (model is None and selected_model not in known_ids):
+            selected_model = chat.default_model(admin)
     return ProviderSelection(
         use=use,
         provider=provider,
@@ -842,6 +852,19 @@ def _assistant_selection(
         endpoint=configured["endpoint"] or None,
         api_key_env=configured["api_key_env"],
     )
+
+
+async def _assistant_selection_async(
+    use: str,
+    **kwargs,
+) -> ProviderSelection:
+    configured = kwargs.get("configured")
+    if configured is None:
+        configured = _assistant_provider_config()
+        kwargs["configured"] = configured
+    if configured.get("provider_id") == "opencode":
+        await chat.refresh_models()
+    return _assistant_selection(use, **kwargs)
 
 
 async def _resolve_assistant(
@@ -906,7 +929,9 @@ async def _assistant_probe(use: str) -> dict:
             raise AssistantProviderUnavailable(
                 "selected assistant provider is unavailable"
             )
-        selection = _assistant_selection(use, configured=configured_snapshot)
+        selection = await _assistant_selection_async(
+            use, configured=configured_snapshot
+        )
         resolved = await _resolve_assistant(selection)
     except AssistantProviderError as exc:
         _, detail = _assistant_safe_failure(exc)
@@ -965,20 +990,26 @@ async def _assistant_probe(use: str) -> dict:
                 "capabilities": effective_capabilities.as_dict(),
             }
             models = [model]
-        for record in _assistant_tested_models(configured_snapshot or configured):
-            rid = str(record.get("id") or "").strip()
-            if not rid or any(item.get("id") == rid for item in models):
-                continue
-            try:
-                entry = _assistant_record_model(
-                    configured["provider_id"],
-                    record,
-                    effective_capabilities,
-                ).as_dict()
-            except (ValueError, TypeError):
-                continue
-            models.append(entry)
+        if configured["provider_id"] != "opencode":
+            for record in _assistant_tested_models(configured_snapshot or configured):
+                rid = str(record.get("id") or "").strip()
+                if not rid or any(item.get("id") == rid for item in models):
+                    continue
+                try:
+                    entry = _assistant_record_model(
+                        configured["provider_id"],
+                        record,
+                        effective_capabilities,
+                    ).as_dict()
+                except (ValueError, TypeError):
+                    continue
+                models.append(entry)
         defaults = _assistant_defaults(configured, models)
+        configure = (
+            "Run `opencode auth login` or /connect in OpenCode, then refresh."
+            if configured["provider"] == "opencode"
+            else "Open Settings → Assistant to configure the endpoint."
+        )
         return {
             "available": False,
             "error": detail,
@@ -992,7 +1023,9 @@ async def _assistant_probe(use: str) -> dict:
             "defaults": defaults,
             "scope": scope,
             "credential": _assistant_credential_public(configured_snapshot),
-            "configure": "Open Settings → Assistant to configure the endpoint.",
+            "models_source": chat.model_catalog_source(),
+            "models_error": chat.model_catalog_error(),
+            "configure": configure,
         }
     provider = resolved.provider
     public = resolved.public_info()
@@ -1019,6 +1052,8 @@ async def _assistant_probe(use: str) -> dict:
         "selection": public["selection"],
         "scope": scope,
         "credential": _assistant_credential_public(configured_snapshot),
+        "models_source": chat.model_catalog_source(),
+        "models_error": chat.model_catalog_error(),
         "configure": "Open Settings → Assistant to change the provider.",
     }
 
@@ -2523,6 +2558,7 @@ async def chat_status():
         },
         "boot_id": BOOT_ID,
         "admin_enabled": admin_enabled,
+        "admin_policy_enabled": config.CHAT_ADMIN_ENABLED,
         "admin": admin,
         "workspace": workspace and admin,
         "mode": "admin" if admin else "guide",
@@ -2549,6 +2585,8 @@ async def chat_models():
         "capabilities": provider["capabilities"],
         "available": provider["available"],
         "error": provider["error"],
+        "models_source": chat.model_catalog_source(),
+        "models_error": chat.model_catalog_error(),
     }
 
 
@@ -2556,7 +2594,7 @@ async def chat_models():
 async def chat_context(session_id: str | None = None, model: str | None = None):
     try:
         resolved = await _resolve_assistant(
-            _assistant_selection("chat", model=model)
+            await _assistant_selection_async("chat", model=model)
         )
     except AssistantProviderError as exc:
         status, detail = _assistant_safe_failure(exc)
@@ -2584,7 +2622,7 @@ async def chat_compact(data: ChatCompactRequest):
     """Summarise older context now; the next prompt runs against the summary."""
     try:
         resolved = await _resolve_assistant(
-            _assistant_selection("chat", model=data.model)
+            await _assistant_selection_async("chat", model=data.model)
         )
     except AssistantProviderError as exc:
         status, detail = _assistant_safe_failure(exc)
@@ -2764,6 +2802,12 @@ async def chat_provider_probe(payload: dict | None = None):
     use = str((payload or {}).get("use") or "chat").strip().lower()
     if use not in {"chat", "enhance"}:
         raise HTTPException(422, "use must be 'chat' or 'enhance'")
+    try:
+        configured = _assistant_provider_config()
+    except AssistantProviderUnavailable:
+        configured = None
+    if configured is not None and configured.get("provider_id") == "opencode":
+        await chat.refresh_models(force=True)
     result = await _assistant_probe(use)
     if result.get("available"):
         try:
@@ -2790,16 +2834,18 @@ async def chat_model(payload: dict | None = None):
         configured.get("provider_id") or DEFAULT_PROVIDER_ID
     )
     known: set[str] = set()
-    if configured.get("model"):
-        known.add(str(configured["model"]).strip())
-    if provider_id == DEFAULT_PROVIDER_ID:
-        known.add(str(configured.get("model") or "qwen3").strip())
-    elif provider_id == "opencode":
+    if provider_id == "opencode":
+        await chat.refresh_models()
         known.update(str(item["id"]) for item in chat.list_models())
-    known.update(
-        str(item.get("id") or "").strip()
-        for item in _assistant_tested_models(configured)
-    )
+    else:
+        if configured.get("model"):
+            known.add(str(configured["model"]).strip())
+        if provider_id == DEFAULT_PROVIDER_ID:
+            known.add(str(configured.get("model") or "qwen3").strip())
+        known.update(
+            str(item.get("id") or "").strip()
+            for item in _assistant_tested_models(configured)
+        )
     if model not in known:
         raise HTTPException(
             409,
@@ -3318,7 +3364,7 @@ async def chat_message(data: ChatRequest):
             data.workspace if data.workspace is not None else workspace_setting
         ))
         configured = _assistant_provider_config()
-        selection = _assistant_selection(
+        selection = await _assistant_selection_async(
             "chat",
             model=data.model,
             admin=admin,
@@ -6718,7 +6764,7 @@ async def prompt_enhance(data: PromptEnhance):
     turn = _register_assistant_turn(request_id)
     resolved: ResolvedAssistantProvider | None = None
     try:
-        selection = _assistant_selection("enhance")
+        selection = await _assistant_selection_async("enhance")
         async with _assistant_gpu_lease(selection, request_id, turn):
             resolved = await _resolve_assistant(selection)
             turn.provider = resolved.provider

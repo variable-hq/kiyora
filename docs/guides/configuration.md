@@ -141,17 +141,22 @@ variables below; a repository `.env` is not loaded implicitly.
 | Variable | Default | Purpose |
 |---|---|---|
 | `KIYORA_OPENCODE_BIN` | `~/.opencode/bin/opencode` | OpenCode CLI path |
-| `KIYORA_CHAT_MODEL_GUIDE` | `opencode/deepseek-v4.1-flash-free` | default guide model |
-| `KIYORA_CHAT_MODEL_ADMIN` | `opencode-go/deepseek-v4.1-flash` | default admin model |
-| `KIYORA_CHAT_VISION_MODEL` | empty | image fallback; empty uses the selected model |
+| `KIYORA_CHAT_MODEL_GUIDE` | `opencode/deepseek-v4.1-flash-free` | preferred guide model when OpenCode offers it |
+| `KIYORA_CHAT_MODEL_ADMIN` | `opencode-go/deepseek-v4.1-flash` | preferred admin model when OpenCode offers it |
+| `KIYORA_CHAT_VISION_MODEL` | empty | image fallback; empty uses the selected model or first image-capable model |
 | `KIYORA_CHAT_AGENT_GUIDE` | `kira-guide` | guide agent id (`kiyora-guide` remains accepted) |
 | `KIYORA_CHAT_AGENT_ADMIN` | `kira-admin` | admin agent id (`kiyora-admin` remains accepted) |
 | `KIYORA_CHAT_ADMIN` | `1` | allow Admin mode; `0` forces guide |
 | `KIYORA_CHAT_TIMEOUT_S` | `300` | per-message timeout |
 | `KIYORA_CHAT_MAX_IMAGE_MB` | `10` | screenshot size limit |
 
-Both defaults must be one of the two curated Flash ids; any other value falls
-back to the built-in default for that mode.
+The model list comes from OpenCode's available chat models (`opencode api get
+/api/model`), cached briefly with the two built-in Flash models as fallback if
+OpenCode is unavailable. Configure provider accounts/keys in OpenCode
+(`opencode auth login`, `/connect`, or provider environment variables), then use
+Settings → Assistant → Save and test connection to refresh. The preferred model
+defaults apply only when present in that catalog; otherwise Guide chooses a free
+tool-capable model and Admin chooses the first tool-capable model.
 
 ### History titles
 
