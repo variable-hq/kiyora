@@ -430,6 +430,7 @@ def _browser_command(url: str) -> list[str] | None:
 
 
 BROWSER_HELPER_TIMEOUT_S = 2.0
+BROWSER_HELPER_GRACE_S = 1.5
 _BROWSER_WORKER_CODE = r"""
 import base64
 import json
@@ -450,6 +451,7 @@ HELPER_NAMES = {
     "xdg-open",
 }
 HELPER_TIMEOUT_S = 2.0
+HELPER_GRACE_S = 1.5
 
 
 def _descendants(pid):
@@ -558,14 +560,32 @@ for command in commands:
             original = _helper_still_original(process.pid, basename)
             if not original and not _process_is_known_helper(process.pid):
                 raise SystemExit(0)
-            if original and not _descendants(process.pid):
+            if not original:
+                try:
+                    returncode = process.wait(timeout=HELPER_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    if (
+                        not _helper_still_original(process.pid, basename)
+                        and not _process_is_known_helper(process.pid)
+                    ):
+                        raise SystemExit(0)
+                    if not _descendants(process.pid):
+                        process.terminate()
+                        try:
+                            process.wait(timeout=0.5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                        continue
+                    returncode = process.wait()
+            elif not _descendants(process.pid):
                 process.terminate()
                 try:
                     process.wait(timeout=0.5)
                 except subprocess.TimeoutExpired:
                     process.kill()
                 continue
-            returncode = process.wait()
+            else:
+                returncode = process.wait()
     else:
         returncode = process.wait()
     if returncode == 0:

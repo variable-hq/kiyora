@@ -571,6 +571,56 @@ def test_browser_worker_watches_replaced_known_helper(tmp_path, monkeypatch):
     assert marker.read_text(encoding="utf-8") == "ok"
 
 
+def test_browser_worker_bounds_stalled_replaced_helper(tmp_path, monkeypatch):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    gio = tmp_path / "gio"
+    gio.write_text(
+        f"#!{sys.executable}\nimport time\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    gio.chmod(0o755)
+    xdg_open = tmp_path / "xdg-open"
+    xdg_open.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "os.execv(sys.argv[1], [sys.argv[1], 'open', sys.argv[2]])\n",
+        encoding="utf-8",
+    )
+    xdg_open.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(xdg_open), str(gio), url],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
+            ),
+            str(marker),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    assert cli._open_browser(url) is True
+    deadline = (
+        time.monotonic()
+        + cli.BROWSER_HELPER_TIMEOUT_S
+        + cli.BROWSER_HELPER_GRACE_S
+        + 3.0
+    )
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.05)
+    assert marker.exists()
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
 def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
     from app import cli
 
