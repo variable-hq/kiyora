@@ -17,11 +17,13 @@ Use the Python environment available to you; the commands here assume the repo
 For shared configuration, dependency or cross-cutting changes, use the fast
 tier or rely on CI. CI runs the required suites.
 
-`main` in the canonical repository is protected: do not push directly to it;
-changes reach it only through a reviewed pull request with required CI green.
-Open pull requests against `main` and push work branches to a fork. This
-protection does not apply to a fork; never force-push `main` in the canonical
-repository.
+`main` in the canonical repository is protected against deletion and
+non-fast-forward updates. Unless branch rules also enforce pull-request review
+and required status checks, treat those as manual merge gates: do not push
+directly to `main`; changes reach it only through a reviewed pull request with
+required CI green. Open pull requests against `main` and push work branches to a
+fork. This protection does not apply to a fork; never force-push `main` in the
+canonical repository.
 
 ## Tests
 
@@ -145,9 +147,10 @@ independent review are the gates.
   it or a related symptom reappears, look for the explicit root cause rather
   than patching symptoms again, or propose another mechanism — the reviewer may
   suggest one too. State what the approach addresses and what it leaves open.
-- **Dispositions:** fixed, waived and deferred are distinct. Owner records
-  waivers and deferrals, and a deferral links a follow-up issue or item. A
-  comment on an unaddressed Minor or Nit finding records why it is left as is.
+- **Dispositions:** fixed, waived and deferred are distinct. Only the owner
+  waives or defers a finding, recording why; a deferral links a follow-up issue
+  or item. A comment on an unaddressed Minor or Nit finding records why it is
+  left as is.
 - **Code hygiene and design:** review the change and its immediate dependencies
   for clarity, cohesion, duplication, dead code, unnecessary abstraction and
   consistency with existing patterns. A finding names a concrete issue in the
@@ -161,12 +164,23 @@ independent review are the gates.
 ## Merging
 
 Merge through a pull request once review has passed and required CI is green on
-the merge result. Reread the PR head and `main` just before merging; a changed
-head needs fresh CI. A missing or red required result is fixed forward, not
-merged around.
+the merge result. Before merging, reread the PR head and `main` and confirm the
+required checks ran on that merge result:
+
+- If the PR head changed, obtain fresh CI on the new head.
+- If `main` advanced while the PR head stayed the same, old green checks may
+  predate the new base and are not sufficient; update the branch and obtain
+  fresh CI on the new merge result, or use an enforced equivalent such as a
+  merge queue.
+- A missing or red required result is fixed forward, not merged around.
+
+When branch rules do not enforce these gates, the merger is responsible for
+checking them; GitHub's ability to merge and a stale green check are not
+sufficient.
 
 ## Exceptions
 
 If any rule in this document needs to be overruled for a critical need, raise it
 explicitly with the reason and obtain explicit approval from the owner or
-reviewer before proceeding.
+reviewer before proceeding. Exceptions never override owner-only waivers and
+deferrals or permit merging with missing or red required CI.
