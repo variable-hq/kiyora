@@ -181,7 +181,19 @@ def test_discovery_falls_back_and_preserves_last_live_catalog(monkeypatch):
     assert chat.model_catalog_source() == "opencode"
     assert chat.model_catalog_error() == "OpenCode returned an invalid model list"
 
-    _mock_api(monkeypatch, chat, _payload())
+    malformed = _model_record("live-model")
+    malformed.pop("providerID")
+    _mock_api(monkeypatch, chat, _payload(malformed))
+    malformed_live = _refresh(chat, force=True)
+    assert [item["id"] for item in malformed_live] == ["acme/live-model"]
+    assert chat.model_catalog_source() == "opencode"
+    assert chat.model_catalog_error() == "OpenCode returned an invalid model list"
+
+    disabled_malformed = _model_record("disabled-malformed", enabled=False)
+    disabled_malformed.pop("providerID")
+    embed_malformed = _model_record("embed-malformed", kind="embedding")
+    embed_malformed.pop("id")
+    _mock_api(monkeypatch, chat, _payload(disabled_malformed, embed_malformed))
     empty = _refresh(chat, force=True)
     assert [item["id"] for item in empty] == [
         item["id"] for item in chat.CURATED_MODELS
