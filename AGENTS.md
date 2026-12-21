@@ -26,7 +26,7 @@ Read this file first, then only what the task needs.
 | MCP server | [docs/guides/mcp.md](docs/guides/mcp.md) |
 | Everything else (guides, reference, user handbook) | [docs/README.md](docs/README.md) |
 | Visual and verbal identity | `BRANDS.md` (repo root, checkout only) |
-| Tests, CI and contribution workflow | [CONTRIBUTING.md](CONTRIBUTING.md) (repo root, checkout only) |
+| Tests, CI and contribution workflow | `CONTRIBUTING.md` (repo root, checkout only) |
 
 ## Everyday commands
 
