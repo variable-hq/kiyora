@@ -530,6 +530,14 @@ def _helper_still_original(pid, helper_name):
     return False
 
 
+def _process_is_known_helper(pid):
+    for argument in _process_arguments(pid):
+        name = os.path.basename(argument.replace("\\", "/")).lower()
+        if name in HELPER_NAMES:
+            return True
+    return False
+
+
 commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
 for command in commands:
     try:
@@ -547,9 +555,10 @@ for command in commands:
         try:
             returncode = process.wait(timeout=HELPER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            if not _helper_still_original(process.pid, basename):
+            original = _helper_still_original(process.pid, basename)
+            if not original and not _process_is_known_helper(process.pid):
                 raise SystemExit(0)
-            if not _descendants(process.pid):
+            if original and not _descendants(process.pid):
                 process.terminate()
                 try:
                     process.wait(timeout=0.5)
