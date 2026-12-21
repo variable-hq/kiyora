@@ -554,6 +554,114 @@ def test_owned_pid_identity_matches_configured_nondefault_command(
     assert stack._owned(service, 4242) is False
 
 
+def test_owned_allows_wrapper_script_exec_transition(tmp_path, monkeypatch):
+    from app import stack
+
+    service = dataclasses.replace(
+        stack.SERVICES["llm"],
+        command=("/tmp/start-llm.sh",),
+        working_dir=tmp_path,
+    )
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+    (tmp_path / "llm.pid").write_text("4242\n")
+    identity = {
+        "pid": 4242,
+        "argv": ["/bin/bash", "/tmp/start-llm.sh"],
+        "executable": "/usr/bin/bash",
+        "start_id": "start-a",
+        "working_dir": str(tmp_path),
+        "session_id": 4242,
+    }
+    (tmp_path / "llm.json").write_text(json.dumps(identity))
+    monkeypatch.setattr(stack, "_alive", lambda pid: True)
+
+    after_exec = {
+        **identity,
+        "argv": ["/opt/llama-server", "--port", "8080"],
+        "executable": "/opt/llama-server",
+        "working_dir": "/opt/models",
+    }
+    monkeypatch.setattr(stack, "_process_identity", lambda pid: after_exec)
+    assert stack._owned(service, 4242) is True
+
+    wrong_session = {**after_exec, "session_id": 9999}
+    monkeypatch.setattr(stack, "_process_identity", lambda pid: wrong_session)
+    assert stack._owned(service, 4242) is False
+
+    reused_pid = {**after_exec, "start_id": "start-b"}
+    monkeypatch.setattr(stack, "_process_identity", lambda pid: reused_pid)
+    assert stack._owned(service, 4242) is False
+
+
+def test_start_service_keeps_pid_after_wrapper_exec(tmp_path, monkeypatch):
+    from app import stack
+
+    service = dataclasses.replace(
+        stack.SERVICES["llm"],
+        command=("/tmp/start-llm.sh",),
+        working_dir=tmp_path,
+    )
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(stack, "_alive", lambda pid: True)
+
+    class FakeProcess:
+        pid = 4242
+
+        def terminate(self):
+            pass
+
+    monkeypatch.setattr(
+        stack.subprocess,
+        "Popen",
+        lambda *args, **kwargs: FakeProcess(),
+    )
+    identities = iter([
+        {
+            "pid": 4242,
+            "argv": ["/bin/bash", "/tmp/start-llm.sh"],
+            "executable": "/usr/bin/bash",
+            "start_id": "start-a",
+            "working_dir": str(tmp_path),
+            "session_id": 4242,
+        },
+        {
+            "pid": 4242,
+            "argv": ["/opt/llama-server", "--port", "8080"],
+            "executable": "/opt/llama-server",
+            "start_id": "start-a",
+            "working_dir": "/opt/models",
+            "session_id": 4242,
+        },
+    ])
+    monkeypatch.setattr(
+        stack,
+        "_process_identity",
+        lambda pid: next(identities),
+    )
+    manager = stack.StackManager()
+
+    async def status(_service_id):
+        pid = stack._read_pid(service)
+        owned = stack._owned(service, pid)
+        return {
+            "id": "llm",
+            "label": "LLM",
+            "state": "starting" if owned else "stopped",
+            "ok": False,
+            "pid": pid,
+        }
+
+    monkeypatch.setattr(manager, "status", status)
+
+    result = asyncio.run(
+        manager._start_service("llm", service),
+    )
+
+    assert result["state"] == "starting"
+    assert (tmp_path / "llm.pid").read_text().strip() == "4242"
+    assert json.loads((tmp_path / "llm.json").read_text())["session_id"] == 4242
+
+
 def test_stale_unverifiable_pid_is_not_signalled(tmp_path, monkeypatch):
     import asyncio
 
