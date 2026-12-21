@@ -60,9 +60,9 @@ not gates: to depart from one, say why in one line.
 - **Size a fix to its finding.** Make the smallest change that closes it, and say
   what it reopens and at what cost.
 - **Keep code and PRs free of internal process.** Internal conventions, process
-  references and historical artefacts belong only in the docs meant for them or
-  where an explicit requirement calls for them, never in code, comments or PR
-  descriptions.
+  references, historical artefacts, and internal names or subjects belong only
+  in the docs meant for them or where an explicit requirement calls for them,
+  never in code, comments or PR descriptions.
 - **Update docs with the change.** A change updates the documents it makes false
   in the same pull request.
 - **Keep changes small and focused.** Keep the frontend vanilla JS/CSS with no
