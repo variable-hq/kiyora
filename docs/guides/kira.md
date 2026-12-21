@@ -198,9 +198,14 @@ The wrapper shells out to `opencode run --format json` per message, streams text
 and tool events over SSE, and keeps the session id so follow-ups have context.
 Chat history also lives in `localStorage`; **Clear** drops both, and a Kiyora
 restart starts a new session. The server validates the requested model against
-OpenCode's live catalog, with the built-in Flash pair as fallback. The guide and
-admin defaults apply only when OpenCode offers them; otherwise Guide prefers a
-free tool-capable model and Admin uses the first tool-capable model.
+OpenCode's effective catalog (live, or the built-in Flash pair when discovery is
+unavailable); a valid empty catalog replaces stale live models but failed reads
+keep the last known live list. The guide and admin defaults apply only when
+OpenCode offers them; otherwise Guide prefers a free tool-capable model and
+Admin uses the first tool-capable model. The operator Admin policy stays
+separate from a selected model's tool capability: switching models reconciles
+the Admin/Workspace controls immediately, and models with paid cache pricing
+are not marked free.
 
 The assistant reads the effective `settings.nsfw_enabled` value from the live
 UI state. With it off, it keeps answers non-explicit. With an explicit advanced

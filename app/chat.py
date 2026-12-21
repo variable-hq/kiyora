@@ -133,9 +133,18 @@ def _model_is_free(cost) -> bool:
     for entry in cost:
         if not isinstance(entry, dict):
             return False
-        for key in ("input", "output"):
+        prices = [entry.get(key) for key in (
+            "input",
+            "output",
+            "cache_read",
+            "cache_write",
+        )]
+        cache = entry.get("cache")
+        if isinstance(cache, dict):
+            prices.extend(cache.get(key) for key in ("read", "write"))
+        for raw in prices:
             try:
-                price = float(entry.get(key) or 0)
+                price = float(raw or 0)
             except (TypeError, ValueError):
                 return False
             if price > 0:
@@ -195,8 +204,17 @@ def _discover_models(payload) -> list[dict]:
     return models
 
 
-def _discovery_failed(message: str, now: float) -> list[dict]:
-    if _MODEL_CATALOG.get("source") == "opencode" and _MODEL_CATALOG.get("models"):
+def _discovery_failed(
+    message: str,
+    now: float,
+    *,
+    preserve_live: bool = True,
+) -> list[dict]:
+    if (
+        preserve_live
+        and _MODEL_CATALOG.get("source") == "opencode"
+        and _MODEL_CATALOG.get("models")
+    ):
         _MODEL_CATALOG["error"] = message
         _MODEL_CATALOG["fetched_at"] = now
         return list_models()
@@ -234,7 +252,11 @@ async def refresh_models(*, force: bool = False) -> list[dict]:
         return _discovery_failed("OpenCode returned an invalid model list", now)
     discovered = _discover_models(payload)
     if not discovered:
-        return _discovery_failed("OpenCode reported no available models", now)
+        return _discovery_failed(
+            "OpenCode reported no available models",
+            now,
+            preserve_live=False,
+        )
     _MODEL_CATALOG.update({
         "models": discovered,
         "source": "opencode",
