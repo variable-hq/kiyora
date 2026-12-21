@@ -295,6 +295,35 @@ def test_browser_override_windows_paths_preserve_backslashes(monkeypatch):
     assert calls == [(expected, {"startfile_url": url})]
 
 
+def test_browser_override_windows_embedded_quoted_argument(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Program Files\Browser\browser.exe" '
+        r'--user-data-dir="C:\My Profile" %s',
+    )
+
+    expected = [[
+        r"C:\Program Files\Browser\browser.exe",
+        r"--user-data-dir=C:\My Profile",
+        url,
+    ]]
+    assert cli._browser_override_commands(url) == expected
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_spawn_browser_worker",
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
+    )
+    assert cli._open_browser(url) is True
+    assert calls == [(expected, {"startfile_url": url})]
+
+
 def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
     from app import cli
 
@@ -361,6 +390,46 @@ def test_browser_worker_falls_back_after_delayed_failure(tmp_path, monkeypatch):
     while time.monotonic() < deadline and not marker.exists():
         time.sleep(0.05)
     assert marker.read_text(encoding="utf-8") == "ok"
+
+
+def test_browser_worker_bounds_hung_handoff_helper(tmp_path, monkeypatch):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    helper = tmp_path / "xdg-open"
+    helper.write_text(
+        f"#!{sys.executable}\nimport time\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(helper), url],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
+            ),
+            str(marker),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    started = time.monotonic()
+    assert cli._open_browser(url) is True
+    assert time.monotonic() - started < 0.5
+    deadline = time.monotonic() + cli.BROWSER_HELPER_TIMEOUT_S + 3.0
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.05)
+    assert marker.exists()
+    assert marker.read_text(encoding="utf-8") == "ok"
+    assert time.monotonic() - started < cli.BROWSER_HELPER_TIMEOUT_S + 2.0
 
 
 def test_open_browser_detaches_desktop_opener(monkeypatch):
