@@ -54,7 +54,9 @@ The installer creates an isolated environment under
 
 **First run**
 
-1. `kiyora start` opens <http://127.0.0.1:7860>. Set `KIYORA_NO_BROWSER=1` to skip the browser.
+1. `kiyora start` opens <http://127.0.0.1:7860> when a desktop is detected
+   (macOS, Windows/WSL or Linux with `xdg-open`); headless sessions skip it and a
+   broken opener cannot block startup. Set `KIYORA_NO_BROWSER=1` to skip the browser.
 2. `kiyora setup --plan` shows the starter models that fit your hardware, plus
    blocking requirements, detected/required values and how to fix them. Confirm with
    `kiyora setup --variant <variant-id>`, or use **Settings → Models**.
@@ -77,7 +79,7 @@ progress and closes once they report ready.
 
 | Command | What it does |
 |---|---|
-| `kiyora start [-p PORT]` | Start the UI (`--no-browser` or `KIYORA_NO_BROWSER=1` keeps it headless) |
+| `kiyora start [-p PORT]` | Start the UI and open the detected desktop browser (`--no-browser` or `KIYORA_NO_BROWSER=1` keeps it headless) |
 | `kiyora up [-p PORT]` | Start the UI, then the configured ComfyUI and LLM commands |
 | `kiyora status [--json]` | Readiness of the UI, ComfyUI and the LLM |
 | `kiyora stop [--force]` / `restart` | Stop or restart the UI; external services keep running |

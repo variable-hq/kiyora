@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import base64
+import builtins
+import contextlib
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
+import time
+import types
 import urllib.request
 from pathlib import Path
 
@@ -115,6 +121,772 @@ def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
     assert kwargs["env"]["KIYORA_DATA_DIR"] == str(cli.config.DATA_DIR.resolve())
     assert kwargs["env"]["KIYORA_HOST"] == "0.0.0.0"
     assert kwargs["env"]["KIYORA_PORT"] == "9124"
+
+
+def test_browser_command_detects_wsl_and_prefers_windows_openers(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    available = ["wslview", "powershell.exe", "cmd.exe", "explorer.exe", "gio"]
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in available else None,
+    )
+
+    assert cli._browser_command(url) == ["/usr/bin/wslview", url]
+
+    available.remove("wslview")
+    assert cli._browser_command(url) == [
+        "/usr/bin/powershell.exe",
+        "-NoProfile",
+        "-Command",
+        f"Start-Process '{url}'",
+    ]
+
+    available.remove("powershell.exe")
+    assert cli._browser_command(url) == [
+        "/usr/bin/cmd.exe",
+        "/c",
+        "start",
+        "",
+        url,
+    ]
+
+    available.remove("cmd.exe")
+    assert cli._browser_command(url) == ["/usr/bin/explorer.exe", url]
+
+    available.remove("explorer.exe")
+    assert cli._browser_command(url) is None
+
+
+def test_browser_command_skips_gio_when_headless(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    assert cli._browser_command("http://127.0.0.1:7860") is None
+
+
+def test_browser_command_prefers_xdg_open_then_gio_on_desktop(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    available = {"xdg-open", "gio"}
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in available else None,
+    )
+
+    assert cli._browser_command(url) == ["/usr/bin/xdg-open", url]
+
+    available.remove("xdg-open")
+    assert cli._browser_command(url) == ["/usr/bin/gio", "open", url]
+
+
+def _clear_remote_env(monkeypatch):
+    for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "BROWSER"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _run_browser_worker(commands, *, timeout=None, env=None):
+    from app import cli
+
+    if timeout is None:
+        timeout = cli.BROWSER_ATTEMPT_DEADLINE_S + 5.0
+    return subprocess.run(
+        cli._browser_worker_argv(commands),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
+    )
+
+
+def test_browser_command_honors_browser_override(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv(
+        "BROWSER",
+        f"custom-browser --profile default %s:{os.pathsep}other %s",
+    )
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in {"custom-browser", "other", "xdg-open"} else None,
+    )
+
+    assert cli._browser_commands(url) == [
+        ["/usr/bin/custom-browser", "--profile", "default", url],
+        ["/usr/bin/other", url],
+        ["/usr/bin/xdg-open", url],
+    ]
+
+
+def test_browser_command_skips_remote_platform_launchers(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert cli._browser_command(url) is None
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    assert cli._browser_command(url) is None
+
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert cli._browser_command(url) is None
+
+    # X11-forwarded SSH still has a real Linux display to open onto.
+    monkeypatch.setenv("DISPLAY", "localhost:10.0")
+    assert cli._browser_commands(url) == [
+        ["/usr/bin/xdg-open", url],
+        ["/usr/bin/gio", "open", url],
+    ]
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    assert cli._browser_commands(url) == [["/usr/bin/xdg-open", url]]
+
+    monkeypatch.delenv("SSH_CONNECTION")
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    assert cli._browser_command(url) == ["/usr/bin/open", url]
+
+
+def test_browser_override_windows_paths_preserve_backslashes(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Program Files\Kiyora\browser.exe" --profile "C:\My Profile" %s;'
+        r"C:\Tools\plain.exe %s",
+    )
+
+    expected = [
+        [
+            r"C:\Program Files\Kiyora\browser.exe",
+            "--profile",
+            r"C:\My Profile",
+            url,
+        ],
+        [r"C:\Tools\plain.exe", url],
+    ]
+    assert cli._browser_override_commands(url) == expected
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_spawn_browser_worker",
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
+    )
+    assert cli._open_browser(url) is True
+    assert calls == [(expected, {"startfile_url": url})]
+
+
+def test_browser_override_windows_embedded_quoted_argument(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Program Files\Browser\browser.exe" '
+        r'--user-data-dir="C:\My Profile" %s',
+    )
+
+    expected = [[
+        r"C:\Program Files\Browser\browser.exe",
+        r"--user-data-dir=C:\My Profile",
+        url,
+    ]]
+    assert cli._browser_override_commands(url) == expected
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_spawn_browser_worker",
+        lambda commands, **kwargs: calls.append((commands, kwargs)) or True,
+    )
+    assert cli._open_browser(url) is True
+    assert calls == [(expected, {"startfile_url": url})]
+
+
+def test_open_browser_spawns_detached_fallback_worker(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    commands = [
+        ["/usr/bin/wslview", url],
+        ["/usr/bin/powershell.exe", "-Command", "Start-Process"],
+        ["/usr/bin/explorer.exe", url],
+    ]
+    calls = []
+
+    def popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return object()
+
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+
+    started = time.monotonic()
+    assert cli._open_browser(url) is True
+    assert time.monotonic() - started < 0.5
+    argv, kwargs = calls[0]
+    assert argv[0] == sys.executable
+    assert argv[1] == "-c"
+    assert json.loads(base64.urlsafe_b64decode(argv[3])) == commands
+    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+    assert kwargs["start_new_session"] is True
+    assert kwargs["close_fds"] is True
+
+
+def _marker_command(marker, text="ok"):
+    return [
+        sys.executable,
+        "-c",
+        (
+            "import sys; from pathlib import Path; "
+            f"Path(sys.argv[1]).write_text({text!r}, encoding='utf-8')"
+        ),
+        str(marker),
+    ]
+
+
+def test_browser_worker_accepts_exit_zero_without_fallback(tmp_path):
+    accepted = tmp_path / "accepted.txt"
+    fallback = tmp_path / "fallback.txt"
+    commands = [
+        _marker_command(accepted),
+        _marker_command(fallback, "fallback"),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert accepted.read_text(encoding="utf-8") == "ok"
+    assert not fallback.exists()
+
+
+def test_browser_worker_skips_unspawnable_candidate(tmp_path):
+    marker = tmp_path / "opened.txt"
+    unexpected = tmp_path / "unexpected.txt"
+    commands = [
+        [str(tmp_path / "missing-opener"), "http://127.0.0.1:7860"],
+        _marker_command(marker),
+        _marker_command(unexpected, "unexpected"),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ok"
+    assert not unexpected.exists()
+
+
+def test_browser_worker_falls_back_after_delayed_failure(tmp_path):
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(0.75); raise SystemExit(1)",
+        ],
+        _marker_command(marker),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
+def test_browser_worker_exits_one_when_all_candidates_fail():
+    commands = [
+        [sys.executable, "-c", "raise SystemExit(1)"],
+        [sys.executable, "-c", "raise SystemExit(2)"],
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 1
+
+
+def test_browser_worker_observes_replacement_failure_before_deadline(tmp_path):
+    if os.name == "nt":
+        pytest.skip("uses POSIX helper shims")
+    url = "http://127.0.0.1:7860"
+    replacement = tmp_path / "portal-probe"
+    replacement.write_text(
+        f"#!{sys.executable}\n"
+        "import time\n"
+        "time.sleep(2.0)\n"
+        "raise SystemExit(1)\n",
+        encoding="utf-8",
+    )
+    replacement.chmod(0o755)
+    helper = tmp_path / "xdg-open"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "os.execv(sys.argv[1], [sys.argv[1], sys.argv[2]])\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(helper), str(replacement), url],
+        _marker_command(marker),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_browser_worker_rejects_status_first_observed_at_deadline(
+    monkeypatch,
+    returncode,
+):
+    deadline = (
+        100.0 + cli.BROWSER_ATTEMPT_DEADLINE_S
+    )
+    times = iter([100.0, 100.1])
+    monotonic_calls = 0
+    spawned = []
+    wait_timeouts = []
+
+    class FakeProcess:
+        def wait(self, timeout=None):
+            wait_timeouts.append(timeout)
+            return returncode
+
+    class FakeSubprocess:
+        DEVNULL = subprocess.DEVNULL
+        TimeoutExpired = subprocess.TimeoutExpired
+
+        @staticmethod
+        def Popen(command, **kwargs):
+            spawned.append(command)
+            return FakeProcess()
+
+    def monotonic():
+        nonlocal monotonic_calls
+        monotonic_calls += 1
+        return next(times, deadline)
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "time":
+            return types.SimpleNamespace(monotonic=monotonic)
+        if name == "subprocess":
+            return FakeSubprocess()
+        return real_import(name, *args, **kwargs)
+
+    commands = [["candidate"], ["fallback"]]
+    payload = base64.urlsafe_b64encode(
+        json.dumps(commands).encode("utf-8")
+    ).decode("ascii")
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    monkeypatch.setattr(sys, "argv", ["browser-worker", payload])
+
+    with pytest.raises(SystemExit) as exc:
+        exec(
+            compile(cli._BROWSER_WORKER_CODE, "<browser-worker>", "exec"),
+            {},
+        )
+
+    assert exc.value.code == cli.BROWSER_WORKER_INCONCLUSIVE
+    assert spawned == [["candidate"]]
+    assert wait_timeouts == [pytest.approx(3.4)]
+    assert monotonic_calls == 3
+
+
+def test_browser_worker_observes_forked_failure_before_deadline(tmp_path):
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    url = "http://127.0.0.1:7860"
+    helper = tmp_path / "xdg-open"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "code = \"import time; time.sleep(2.5); raise SystemExit(1)\"\n"
+        "child = subprocess.Popen([sys.executable, '-c', code])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(helper), url],
+        _marker_command(marker),
+    ]
+    result = _run_browser_worker(commands)
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "direct_stall",
+        "known_chain",
+        "unknown_chain",
+        "exec_replacement",
+        "custom_browser",
+    ],
+)
+def test_browser_worker_inconclusive_deadline_is_bounded_and_non_destructive(
+    tmp_path,
+    monkeypatch,
+    scenario,
+):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses POSIX helper shims")
+    deadline = cli.BROWSER_ATTEMPT_DEADLINE_S
+    url = "http://127.0.0.1:7860"
+    fallback = tmp_path / "fallback.txt"
+    pid_file = tmp_path / "running.pid"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ps_marker = tmp_path / "ps-called.txt"
+    fake_ps = bin_dir / "ps"
+    fake_ps.write_text(
+        f"#!{sys.executable}\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        f"Path({str(ps_marker)!r}).write_text('called', encoding='utf-8')\n"
+        "time.sleep(10)\n",
+        encoding="utf-8",
+    )
+    fake_ps.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir)
+
+    running = tmp_path / "running"
+    running.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).write_text(\n"
+        "    f'{os.getpid()} {os.getpgrp()}', encoding='utf-8'\n"
+        ")\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    running.chmod(0o755)
+    if scenario == "direct_stall":
+        commands = [
+            [str(running), str(pid_file), url],
+            _marker_command(fallback, "fallback"),
+        ]
+    elif scenario in {"known_chain", "unknown_chain"}:
+        child_name = (
+            "sensible-browser"
+            if scenario == "known_chain"
+            else "portal-probe"
+        )
+        child = tmp_path / child_name
+        child.write_text(running.read_text(encoding="utf-8"), encoding="utf-8")
+        child.chmod(0o755)
+        gio = tmp_path / "gio"
+        gio.write_text(
+            f"#!{sys.executable}\n"
+            "import subprocess, sys\n"
+            "child = subprocess.Popen([sys.argv[1], sys.argv[2], sys.argv[3]])\n"
+            "raise SystemExit(child.wait())\n",
+            encoding="utf-8",
+        )
+        gio.chmod(0o755)
+        helper = tmp_path / "xdg-open"
+        helper.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "os.execv(\n"
+            "    sys.argv[1],\n"
+            "    [sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]],\n"
+            ")\n",
+            encoding="utf-8",
+        )
+        helper.chmod(0o755)
+        commands = [
+            [str(helper), str(gio), str(child), str(pid_file), url],
+            _marker_command(fallback, "fallback"),
+        ]
+    else:
+        if scenario == "exec_replacement":
+            replacement = tmp_path / "portal-probe"
+            replacement.write_text(
+                running.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            replacement.chmod(0o755)
+            helper = tmp_path / "xdg-open"
+            helper.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "os.execv(sys.argv[1], [sys.argv[1], sys.argv[2]])\n",
+                encoding="utf-8",
+            )
+            helper.chmod(0o755)
+            commands = [
+                [str(helper), str(replacement), str(pid_file), url],
+                _marker_command(fallback, "fallback"),
+            ]
+        else:
+            custom = tmp_path / "custom-browser"
+            custom.write_text(
+                running.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            custom.chmod(0o755)
+            commands = [
+                [str(custom), str(pid_file), url],
+                _marker_command(fallback, "fallback"),
+            ]
+
+    started = time.monotonic()
+    try:
+        result = _run_browser_worker(commands, env=env)
+        elapsed = time.monotonic() - started
+        assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
+        assert elapsed >= deadline - 0.1
+        assert elapsed < deadline + 1.5
+        assert not fallback.exists()
+        assert not ps_marker.exists()
+        pid_text = pid_file.read_text(encoding="utf-8")
+        pid, pgid = (int(part) for part in pid_text.split())
+        os.kill(pid, 0)
+    finally:
+        if pid_file.exists():
+            _, pgid = (
+                int(part)
+                for part in pid_file.read_text(encoding="utf-8").split()
+            )
+            with contextlib.suppress(OSError):
+                os.killpg(pgid, signal.SIGKILL)
+
+
+def test_browser_worker_foreground_survival_and_no_late_fallback(tmp_path):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    deadline = cli.BROWSER_ATTEMPT_DEADLINE_S
+    url = "http://127.0.0.1:7860"
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    env = os.environ.copy()
+    env["PATH"] = str(empty_bin)
+    helper = tmp_path / "xdg-open"
+    launch = tmp_path / "launch.txt"
+    survive = tmp_path / "survive.txt"
+    release = tmp_path / "release.txt"
+    finished = tmp_path / "finished.txt"
+    pid_file = tmp_path / "child.pid"
+    fallback = tmp_path / "fallback.txt"
+    child_sleep = deadline + 1.0
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "code = (\n"
+        "    \"import os, sys, time\\n\"\n"
+        "    \"from pathlib import Path\\n\"\n"
+        "    \"Path(sys.argv[1]).write_text(\"\n"
+        "    \"f'{os.getpid()} {os.getpgrp()}', encoding='utf-8')\\n\"\n"
+        "    \"Path(sys.argv[2]).write_text('launched', encoding='utf-8')\\n\"\n"
+        f"    \"time.sleep({child_sleep})\\n\"\n"
+        "    \"Path(sys.argv[3]).write_text('survived', encoding='utf-8')\\n\"\n"
+        "    \"while not Path(sys.argv[4]).exists():\\n\"\n"
+        "    \"    time.sleep(0.02)\\n\"\n"
+        "    \"Path(sys.argv[5]).write_text('exited', encoding='utf-8')\\n\"\n"
+        "    \"raise SystemExit(1)\\n\"\n"
+        ")\n"
+        "child = subprocess.Popen([\n"
+        "    sys.executable, '-c', code, *sys.argv[1:6]\n"
+        "])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    commands = [
+        [
+            str(helper),
+            str(pid_file),
+            str(launch),
+            str(survive),
+            str(release),
+            str(finished),
+            url,
+        ],
+        _marker_command(fallback, "fallback"),
+    ]
+    started = time.monotonic()
+    try:
+        result = _run_browser_worker(commands, env=env)
+        worker_finished_wall = time.time()
+        assert result.returncode == cli.BROWSER_WORKER_INCONCLUSIVE
+        assert time.monotonic() - started < deadline + 1.5
+        assert launch.exists()
+        assert launch.stat().st_mtime <= worker_finished_wall + 0.05
+        assert not survive.exists()
+        assert not fallback.exists()
+        pid_text = pid_file.read_text(encoding="utf-8")
+        pid, pgid = (int(part) for part in pid_text.split())
+        os.kill(pid, 0)
+        limit = time.monotonic() + 3.0
+        while time.monotonic() < limit and not survive.exists():
+            time.sleep(0.05)
+        assert survive.exists()
+        assert survive.stat().st_mtime > worker_finished_wall
+        assert not fallback.exists()
+        release.write_text("1", encoding="utf-8")
+        limit = time.monotonic() + 2.0
+        while time.monotonic() < limit and not finished.exists():
+            time.sleep(0.05)
+        assert finished.exists()
+        time.sleep(0.2)
+        assert not fallback.exists()
+    finally:
+        if pid_file.exists():
+            _, pgid = (
+                int(part)
+                for part in pid_file.read_text(encoding="utf-8").split()
+            )
+            with contextlib.suppress(OSError):
+                os.killpg(pgid, signal.SIGKILL)
+
+
+def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv(
+        "BROWSER",
+        r'"C:\Tools\browser.exe" '
+        r'--user-data-dir="C:\Profiles\Work;Home" %s;'
+        r"C:\Tools\other.exe %s",
+    )
+
+    expected = [
+        [
+            r"C:\Tools\browser.exe",
+            r"--user-data-dir=C:\Profiles\Work;Home",
+            url,
+        ],
+        [r"C:\Tools\other.exe", url],
+    ]
+    assert cli._browser_override_commands(url) == expected
+
+
+def test_open_browser_detaches_desktop_opener(monkeypatch):
+    from app import cli
+
+    url = "http://127.0.0.1:7860"
+    calls = []
+
+    class Process:
+        pass
+
+    def popen(command, **kwargs):
+        calls.append((command, kwargs))
+        return Process()
+
+    monkeypatch.setattr(cli, "_browser_command", lambda target: ["/usr/bin/xdg-open", target])
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: [["/usr/bin/xdg-open", target]])
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+
+    assert cli._open_browser(url) is True
+    command, kwargs = calls[0]
+    assert command[0] == sys.executable
+    assert command[1] == "-c"
+    assert json.loads(base64.urlsafe_b64decode(command[3])) == [
+        ["/usr/bin/xdg-open", url],
+    ]
+    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+    assert kwargs["start_new_session"] is True
+    assert kwargs["close_fds"] is True
+
+
+def test_open_browser_skips_headless_and_handles_failures(monkeypatch):
+    from app import cli
+
+    spawned = []
+    monkeypatch.setattr(cli, "_browser_command", lambda url: None)
+    monkeypatch.setattr(cli, "_browser_commands", lambda url: [])
+    monkeypatch.setattr(
+        cli.subprocess,
+        "Popen",
+        lambda *args, **kwargs: spawned.append((args, kwargs)),
+    )
+    assert cli._open_browser("http://127.0.0.1:7860") is False
+    assert spawned == []
+
+    def broken_popen(*args, **kwargs):
+        raise OSError("missing opener")
+
+    monkeypatch.setattr(cli, "_browser_command", lambda url: ["/usr/bin/xdg-open", url])
+    monkeypatch.setattr(cli, "_browser_commands", lambda url: [["/usr/bin/xdg-open", url]])
+    monkeypatch.setattr(cli.subprocess, "Popen", broken_popen)
+    assert cli._open_browser("http://127.0.0.1:7860") is False
+
+
+def test_open_browser_uses_platform_helpers(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    assert cli._browser_command(url) == ["/bin/open", url]
+
+    opened = []
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(
+        cli.os,
+        "startfile",
+        lambda target: opened.append(target),
+        raising=False,
+    )
+    assert cli._open_browser(url) is True
+    assert opened == [url]
 
 
 def test_child_imports_keep_invocation_relative_config(tmp_path):

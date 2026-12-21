@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import importlib.util
 import json
@@ -13,7 +14,6 @@ import subprocess
 import sys
 import time
 import uuid
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -216,6 +216,352 @@ def _resolved_child_env(host: str, port: int, boot_id: str) -> dict[str, str]:
     return env
 
 
+def _in_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    with contextlib.suppress(OSError):
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    return False
+
+
+def _is_remote_session() -> bool:
+    return any(
+        os.environ.get(key)
+        for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")
+    )
+
+
+def _windows_command_tokens(line: str) -> list[str]:
+    """Tokenize a native Windows command line, including embedded quotes."""
+    tokens: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    token_started = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\":
+            end = index
+            while end < len(line) and line[end] == "\\":
+                end += 1
+            count = end - index
+            if end < len(line) and line[end] == '"':
+                current.append("\\" * (count // 2))
+                token_started = True
+                if count % 2:
+                    current.append('"')
+                    index = end + 1
+                else:
+                    index = end
+                continue
+            current.append("\\" * count)
+            token_started = True
+            index = end
+            continue
+        if char == '"':
+            in_quotes = not in_quotes
+            token_started = True
+            index += 1
+            continue
+        if char.isspace() and not in_quotes:
+            if token_started:
+                tokens.append("".join(current))
+                current = []
+                token_started = False
+            index += 1
+            continue
+        current.append(char)
+        token_started = True
+        index += 1
+    if token_started:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _browser_override_tokens(entry: str) -> list[str]:
+    if sys.platform == "win32":
+        return _windows_command_tokens(entry)
+    try:
+        return shlex.split(entry)
+    except ValueError:
+        return []
+
+
+def _split_browser_entries(raw: str, separator: str) -> list[str]:
+    """Split BROWSER alternatives only at separators outside quotes."""
+    entries: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(raw):
+        char = raw[index]
+        if sys.platform == "win32":
+            if char == "\\":
+                end = index
+                while end < len(raw) and raw[end] == "\\":
+                    end += 1
+                count = end - index
+                if end < len(raw) and raw[end] == '"':
+                    current.append(raw[index:end + 1])
+                    if count % 2 == 0:
+                        quote = None if quote == '"' else '"'
+                    index = end + 1
+                    continue
+                current.append(raw[index:end])
+                index = end
+                continue
+            if char == '"':
+                quote = None if quote == '"' else '"'
+                current.append(char)
+                index += 1
+                continue
+            if char == separator and quote is None:
+                entries.append("".join(current))
+                current = []
+                index += 1
+                continue
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and quote != "'":
+            current.append(char)
+            if index + 1 < len(raw):
+                current.append(raw[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if quote is not None:
+            current.append(char)
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        if char == separator:
+            entries.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    entries.append("".join(current))
+    return entries
+
+
+def _browser_override_commands(url: str) -> list[list[str]]:
+    raw = os.environ.get("BROWSER", "").strip()
+    if not raw:
+        return []
+    separator = ";" if sys.platform == "win32" else os.pathsep
+    commands: list[list[str]] = []
+    for entry in _split_browser_entries(raw, separator):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = _browser_override_tokens(entry)
+        if not parts:
+            continue
+        has_placeholder = any("%s" in part for part in parts)
+        command = [
+            part.replace("%s", url) if "%s" in part else part
+            for part in parts
+        ]
+        if not has_placeholder:
+            command.append(url)
+        if not any(sep in command[0] for sep in ("/", "\\")):
+            resolved = shutil.which(command[0])
+            if resolved:
+                command[0] = resolved
+        commands.append(command)
+    return commands
+
+
+def _browser_commands(url: str) -> list[list[str]]:
+    """Ordered browser opener candidates for this environment."""
+    remote = _is_remote_session()
+    commands = [] if remote else _browser_override_commands(url)
+    in_wsl = _in_wsl()
+    if not remote:
+        if in_wsl:
+            wslview = shutil.which("wslview")
+            if wslview:
+                commands.append([wslview, url])
+            powershell = shutil.which("powershell.exe")
+            if powershell:
+                commands.append([
+                    powershell,
+                    "-NoProfile",
+                    "-Command",
+                    f"Start-Process '{url}'",
+                ])
+            cmd = shutil.which("cmd.exe")
+            if cmd:
+                commands.append([cmd, "/c", "start", "", url])
+            explorer = shutil.which("explorer.exe")
+            if explorer:
+                commands.append([explorer, url])
+        elif sys.platform == "darwin":
+            commands.append([shutil.which("open") or "/usr/bin/open", url])
+            return commands
+    if sys.platform == "darwin":
+        return commands
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return commands
+    xdg_open = shutil.which("xdg-open")
+    if xdg_open:
+        commands.append([xdg_open, url])
+    # WSL has gio but no desktop portal, so it silently fails or hangs.
+    if not in_wsl:
+        gio = shutil.which("gio")
+        if gio:
+            commands.append([gio, "open", url])
+    return commands
+
+
+def _browser_command(url: str) -> list[str] | None:
+    """Pick the preferred browser opener for this environment, or None."""
+    commands = _browser_commands(url)
+    return commands[0] if commands else None
+
+
+# One monotonic 3.5 s deadline applies to each opener candidate.
+# Accepted: the candidate exits 0 before the deadline (dispatch acknowledged,
+# not proof of render).
+# Failed: spawn error or nonzero exit before the deadline; try the next
+# candidate once. If every candidate definitively fails, worker exits 1.
+# Inconclusive: no status observed before the deadline, including a wait that
+# returns a status first observed at or after the deadline (stalled helper,
+# attached browser, or custom BROWSER command). The worker exits 2 without
+# sending a signal, without launching fallback, and relies on the already-printed
+# URL. A later exit is not revisited.
+BROWSER_ATTEMPT_DEADLINE_S = 3.5
+BROWSER_WORKER_INCONCLUSIVE = 2
+_BROWSER_WORKER_CODE = r"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+
+DEADLINE_S = __DEADLINE_S__
+INCONCLUSIVE_EXIT = __INCONCLUSIVE_EXIT__
+
+
+def _run_attempt(command):
+    deadline = time.monotonic() + DEADLINE_S
+    popen_kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    try:
+        process = subprocess.Popen(command, **popen_kwargs)
+    except OSError:
+        return "failed"
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return "inconclusive"
+    try:
+        returncode = process.wait(timeout=remaining)
+    except subprocess.TimeoutExpired:
+        return "inconclusive"
+    if time.monotonic() >= deadline:
+        return "inconclusive"
+    return "accepted" if returncode == 0 else "failed"
+
+
+commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
+for command in commands:
+    outcome = _run_attempt(command)
+    if outcome == "accepted":
+        raise SystemExit(0)
+    if outcome == "inconclusive":
+        raise SystemExit(INCONCLUSIVE_EXIT)
+if len(sys.argv) > 2 and sys.argv[2] == "startfile":
+    try:
+        os.startfile(sys.argv[3])
+    except (AttributeError, OSError):
+        raise SystemExit(1)
+    raise SystemExit(0)
+raise SystemExit(1)
+""".strip().replace(
+    "__DEADLINE_S__",
+    repr(BROWSER_ATTEMPT_DEADLINE_S),
+).replace(
+    "__INCONCLUSIVE_EXIT__",
+    repr(BROWSER_WORKER_INCONCLUSIVE),
+)
+
+
+def _browser_worker_argv(
+    commands: list[list[str]],
+    *,
+    startfile_url: str | None = None,
+) -> list[str]:
+    payload = base64.urlsafe_b64encode(
+        json.dumps(commands, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    argv = [sys.executable, "-c", _BROWSER_WORKER_CODE, payload]
+    if startfile_url:
+        argv.extend(["startfile", startfile_url])
+    return argv
+
+
+def _spawn_browser_worker(
+    commands: list[list[str]],
+    *,
+    startfile_url: str | None = None,
+) -> bool:
+    argv = _browser_worker_argv(commands, startfile_url=startfile_url)
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen(argv, **kwargs)
+    except OSError:
+        return False
+    return True
+
+
+def _open_browser(url: str) -> bool:
+    if sys.platform == "win32":
+        if _is_remote_session():
+            return False
+        overrides = _browser_override_commands(url)
+        if overrides:
+            return _spawn_browser_worker(overrides, startfile_url=url)
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+        except (AttributeError, OSError):
+            return False
+        return True
+    commands = _browser_commands(url)
+    preferred = _browser_command(url)
+    if preferred and (not commands or preferred != commands[0]):
+        commands = [preferred, *[
+            command for command in commands if command != preferred
+        ]]
+    if not commands:
+        return False
+    return _spawn_browser_worker(commands)
+
+
 def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
     if not 1 <= port <= 65535:
         raise CLIError("port must be between 1 and 65535")
@@ -303,7 +649,7 @@ def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
         raise
     url = _base_url(port, host)
     if open_browser:
-        webbrowser.open(url)
+        _open_browser(url)
     return {"started": True, "already_running": False, "pid": process.pid, "url": url}
 
 
