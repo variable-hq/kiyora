@@ -91,8 +91,8 @@ under `KIYORA_MODELS_DIR`. Adding a profile needs only the two JSON files.
   imperative voice, with no personal pronouns.
 - Run and report the checks the change needs; never present an unrun check as
   passing. The same session does not independently review work it authored.
-- Do not put internal conventions, process references or historical artefacts in
-  code or PRs. They belong only in the docs meant for them or where an explicit
-  requirement calls for them.
+- Do not put internal conventions, process references, historical artefacts, or
+  internal names or subjects in code or PRs. They belong only in the docs meant
+  for them or where an explicit requirement calls for them.
 - When behaviour changes, update the matching doc. Keep this file short: put detail in
   `docs/` and link to it.
