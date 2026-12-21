@@ -429,8 +429,20 @@ def _browser_command(url: str) -> list[str] | None:
     return commands[0] if commands else None
 
 
+# One monotonic deadline applies to each opener attempt.
+# Accepted: the opener exits 0, or a custom BROWSER command is still running
+# at the deadline (it is the browser/launcher chosen by the operator).
+# Failed: spawn error, observed nonzero exit, or a helper timeout with no
+# fork/exec observed (safe to abandon and try the next candidate).
+# Inconclusive: a helper forked/exec'd and is still alive at the deadline.
+# The worker then exits with BROWSER_WORKER_INCONCLUSIVE without killing the
+# process tree or trying another candidate; the CLI has already printed the URL.
 BROWSER_HELPER_TIMEOUT_S = 2.0
 BROWSER_HELPER_GRACE_S = 1.5
+BROWSER_ATTEMPT_DEADLINE_S = (
+    BROWSER_HELPER_TIMEOUT_S + BROWSER_HELPER_GRACE_S
+)
+BROWSER_WORKER_INCONCLUSIVE = 2
 _BROWSER_WORKER_CODE = r"""
 import base64
 import json
@@ -438,21 +450,10 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
-HELPER_NAMES = {
-    "cmd.exe",
-    "explorer.exe",
-    "gio",
-    "gnome-open",
-    "kde-open",
-    "open",
-    "powershell.exe",
-    "sensible-browser",
-    "wslview",
-    "xdg-open",
-}
-HELPER_TIMEOUT_S = 2.0
-HELPER_GRACE_S = 1.5
+DEADLINE_S = __DEADLINE_S__
+INCONCLUSIVE_EXIT = __INCONCLUSIVE_EXIT__
 
 
 def _descendants(pid):
@@ -523,24 +524,6 @@ def _process_arguments(pid):
     return output.split()
 
 
-def _helper_still_original(pid, helper_name):
-    arguments = _process_arguments(pid)
-    if not arguments:
-        return True
-    for argument in arguments:
-        if os.path.basename(argument.replace("\\", "/")).lower() == helper_name:
-            return True
-    return False
-
-
-def _process_is_known_helper(pid):
-    for argument in _process_arguments(pid):
-        name = os.path.basename(argument.replace("\\", "/")).lower()
-        if name in HELPER_NAMES:
-            return True
-    return False
-
-
 def _terminate_tree(process):
     if os.name != "nt":
         try:
@@ -568,8 +551,10 @@ def _terminate_tree(process):
             pass
 
 
-commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
-for command in commands:
+def _run_attempt(attempt):
+    command = attempt["command"]
+    mode = attempt.get("mode", "helper")
+    deadline = time.monotonic() + DEADLINE_S
     popen_kwargs = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -581,33 +566,55 @@ for command in commands:
     try:
         process = subprocess.Popen(command, **popen_kwargs)
     except OSError:
-        continue
+        return "failed"
+    if mode == "custom":
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "accepted"
+            try:
+                returncode = process.wait(timeout=min(0.05, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+            return "accepted" if returncode == 0 else "failed"
     basename = os.path.basename(command[0].replace("\\", "/")).lower()
-    if basename in HELPER_NAMES:
+    saw_fork = False
+    saw_exec = False
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            returncode = process.wait(timeout=HELPER_TIMEOUT_S)
+            returncode = process.wait(timeout=min(0.05, remaining))
         except subprocess.TimeoutExpired:
-            if process.poll() is not None:
-                returncode = process.returncode
-            else:
-                original = _helper_still_original(process.pid, basename)
-                if not original and not _process_is_known_helper(process.pid):
-                    raise SystemExit(0)
-                if original and not _descendants(process.pid):
-                    _terminate_tree(process)
-                    continue
-                # The remaining attempts are uncertain: wait out the bounded
-                # grace period, then either observe the exit or treat the live
-                # helper tree as stalled and advance to the next opener.
-                try:
-                    returncode = process.wait(timeout=HELPER_GRACE_S)
-                except subprocess.TimeoutExpired:
-                    _terminate_tree(process)
-                    continue
-    else:
-        returncode = process.wait()
-    if returncode == 0:
+            if not saw_fork and _descendants(process.pid):
+                saw_fork = True
+            if not saw_exec:
+                arguments = _process_arguments(process.pid)
+                if arguments and not any(
+                    os.path.basename(argument.replace("\\", "/")).lower()
+                    == basename
+                    for argument in arguments
+                ):
+                    saw_exec = True
+            continue
+        return "accepted" if returncode == 0 else "failed"
+    returncode = process.poll()
+    if returncode is not None:
+        return "accepted" if returncode == 0 else "failed"
+    if saw_fork or saw_exec:
+        return "inconclusive"
+    _terminate_tree(process)
+    return "failed"
+
+
+attempts = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
+for attempt in attempts:
+    outcome = _run_attempt(attempt)
+    if outcome == "accepted":
         raise SystemExit(0)
+    if outcome == "inconclusive":
+        raise SystemExit(INCONCLUSIVE_EXIT)
 if len(sys.argv) > 2 and sys.argv[2] == "startfile":
     try:
         os.startfile(sys.argv[3])
@@ -615,20 +622,35 @@ if len(sys.argv) > 2 and sys.argv[2] == "startfile":
         raise SystemExit(1)
     raise SystemExit(0)
 raise SystemExit(1)
-""".strip()
+""".strip().replace(
+    "__DEADLINE_S__",
+    repr(BROWSER_ATTEMPT_DEADLINE_S),
+).replace(
+    "__INCONCLUSIVE_EXIT__",
+    repr(BROWSER_WORKER_INCONCLUSIVE),
+)
 
 
-def _spawn_browser_worker(
-    commands: list[list[str]],
+def _browser_worker_argv(
+    attempts: list[dict[str, object]],
     *,
     startfile_url: str | None = None,
-) -> bool:
+) -> list[str]:
     payload = base64.urlsafe_b64encode(
-        json.dumps(commands, separators=(",", ":")).encode("utf-8")
+        json.dumps(attempts, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
     argv = [sys.executable, "-c", _BROWSER_WORKER_CODE, payload]
     if startfile_url:
         argv.extend(["startfile", startfile_url])
+    return argv
+
+
+def _spawn_browser_worker(
+    attempts: list[dict[str, object]],
+    *,
+    startfile_url: str | None = None,
+) -> bool:
+    argv = _browser_worker_argv(attempts, startfile_url=startfile_url)
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -646,27 +668,44 @@ def _spawn_browser_worker(
     return True
 
 
-def _open_browser(url: str) -> bool:
-    if sys.platform == "win32":
-        if _is_remote_session():
-            return False
-        overrides = _browser_override_commands(url)
-        if overrides:
-            return _spawn_browser_worker(overrides, startfile_url=url)
-        try:
-            os.startfile(url)  # type: ignore[attr-defined]
-        except (AttributeError, OSError):
-            return False
-        return True
+def _browser_attempts(url: str) -> list[dict[str, object]]:
     commands = _browser_commands(url)
     preferred = _browser_command(url)
     if preferred and (not commands or preferred != commands[0]):
         commands = [preferred, *[
             command for command in commands if command != preferred
         ]]
-    if not commands:
+    overrides = [] if _is_remote_session() else _browser_override_commands(url)
+    custom = {tuple(command) for command in overrides}
+    return [
+        {
+            "command": command,
+            "mode": "custom" if tuple(command) in custom else "helper",
+        }
+        for command in commands
+    ]
+
+
+def _open_browser(url: str) -> bool:
+    if sys.platform == "win32":
+        if _is_remote_session():
+            return False
+        overrides = _browser_override_commands(url)
+        if overrides:
+            attempts = [
+                {"command": command, "mode": "custom"}
+                for command in overrides
+            ]
+            return _spawn_browser_worker(attempts, startfile_url=url)
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+        except (AttributeError, OSError):
+            return False
+        return True
+    attempts = _browser_attempts(url)
+    if not attempts:
         return False
-    return _spawn_browser_worker(commands)
+    return _spawn_browser_worker(attempts)
 
 
 def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
