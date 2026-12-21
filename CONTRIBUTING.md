@@ -19,11 +19,14 @@ tier or rely on CI. CI runs the required suites.
 
 `main` in the canonical repository is protected against deletion and
 non-fast-forward updates. Unless branch rules also enforce pull-request review
-and required status checks, treat those as manual merge gates: do not push
-directly to `main`; changes reach it only through a reviewed pull request with
-required CI green. Open pull requests against `main` and push work branches to a
-fork. This protection does not apply to a fork; never force-push `main` in the
-canonical repository.
+and required status checks, treat them as manual merge gates: changes reach
+`main` only through a pull request with independent review and fresh green
+required CI as the defaults. Independent review and required CI exceptions
+follow the owner-only procedure in [Exceptions](#exceptions); the pull-request
+requirement is not waivable. Do not push directly to `main`, and never
+force-push `main`, in the canonical repository. Open pull requests against
+`main` and push work branches to a fork. This protection does not apply to a
+fork.
 
 ## Tests
 
@@ -131,10 +134,10 @@ provide the reason it needs to be in the same PR.
 
 ## Review
 
-Changes reach `main` through a reviewed pull request, with required CI green as
-the default baseline. The same session does not independently review work it
-authored; CI and an independent review are the gates unless an approved
-exception applies.
+Changes reach `main` only through a pull request; this requirement is not
+waivable. Independent review must come from outside the authoring session, and
+only the owner may waive it under [Exceptions](#exceptions). Required CI is the
+default baseline; its exception is also owner-only and follows Exceptions.
 
 - **Severity:** a **Blocking** finding names a concrete failure and must be
   fixed or explicitly waived by the owner before merge. A **Minor** finding
@@ -164,18 +167,20 @@ exception applies.
 
 ## Merging
 
-Required CI is the default objective baseline for a merge. Merge through a pull
-request once review has passed and required CI is green on the merge result, or
-through an approved exception. Before merging, reread the PR head and `main` and
-confirm the required checks ran on that merge result:
+Required CI is the default objective baseline for a merge. Once review is
+complete or its owner-approved exception is recorded, merge through a pull
+request; direct pushes to canonical `main` are not waivable. Before merging,
+reread the PR head and `main` and confirm that the required checks ran on that
+merge result or that an owner-approved CI exception is recorded under
+[Exceptions](#exceptions):
 
 - If the PR head changed, obtain fresh CI on the new head.
 - If `main` advanced while the PR head stayed the same, old green checks may
-  predate the new base and are not sufficient; update the branch and obtain
-  fresh CI on the new merge result, or use an enforced equivalent such as a
-  merge queue.
+  predate the new base and are not sufficient without a recorded exception;
+  update the branch and obtain fresh CI on the new merge result, or use an
+  enforced equivalent such as a merge queue.
 - A missing, red, stale or superseded required result is accepted only through
-  an explicitly approved exception with the stated reason recorded in the PR.
+  an owner-approved exception with the stated reason recorded in the PR.
 
 When branch rules do not enforce these gates, the merger is responsible for
 checking them; GitHub's ability to merge and a stale green check are not
@@ -183,7 +188,9 @@ sufficient.
 
 ## Exceptions
 
-An exception requires explicit approval and a stated reason, recorded in the PR
-with any follow-up. The owner may approve an exception to any rule. A reviewer
-may approve exceptions to other rules; owner-only waivers, deferrals and
-required CI exceptions remain owner decisions.
+An exception requires explicit approval from outside the authoring session and
+a stated reason, recorded in the PR with any follow-up. The owner may approve
+exceptions to any waivable rule, including independent review and required CI;
+a reviewer may approve exceptions to other rules. Exceptions never waive the
+requirement that changes to canonical `main` go through a pull request.
+Owner-only waivers and deferrals of findings remain owner decisions.
