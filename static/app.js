@@ -1287,7 +1287,7 @@ async function openSetupRepairModal() {
     if (refreshButton && !refreshButton.classList.contains("hidden")) refreshButton.focus();
     return;
   }
-  if (!plan.needed) {
+  if (!plan.needed && !repair.waiting) {
     toast("Kiyora setup looks complete.", "ok");
     return;
   }
