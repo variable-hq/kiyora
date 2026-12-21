@@ -169,6 +169,18 @@ def test_discovery_falls_back_and_preserves_last_live_catalog(monkeypatch):
     assert chat.model_catalog_source() == "opencode"
     assert chat.model_catalog_error() == "could not read OpenCode models"
 
+    _mock_api(monkeypatch, chat, json.dumps({"data": None}))
+    invalid = _refresh(chat, force=True)
+    assert [item["id"] for item in invalid] == ["acme/live-model"]
+    assert chat.model_catalog_source() == "opencode"
+    assert chat.model_catalog_error() == "OpenCode returned an invalid model list"
+
+    _mock_api(monkeypatch, chat, json.dumps({"data": [None]}))
+    invalid_record = _refresh(chat, force=True)
+    assert [item["id"] for item in invalid_record] == ["acme/live-model"]
+    assert chat.model_catalog_source() == "opencode"
+    assert chat.model_catalog_error() == "OpenCode returned an invalid model list"
+
     _mock_api(monkeypatch, chat, _payload())
     empty = _refresh(chat, force=True)
     assert [item["id"] for item in empty] == [
