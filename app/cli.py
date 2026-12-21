@@ -547,17 +547,16 @@ for command in commands:
         try:
             returncode = process.wait(timeout=HELPER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            if _descendants(process.pid) or not _helper_still_original(
-                process.pid,
-                basename,
-            ):
+            if not _helper_still_original(process.pid, basename):
                 raise SystemExit(0)
-            process.terminate()
-            try:
-                process.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-            continue
+            if not _descendants(process.pid):
+                process.terminate()
+                try:
+                    process.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                continue
+            returncode = process.wait()
     else:
         returncode = process.wait()
     if returncode == 0:

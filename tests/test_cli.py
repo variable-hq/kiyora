@@ -481,6 +481,50 @@ def test_browser_worker_preserves_foreground_handoff(tmp_path, monkeypatch):
     assert not fallback.exists()
 
 
+def test_browser_worker_falls_back_after_uncertain_child_failure(
+    tmp_path,
+    monkeypatch,
+):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses a POSIX helper shim")
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    helper = tmp_path / "xdg-open"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "code = \"import time; time.sleep(2.5); raise SystemExit(1)\"\n"
+        "child = subprocess.Popen([sys.executable, '-c', code])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(helper), url],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
+            ),
+            str(marker),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    assert cli._open_browser(url) is True
+    deadline = time.monotonic() + cli.BROWSER_HELPER_TIMEOUT_S + 3.0
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.05)
+    assert marker.exists()
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
 def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
     from app import cli
 
