@@ -593,30 +593,17 @@ for command in commands:
                 original = _helper_still_original(process.pid, basename)
                 if not original and not _process_is_known_helper(process.pid):
                     raise SystemExit(0)
-                descendants = _descendants(process.pid)
-                if original and not descendants:
+                if original and not _descendants(process.pid):
                     _terminate_tree(process)
                     continue
-                all_known = _process_is_known_helper(process.pid) and all(
-                    _process_is_known_helper(child_pid)
-                    for child_pid in descendants
-                )
-                if all_known:
-                    try:
-                        returncode = process.wait(timeout=HELPER_GRACE_S)
-                    except subprocess.TimeoutExpired:
-                        tree_pids = [process.pid]
-                        tree_pids.extend(_descendants(process.pid))
-                        if any(
-                            not _process_is_known_helper(tree_pid)
-                            for tree_pid in tree_pids
-                        ):
-                            returncode = process.wait()
-                        else:
-                            _terminate_tree(process)
-                            continue
-                else:
-                    returncode = process.wait()
+                # The remaining attempts are uncertain: wait out the bounded
+                # grace period, then either observe the exit or treat the live
+                # helper tree as stalled and advance to the next opener.
+                try:
+                    returncode = process.wait(timeout=HELPER_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    _terminate_tree(process)
+                    continue
     else:
         returncode = process.wait()
     if returncode == 0:
