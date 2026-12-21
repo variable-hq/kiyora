@@ -287,6 +287,7 @@ async function main() {
       repository_tools: true,
     },
     admin_enabled: true,
+    admin_policy_enabled: true,
     admin: true,
     workspace: true,
     sandbox: { enabled: true },
@@ -321,6 +322,81 @@ async function main() {
   harness.updateChatCapabilities();
   harness.updateChatMode();
   assert.equal(harness.state.chat.capabilities.repository_tools, true);
+  assert.equal(getElement("#chat-admin").disabled, false);
+
+  // Saved Admin survives before status capabilities load.
+  harness.state.chat.statusLoaded = false;
+  harness.state.chat.models = [];
+  harness.state.chat.capabilities = {};
+  harness.state.chat.admin = true;
+  storage.set("kiyora_chat_admin", "1");
+  harness.updateChatMode();
+  assert.equal(harness.state.chat.admin, true);
+  assert.equal(storage.get("kiyora_chat_admin"), "1");
+  assert.equal(getElement("#chat-admin").disabled, true);
+
+  // Admin policy stays usable when status was computed for a text-only model.
+  storage.clear();
+  harness.state.chat.admin = false;
+  harness.state.chat.model = null;
+  status = {
+    available: true,
+    boot_id: "boot-a",
+    provider: { id: "opencode", name: "OpenCode CLI" },
+    provider_scope: "scope-opencode-text",
+    models: [
+      {
+        id: "text-model",
+        name: "Text Model",
+        context: 100000,
+        free: true,
+        capabilities: {
+          chat_stream: true,
+          rewrite: true,
+          vision: false,
+          session_context: true,
+          repository_tools: false,
+        },
+      },
+      {
+        id: "tool-model",
+        name: "Tool Model",
+        context: 200000,
+        free: false,
+        capabilities: {
+          chat_stream: true,
+          rewrite: true,
+          vision: false,
+          session_context: true,
+          repository_tools: true,
+        },
+      },
+    ],
+    defaults: { guide: "text-model", admin: "text-model" },
+    capabilities: {
+      chat_stream: true,
+      rewrite: true,
+      vision: false,
+      session_context: true,
+      repository_tools: false,
+    },
+    admin_enabled: false,
+    admin_policy_enabled: true,
+    admin: false,
+    workspace: false,
+    sandbox: { enabled: true },
+    identity: { name: "Kira" },
+    suggestions: [],
+  };
+  modelSelect.children = [];
+  await harness.loadChatStatus();
+  assert.equal(harness.state.chat.model, "text-model");
+  assert.equal(getElement("#chat-admin").disabled, true);
+  harness.state.chat.model = "tool-model";
+  storage.set("kiyora_chat_model", "tool-model");
+  harness.applySelectedModelCapabilities();
+  harness.updateChatCapabilities();
+  harness.updateChatMode();
   assert.equal(getElement("#chat-admin").disabled, false);
 
   process.stdout.write("chat caller harness passed\n");

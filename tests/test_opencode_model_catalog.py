@@ -19,6 +19,8 @@ def _model_record(
     inputs: list[str] | None = None,
     input_price: float = 0,
     output_price: float = 0,
+    cache_read: float = 0,
+    cache_write: float = 0,
     enabled: bool = True,
     kind: str = "chat",
 ) -> dict:
@@ -35,7 +37,7 @@ def _model_record(
         "cost": [{
             "input": input_price,
             "output": output_price,
-            "cache": {"read": 0, "write": 0},
+            "cache": {"read": cache_read, "write": cache_write},
         }],
         "limit": limit,
         "capabilities": {
@@ -161,10 +163,18 @@ def test_discovery_falls_back_and_preserves_last_live_catalog(monkeypatch):
     assert [item["id"] for item in live] == ["acme/live-model"]
     assert chat.model_catalog_source() == "opencode"
 
-    _mock_api(monkeypatch, chat, _payload())
-    stale = _refresh(chat, force=True)
-    assert [item["id"] for item in stale] == ["acme/live-model"]
+    _mock_api(monkeypatch, chat, None)
+    kept = _refresh(chat, force=True)
+    assert [item["id"] for item in kept] == ["acme/live-model"]
     assert chat.model_catalog_source() == "opencode"
+    assert chat.model_catalog_error() == "could not read OpenCode models"
+
+    _mock_api(monkeypatch, chat, _payload())
+    empty = _refresh(chat, force=True)
+    assert [item["id"] for item in empty] == [
+        item["id"] for item in chat.CURATED_MODELS
+    ]
+    assert chat.model_catalog_source() == "builtin"
     assert chat.model_catalog_error() == "OpenCode reported no available models"
 
 
@@ -562,6 +572,105 @@ def test_live_opencode_catalog_ignores_tested_removed_models(
         "admin": "acme/keep-model",
     }
     assert rejected.status_code == 409
+
+
+def test_builtin_opencode_fallback_options_are_selectable(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, None)
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+
+    with TestClient(main.app) as client:
+        models = client.get("/api/chat/models").json()
+        selected = client.post(
+            "/api/chat/model",
+            json={"model": "opencode/deepseek-v4.1-flash-free"},
+        )
+        selected_paid = client.post(
+            "/api/chat/model",
+            json={"model": "opencode-go/deepseek-v4.1-flash"},
+        )
+        context = client.get(
+            "/api/chat/context",
+            params={"model": "opencode/deepseek-v4.1-flash-free"},
+        )
+
+    assert models["models_source"] == "builtin"
+    assert [item["id"] for item in models["models"]] == [
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode-go/deepseek-v4.1-flash",
+    ]
+    assert selected.status_code == 200
+    assert selected.json() == {"model": "opencode/deepseek-v4.1-flash-free"}
+    assert selected_paid.status_code == 200
+    assert context.status_code == 200
+    assert context.json()["context"]["compact_at"] == 160_000
+
+
+def test_valid_empty_catalog_removes_the_last_live_model(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, _payload(_model_record("only-model")))
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+
+    with TestClient(main.app) as client:
+        first = client.get("/api/chat/models").json()
+        assert [item["id"] for item in first["models"]] == [
+            "acme/only-model",
+        ]
+        _mock_api(monkeypatch, chat, _payload())
+        probe = client.post("/api/chat/provider/probe", json={"use": "chat"})
+        body = client.get("/api/chat/models").json()
+        status = client.get("/api/chat/status").json()
+        rejected = client.post(
+            "/api/chat/model",
+            json={"model": "acme/only-model"},
+        )
+
+    assert probe.status_code == 200
+    assert body["models_source"] == "builtin"
+    assert "acme/only-model" not in [item["id"] for item in body["models"]]
+    assert "acme/only-model" not in [item["id"] for item in status["models"]]
+    assert rejected.status_code == 409
+
+
+def test_cache_priced_models_are_not_marked_free(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, _payload(
+        _model_record("cache-priced", cache_read=0.5),
+    ))
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+
+    with TestClient(main.app) as client:
+        models = client.get("/api/chat/models").json()
+        status = client.get("/api/chat/status").json()
+
+    model = next(
+        item for item in models["models"]
+        if item["id"] == "acme/cache-priced"
+    )
+    status_model = next(
+        item for item in status["models"]
+        if item["id"] == "acme/cache-priced"
+    )
+    assert model["free"] is False
+    assert status_model["free"] is False
 
 
 def test_settings_and_drawer_expose_model_source_controls():

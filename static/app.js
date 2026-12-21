@@ -7991,8 +7991,11 @@ function updateChatCapabilities() {
 }
 
 function updateChatMode() {
-  const canAdmin = selectedModelSupportsAdmin();
-  if (!canAdmin) {
+  const capabilitiesKnown = Boolean(
+    state.chat.statusLoaded && state.chat.models.length,
+  );
+  const canAdmin = capabilitiesKnown && selectedModelSupportsAdmin();
+  if (capabilitiesKnown && !canAdmin) {
     state.chat.admin = false;
   }
   const admin = state.chat.admin;
@@ -8003,10 +8006,12 @@ function updateChatMode() {
   const adminToggle = $("#chat-admin");
   if (adminToggle) {
     adminToggle.checked = admin;
-    adminToggle.disabled = !canAdmin;
-    adminToggle.title = canAdmin
-      ? ""
-      : "The selected model does not support Admin / Workspace.";
+    adminToggle.disabled = capabilitiesKnown ? !canAdmin : true;
+    adminToggle.title = !capabilitiesKnown
+      ? "Loading assistant capabilities…"
+      : canAdmin
+        ? ""
+        : "The selected model does not support Admin / Workspace.";
   }
   const box = $("#chat-workspace");
   if (box) {
@@ -8037,7 +8042,9 @@ function updateChatMode() {
   if (state.chat.statusLoaded && state.chat.enabled) {
     $("#chat-sub").textContent = chatModeSubText();
   }
-  localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
+  if (capabilitiesKnown) {
+    localStorage.setItem(CHAT_ADMIN_STORAGE, admin ? "1" : "0");
+  }
   // Until the user picks a model explicitly, follow the mode default.
   if (!localStorage.getItem(CHAT_MODEL_STORAGE) && state.chat.models.length) {
     state.chat.model = defaultModelForMode();
@@ -8241,7 +8248,17 @@ function applyChatStatus(info) {
   state.chat.providerName = info.provider?.name || state.chat.provider;
   state.chat.capabilities = info.capabilities || {};
   state.chat.enabled = Boolean(info.available);
-  state.chat.adminAllowed = Boolean(info.available && info.admin_enabled);
+  const adminPolicy = typeof info.admin_policy_enabled === "boolean"
+    ? info.admin_policy_enabled
+    : typeof info.admin_enabled === "boolean"
+      ? (
+        info.admin_enabled
+        || (info.models || []).some(
+          (item) => item?.capabilities?.repository_tools,
+        )
+      )
+      : true;
+  state.chat.adminAllowed = Boolean(info.available && adminPolicy);
   state.chat.statusLoaded = true;
   state.chat.bootId = info.boot_id || null;
   state.chat.sandbox = info.sandbox || null;

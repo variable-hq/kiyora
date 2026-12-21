@@ -466,13 +466,6 @@ def _provider_model_public(
     return payload
 
 
-def _opencode_live_catalog(provider_id: str | None = None) -> bool:
-    return (
-        provider_id == "opencode"
-        and chat.model_catalog_source() == "opencode"
-    )
-
-
 def _provider_catalog(
     provider: AssistantProvider,
     *,
@@ -480,10 +473,10 @@ def _provider_catalog(
     configured: dict | None = None,
 ) -> list[dict]:
     provider_models = list(provider.models)
-    live_opencode = _opencode_live_catalog(provider.provider_id)
+    is_opencode = provider.provider_id == "opencode"
     tested = (
         []
-        if live_opencode
+        if is_opencode
         else (_assistant_tested_models(configured) if configured is not None else [])
     )
     tested_ids = {
@@ -491,13 +484,13 @@ def _provider_catalog(
         for item in tested
         if str(item.get("id") or "").strip()
     }
-    if pinned_model and provider.provider_id != "opencode":
+    if pinned_model and not is_opencode:
         allowed = {pinned_model, *tested_ids}
         models = [model for model in provider_models if model.id in allowed]
     else:
         models = provider_models
     known = {model.id for model in models}
-    if provider.provider_id != DEFAULT_PROVIDER_ID and not live_opencode:
+    if provider.provider_id != DEFAULT_PROVIDER_ID and not is_opencode:
         for record in tested:
             model_id = str(record.get("id") or "").strip()
             if not model_id or model_id in known:
@@ -997,7 +990,7 @@ async def _assistant_probe(use: str) -> dict:
                 "capabilities": effective_capabilities.as_dict(),
             }
             models = [model]
-        if not _opencode_live_catalog(configured["provider_id"]):
+        if configured["provider_id"] != "opencode":
             for record in _assistant_tested_models(configured_snapshot or configured):
                 rid = str(record.get("id") or "").strip()
                 if not rid or any(item.get("id") == rid for item in models):
@@ -2565,6 +2558,7 @@ async def chat_status():
         },
         "boot_id": BOOT_ID,
         "admin_enabled": admin_enabled,
+        "admin_policy_enabled": config.CHAT_ADMIN_ENABLED,
         "admin": admin,
         "workspace": workspace and admin,
         "mode": "admin" if admin else "guide",
@@ -2842,15 +2836,7 @@ async def chat_model(payload: dict | None = None):
     known: set[str] = set()
     if provider_id == "opencode":
         await chat.refresh_models()
-        if _opencode_live_catalog(provider_id):
-            known.update(str(item["id"]) for item in chat.list_models())
-        else:
-            if configured.get("model"):
-                known.add(str(configured["model"]).strip())
-            known.update(
-                str(item.get("id") or "").strip()
-                for item in _assistant_tested_models(configured)
-            )
+        known.update(str(item["id"]) for item in chat.list_models())
     else:
         if configured.get("model"):
             known.add(str(configured["model"]).strip())
