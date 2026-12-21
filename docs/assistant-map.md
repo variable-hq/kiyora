@@ -113,7 +113,8 @@ and [kira.md](guides/kira.md).
   until `/api/setup/repair` detects incomplete setup or fixable issues; opens
   `#setup-repair-modal` with `#setup-repair-issues`, `#setup-repair-actions`,
   `#setup-repair-result`, `#setup-repair-error`, `#btn-cancel-setup-repair` and
-  `#btn-run-setup-repair`). There is no Local / Paid scope
+  `#btn-run-setup-repair`; the result box shows each started service as
+  starting/ready and the modal closes once the refreshed plan is complete). There is no Local / Paid scope
   switch: a Paid profile shows a gold coin chip and Generate carries its
   estimate; `state.mode` and `?mode=` follow the selected profile. At 700 px and
   below the nav moves to the bottom bar `#phone-tabs` (Create, Studio, History,
