@@ -429,25 +429,20 @@ def _browser_command(url: str) -> list[str] | None:
     return commands[0] if commands else None
 
 
-# One monotonic deadline applies to each opener attempt.
-# Accepted: the opener exits 0, or a custom BROWSER command is still running
-# at the deadline (it is the browser/launcher chosen by the operator).
-# Failed: spawn error, observed nonzero exit, or a helper timeout with no
-# fork/exec observed (safe to abandon and try the next candidate).
-# Inconclusive: a helper forked/exec'd and is still alive at the deadline.
-# The worker then exits with BROWSER_WORKER_INCONCLUSIVE without killing the
-# process tree or trying another candidate; the CLI has already printed the URL.
-BROWSER_HELPER_TIMEOUT_S = 2.0
-BROWSER_HELPER_GRACE_S = 1.5
-BROWSER_ATTEMPT_DEADLINE_S = (
-    BROWSER_HELPER_TIMEOUT_S + BROWSER_HELPER_GRACE_S
-)
+# One monotonic 3.5 s deadline applies to each opener candidate.
+# Accepted: the candidate exits 0 (dispatch acknowledged, not proof of render).
+# Failed: spawn error or nonzero exit before the deadline; try the next
+# candidate once. If every candidate definitively fails, worker exits 1.
+# Inconclusive: still running at the deadline (stalled helper, attached
+# browser, or custom BROWSER command). The worker exits 2 without sending a
+# signal, without launching fallback, and relies on the already-printed URL.
+# A later exit is not revisited.
+BROWSER_ATTEMPT_DEADLINE_S = 3.5
 BROWSER_WORKER_INCONCLUSIVE = 2
 _BROWSER_WORKER_CODE = r"""
 import base64
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -456,104 +451,7 @@ DEADLINE_S = __DEADLINE_S__
 INCONCLUSIVE_EXIT = __INCONCLUSIVE_EXIT__
 
 
-def _descendants(pid):
-    children = {}
-    if os.path.isdir("/proc"):
-        try:
-            names = os.listdir("/proc")
-        except OSError:
-            names = []
-        for entry in names:
-            if not entry.isdigit():
-                continue
-            try:
-                with open(
-                    os.path.join("/proc", entry, "stat"),
-                    encoding="utf-8",
-                    errors="replace",
-                ) as handle:
-                    data = handle.read()
-                end = data.rfind(")")
-                fields = data[end + 2:].split()
-                parent = int(fields[1])
-            except (OSError, ValueError, IndexError):
-                continue
-            children.setdefault(parent, []).append(int(entry))
-    else:
-        try:
-            output = subprocess.check_output(
-                ["ps", "-axo", "pid=,ppid="],
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-        except (OSError, subprocess.CalledProcessError):
-            return []
-        for line in output.splitlines():
-            parts = line.split()
-            if len(parts) != 2:
-                continue
-            try:
-                child, parent = int(parts[0]), int(parts[1])
-            except ValueError:
-                continue
-            children.setdefault(parent, []).append(child)
-    found = []
-    stack = list(children.get(pid, []))
-    while stack:
-        child = stack.pop()
-        found.append(child)
-        stack.extend(children.get(child, []))
-    return found
-
-
-def _process_arguments(pid):
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as handle:
-            raw = handle.read()
-        return [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
-    except OSError:
-        pass
-    try:
-        output = subprocess.check_output(
-            ["ps", "-p", str(pid), "-o", "command="],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return output.split()
-
-
-def _terminate_tree(process):
-    if os.name != "nt":
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except OSError:
-            pass
-    else:
-        try:
-            process.terminate()
-        except OSError:
-            pass
-    try:
-        process.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        if os.name != "nt":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        else:
-            process.kill()
-        try:
-            process.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            pass
-
-
-def _run_attempt(attempt):
-    command = attempt["command"]
-    mode = attempt.get("mode", "helper")
+def _run_attempt(command):
     deadline = time.monotonic() + DEADLINE_S
     popen_kwargs = {
         "stdin": subprocess.DEVNULL,
@@ -567,50 +465,19 @@ def _run_attempt(attempt):
         process = subprocess.Popen(command, **popen_kwargs)
     except OSError:
         return "failed"
-    if mode == "custom":
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return "accepted"
-            try:
-                returncode = process.wait(timeout=min(0.05, remaining))
-            except subprocess.TimeoutExpired:
-                continue
-            return "accepted" if returncode == 0 else "failed"
-    basename = os.path.basename(command[0].replace("\\", "/")).lower()
-    saw_fork = False
-    saw_exec = False
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            returncode = process.wait(timeout=min(0.05, remaining))
-        except subprocess.TimeoutExpired:
-            if not saw_fork and _descendants(process.pid):
-                saw_fork = True
-            if not saw_exec:
-                arguments = _process_arguments(process.pid)
-                if arguments and not any(
-                    os.path.basename(argument.replace("\\", "/")).lower()
-                    == basename
-                    for argument in arguments
-                ):
-                    saw_exec = True
-            continue
-        return "accepted" if returncode == 0 else "failed"
-    returncode = process.poll()
-    if returncode is not None:
-        return "accepted" if returncode == 0 else "failed"
-    if saw_fork or saw_exec:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         return "inconclusive"
-    _terminate_tree(process)
-    return "failed"
+    try:
+        returncode = process.wait(timeout=remaining)
+    except subprocess.TimeoutExpired:
+        return "inconclusive"
+    return "accepted" if returncode == 0 else "failed"
 
 
-attempts = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
-for attempt in attempts:
-    outcome = _run_attempt(attempt)
+commands = json.loads(base64.urlsafe_b64decode(sys.argv[1]))
+for command in commands:
+    outcome = _run_attempt(command)
     if outcome == "accepted":
         raise SystemExit(0)
     if outcome == "inconclusive":
@@ -632,12 +499,12 @@ raise SystemExit(1)
 
 
 def _browser_worker_argv(
-    attempts: list[dict[str, object]],
+    commands: list[list[str]],
     *,
     startfile_url: str | None = None,
 ) -> list[str]:
     payload = base64.urlsafe_b64encode(
-        json.dumps(attempts, separators=(",", ":")).encode("utf-8")
+        json.dumps(commands, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
     argv = [sys.executable, "-c", _BROWSER_WORKER_CODE, payload]
     if startfile_url:
@@ -646,11 +513,11 @@ def _browser_worker_argv(
 
 
 def _spawn_browser_worker(
-    attempts: list[dict[str, object]],
+    commands: list[list[str]],
     *,
     startfile_url: str | None = None,
 ) -> bool:
-    argv = _browser_worker_argv(attempts, startfile_url=startfile_url)
+    argv = _browser_worker_argv(commands, startfile_url=startfile_url)
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -668,44 +535,27 @@ def _spawn_browser_worker(
     return True
 
 
-def _browser_attempts(url: str) -> list[dict[str, object]]:
-    commands = _browser_commands(url)
-    preferred = _browser_command(url)
-    if preferred and (not commands or preferred != commands[0]):
-        commands = [preferred, *[
-            command for command in commands if command != preferred
-        ]]
-    overrides = [] if _is_remote_session() else _browser_override_commands(url)
-    custom = {tuple(command) for command in overrides}
-    return [
-        {
-            "command": command,
-            "mode": "custom" if tuple(command) in custom else "helper",
-        }
-        for command in commands
-    ]
-
-
 def _open_browser(url: str) -> bool:
     if sys.platform == "win32":
         if _is_remote_session():
             return False
         overrides = _browser_override_commands(url)
         if overrides:
-            attempts = [
-                {"command": command, "mode": "custom"}
-                for command in overrides
-            ]
-            return _spawn_browser_worker(attempts, startfile_url=url)
+            return _spawn_browser_worker(overrides, startfile_url=url)
         try:
             os.startfile(url)  # type: ignore[attr-defined]
         except (AttributeError, OSError):
             return False
         return True
-    attempts = _browser_attempts(url)
-    if not attempts:
+    commands = _browser_commands(url)
+    preferred = _browser_command(url)
+    if preferred and (not commands or preferred != commands[0]):
+        commands = [preferred, *[
+            command for command in commands if command != preferred
+        ]]
+    if not commands:
         return False
-    return _spawn_browser_worker(attempts)
+    return _spawn_browser_worker(commands)
 
 
 def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
