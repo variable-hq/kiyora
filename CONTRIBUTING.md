@@ -17,10 +17,11 @@ Use the Python environment available to you; the commands here assume the repo
 For shared configuration, dependency or cross-cutting changes, use the fast
 tier or rely on CI. CI runs the required suites.
 
-`main` is the canonical branch in `upstream` (`variable-hq/kiyora`). Treat it as
-protected: do not push directly to it; changes reach it only through a reviewed
-pull request with required CI green. Open pull requests against `main`; push
-work branches to a fork such as `origin`. Never force-push `main`.
+`main` in the canonical repository is protected: do not push directly to it;
+changes reach it only through a reviewed pull request with required CI green.
+Open pull requests against `main` and push work branches to a fork. This
+protection does not apply to a fork; never force-push `main` in the canonical
+repository.
 
 ## Tests
 
@@ -74,7 +75,9 @@ not gates: to depart from one, say why in one line.
   `docs/`, `test/`, `refactor/` or `chore/`. Kira workspace branches use
   `kira/<session>`.
 - Rebase onto `main` before opening a pull request.
-- `git push --force-with-lease` is allowed on work branches, never on `main`.
+- `git push --force-with-lease` is allowed on work branches; amending commits
+  for hygiene before review is fine. Never force-push `main` in the canonical
+  repository.
 - Review fixes are pushed as new commits on top, never squashed into the commit
   they fix, so re-review compares against a known commit.
 - Commit messages use:
