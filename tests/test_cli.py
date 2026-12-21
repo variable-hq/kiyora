@@ -120,6 +120,7 @@ def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
 def test_browser_command_detects_wsl_and_prefers_windows_openers(monkeypatch):
     from app import cli
 
+    _clear_remote_env(monkeypatch)
     url = "http://127.0.0.1:7860"
     monkeypatch.setattr(cli, "_in_wsl", lambda: True)
     monkeypatch.setattr(cli.sys, "platform", "linux")
@@ -159,6 +160,7 @@ def test_browser_command_detects_wsl_and_prefers_windows_openers(monkeypatch):
 def test_browser_command_skips_gio_when_headless(monkeypatch):
     from app import cli
 
+    _clear_remote_env(monkeypatch)
     monkeypatch.setattr(cli, "_in_wsl", lambda: False)
     monkeypatch.setattr(cli.sys, "platform", "linux")
     monkeypatch.delenv("DISPLAY", raising=False)
@@ -171,6 +173,7 @@ def test_browser_command_skips_gio_when_headless(monkeypatch):
 def test_browser_command_prefers_xdg_open_then_gio_on_desktop(monkeypatch):
     from app import cli
 
+    _clear_remote_env(monkeypatch)
     url = "http://127.0.0.1:7860"
     monkeypatch.setattr(cli, "_in_wsl", lambda: False)
     monkeypatch.setattr(cli.sys, "platform", "linux")
@@ -189,6 +192,100 @@ def test_browser_command_prefers_xdg_open_then_gio_on_desktop(monkeypatch):
     assert cli._browser_command(url) == ["/usr/bin/gio", "open", url]
 
 
+def _clear_remote_env(monkeypatch):
+    for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "BROWSER"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_browser_command_honors_browser_override(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv(
+        "BROWSER",
+        f"custom-browser --profile default %s:{os.pathsep}other %s",
+    )
+    monkeypatch.setattr(
+        cli.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in {"custom-browser", "other", "xdg-open"} else None,
+    )
+
+    assert cli._browser_commands(url) == [
+        ["/usr/bin/custom-browser", "--profile", "default", url],
+        ["/usr/bin/other", url],
+        ["/usr/bin/xdg-open", url],
+    ]
+
+
+def test_browser_command_skips_remote_sessions(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: True)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert cli._browser_command(url) is None
+
+    monkeypatch.setattr(cli, "_in_wsl", lambda: False)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    assert cli._browser_command(url) is None
+
+    monkeypatch.delenv("SSH_CONNECTION")
+    assert cli._browser_command(url) == ["/usr/bin/open", url]
+
+
+def test_open_browser_tries_next_opener_on_failure(monkeypatch):
+    from app import cli
+
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    attempts = []
+
+    class BrokenExit:
+        def poll(self):
+            return 1
+
+    class Running:
+        def poll(self):
+            return None
+
+    def popen(command, **kwargs):
+        attempts.append(command)
+        if command[0] == "/usr/bin/wslview":
+            raise OSError("broken opener")
+        if command[0] == "/usr/bin/powershell.exe":
+            return BrokenExit()
+        return Running()
+
+    commands = [
+        ["/usr/bin/wslview", url],
+        ["/usr/bin/powershell.exe", "-Command", "Start-Process"],
+        ["/usr/bin/explorer.exe", url],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+
+    assert cli._open_browser(url) is True
+    assert attempts == [command for command in commands]
+
+    attempts.clear()
+    monkeypatch.setattr(
+        cli.subprocess,
+        "Popen",
+        lambda command, **kwargs: (_ for _ in ()).throw(OSError("missing")),
+    )
+    assert cli._open_browser(url) is False
+
+
 def test_open_browser_detaches_desktop_opener(monkeypatch):
     from app import cli
 
@@ -196,13 +293,15 @@ def test_open_browser_detaches_desktop_opener(monkeypatch):
     calls = []
 
     class Process:
-        pass
+        def poll(self):
+            return 0
 
     def popen(command, **kwargs):
         calls.append((command, kwargs))
         return Process()
 
     monkeypatch.setattr(cli, "_browser_command", lambda target: ["/usr/bin/xdg-open", target])
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: [["/usr/bin/xdg-open", target]])
     monkeypatch.setattr(cli.subprocess, "Popen", popen)
 
     assert cli._open_browser(url) is True
@@ -220,6 +319,7 @@ def test_open_browser_skips_headless_and_handles_failures(monkeypatch):
 
     spawned = []
     monkeypatch.setattr(cli, "_browser_command", lambda url: None)
+    monkeypatch.setattr(cli, "_browser_commands", lambda url: [])
     monkeypatch.setattr(
         cli.subprocess,
         "Popen",
@@ -232,6 +332,7 @@ def test_open_browser_skips_headless_and_handles_failures(monkeypatch):
         raise OSError("missing opener")
 
     monkeypatch.setattr(cli, "_browser_command", lambda url: ["/usr/bin/xdg-open", url])
+    monkeypatch.setattr(cli, "_browser_commands", lambda url: [["/usr/bin/xdg-open", url]])
     monkeypatch.setattr(cli.subprocess, "Popen", broken_popen)
     assert cli._open_browser("http://127.0.0.1:7860") is False
 
@@ -239,6 +340,7 @@ def test_open_browser_skips_headless_and_handles_failures(monkeypatch):
 def test_open_browser_uses_platform_helpers(monkeypatch):
     from app import cli
 
+    _clear_remote_env(monkeypatch)
     url = "http://127.0.0.1:7860"
     monkeypatch.setattr(cli, "_in_wsl", lambda: False)
     monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
