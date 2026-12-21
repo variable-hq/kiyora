@@ -97,6 +97,7 @@ const state = {
     maxImageBytes: 10 * 1024 * 1024,
     busy: false,
     enabled: true,
+    adminAllowed: true,
     messages: [],
     provider: null,
     providerName: null,
@@ -7943,6 +7944,13 @@ function populateChatModels(info) {
   updateChatCapabilities();
 }
 
+function selectedModelCapabilities() {
+  const selected = state.chat.models.find(
+    (item) => item.id === state.chat.model,
+  );
+  return selected?.capabilities || state.chat.capabilities || {};
+}
+
 function applySelectedModelCapabilities() {
   const selected = state.chat.models.find(
     (item) => item.id === state.chat.model,
@@ -7950,6 +7958,11 @@ function applySelectedModelCapabilities() {
   if (selected?.capabilities) {
     state.chat.capabilities = selected.capabilities;
   }
+}
+
+function selectedModelSupportsAdmin() {
+  if (!state.chat.enabled || !state.chat.adminAllowed) return false;
+  return Boolean(selectedModelCapabilities().repository_tools);
 }
 
 function updateChatCapabilities() {
@@ -7978,16 +7991,27 @@ function updateChatCapabilities() {
 }
 
 function updateChatMode() {
+  const canAdmin = selectedModelSupportsAdmin();
+  if (!canAdmin) {
+    state.chat.admin = false;
+  }
   const admin = state.chat.admin;
   const workspace = admin && state.chat.workspace;
   $("#chat-mode-badge").textContent = admin
     ? (workspace ? "admin · clone" : "admin · read-only")
     : "guide";
-  $("#chat-admin").checked = admin;
+  const adminToggle = $("#chat-admin");
+  if (adminToggle) {
+    adminToggle.checked = admin;
+    adminToggle.disabled = !canAdmin;
+    adminToggle.title = canAdmin
+      ? ""
+      : "The selected model does not support Admin / Workspace.";
+  }
   const box = $("#chat-workspace");
   if (box) {
     const blocked = !state.chat.sandbox || !state.chat.sandbox.enabled;
-    box.checked = state.chat.workspace;
+    box.checked = workspace;
     box.disabled = !admin || blocked;
     box.title = blocked
       ? "Workspace mode needs bubblewrap, which is unavailable on this machine."
@@ -8217,6 +8241,7 @@ function applyChatStatus(info) {
   state.chat.providerName = info.provider?.name || state.chat.provider;
   state.chat.capabilities = info.capabilities || {};
   state.chat.enabled = Boolean(info.available);
+  state.chat.adminAllowed = Boolean(info.available && info.admin_enabled);
   state.chat.statusLoaded = true;
   state.chat.bootId = info.boot_id || null;
   state.chat.sandbox = info.sandbox || null;
@@ -8229,8 +8254,7 @@ function applyChatStatus(info) {
   }
   applyAssistantIdentity(info.identity);
   populateChatModels(info);
-  $("#chat-admin").disabled = !info.available || !info.admin_enabled;
-  if (!info.admin_enabled) {
+  if (!state.chat.adminAllowed) {
     state.chat.admin = false;
   } else if (localStorage.getItem(CHAT_ADMIN_STORAGE) === null) {
     state.chat.admin = Boolean(info.admin);
@@ -9574,6 +9598,8 @@ function bind() {
       refreshChatContext();
     } catch (error) {
       console.warn("chat mode save failed", error);
+      state.chat.admin = false;
+      updateChatMode();
     }
   });
   $("#chat-workspace").addEventListener("change", () => {
