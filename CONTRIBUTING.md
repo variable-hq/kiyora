@@ -172,7 +172,9 @@ required checks ran on that merge result:
   predate the new base and are not sufficient; update the branch and obtain
   fresh CI on the new merge result, or use an enforced equivalent such as a
   merge queue.
-- A missing or red required result is fixed forward, not merged around.
+- A missing or red required result is fixed forward, not merged around, unless
+  the owner explicitly approves an exception under Exceptions. Record the
+  reason and follow-up in the PR.
 
 When branch rules do not enforce these gates, the merger is responsible for
 checking them; GitHub's ability to merge and a stale green check are not
@@ -181,6 +183,9 @@ sufficient.
 ## Exceptions
 
 If any rule in this document needs to be overruled for a critical need, raise it
-explicitly with the reason and obtain explicit approval from the owner or
-reviewer before proceeding. Exceptions never override owner-only waivers and
-deferrals or permit merging with missing or red required CI.
+explicitly with the reason and obtain explicit approval before proceeding. The
+owner may approve an exception to any rule, including waiving required CI or
+merging with missing or red required checks to resolve an urgent issue such as
+broken CI, with the reason and follow-up recorded in the PR. A reviewer may
+approve exceptions to other rules, but owner-only waivers and deferrals and the
+required CI gate remain owner decisions.
