@@ -131,9 +131,10 @@ provide the reason it needs to be in the same PR.
 
 ## Review
 
-Changes reach `main` through a reviewed pull request with required CI green.
-The same session does not independently review work it authored; CI and an
-independent review are the gates.
+Changes reach `main` through a reviewed pull request, with required CI green as
+the default baseline. The same session does not independently review work it
+authored; CI and an independent review are the gates unless an approved
+exception applies.
 
 - **Severity:** a **Blocking** finding names a concrete failure and must be
   fixed or explicitly waived by the owner before merge. A **Minor** finding
@@ -163,18 +164,18 @@ independent review are the gates.
 
 ## Merging
 
-Merge through a pull request once review has passed and required CI is green on
-the merge result. Before merging, reread the PR head and `main` and confirm the
-required checks ran on that merge result:
+Required CI is the default objective baseline for a merge. Merge through a pull
+request once review has passed and required CI is green on the merge result, or
+through an approved exception. Before merging, reread the PR head and `main` and
+confirm the required checks ran on that merge result:
 
 - If the PR head changed, obtain fresh CI on the new head.
 - If `main` advanced while the PR head stayed the same, old green checks may
   predate the new base and are not sufficient; update the branch and obtain
   fresh CI on the new merge result, or use an enforced equivalent such as a
   merge queue.
-- A missing or red required result is fixed forward, not merged around, unless
-  the owner explicitly approves an exception under Exceptions. Record the
-  reason and follow-up in the PR.
+- A missing, red, stale or superseded required result is accepted only through
+  an explicitly approved exception with the stated reason recorded in the PR.
 
 When branch rules do not enforce these gates, the merger is responsible for
 checking them; GitHub's ability to merge and a stale green check are not
@@ -182,10 +183,7 @@ sufficient.
 
 ## Exceptions
 
-If any rule in this document needs to be overruled for a critical need, raise it
-explicitly with the reason and obtain explicit approval before proceeding. The
-owner may approve an exception to any rule, including waiving required CI or
-merging with missing or red required checks to resolve an urgent issue such as
-broken CI, with the reason and follow-up recorded in the PR. A reviewer may
-approve exceptions to other rules, but owner-only waivers and deferrals and the
-required CI gate remain owner decisions.
+An exception requires explicit approval and a stated reason, recorded in the PR
+with any follow-up. The owner may approve an exception to any rule. A reviewer
+may approve exceptions to other rules; owner-only waivers, deferrals and
+required CI exceptions remain owner decisions.
