@@ -683,6 +683,68 @@ def test_browser_worker_bounds_all_helper_descendant_chain(
     assert marker.read_text(encoding="utf-8") == "ok"
 
 
+def test_browser_worker_bounds_unknown_child_helper_chain(
+    tmp_path,
+    monkeypatch,
+):
+    from app import cli
+
+    if os.name == "nt":
+        pytest.skip("uses POSIX helper shims")
+    _clear_remote_env(monkeypatch)
+    url = "http://127.0.0.1:7860"
+    child_program = tmp_path / "portal-probe"
+    child_program.write_text(
+        f"#!{sys.executable}\nimport time\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    child_program.chmod(0o755)
+    gio = tmp_path / "gio"
+    gio.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.argv[1], sys.argv[2]])\n"
+        "raise SystemExit(child.wait())\n",
+        encoding="utf-8",
+    )
+    gio.chmod(0o755)
+    xdg_open = tmp_path / "xdg-open"
+    xdg_open.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "os.execv(sys.argv[1], [sys.argv[1], sys.argv[2], sys.argv[3]])\n",
+        encoding="utf-8",
+    )
+    xdg_open.chmod(0o755)
+    marker = tmp_path / "opened.txt"
+    commands = [
+        [str(xdg_open), str(gio), str(child_program), url],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text('ok', encoding='utf-8')"
+            ),
+            str(marker),
+        ],
+    ]
+    monkeypatch.setattr(cli, "_browser_commands", lambda target: commands)
+    monkeypatch.setattr(cli, "_browser_command", lambda target: commands[0])
+
+    assert cli._open_browser(url) is True
+    deadline = (
+        time.monotonic()
+        + cli.BROWSER_HELPER_TIMEOUT_S
+        + cli.BROWSER_HELPER_GRACE_S
+        + 3.0
+    )
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.05)
+    assert marker.exists()
+    assert marker.read_text(encoding="utf-8") == "ok"
+
+
 def test_browser_override_windows_preserves_quoted_separators(monkeypatch):
     from app import cli
 
