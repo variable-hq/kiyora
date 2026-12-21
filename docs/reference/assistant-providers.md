@@ -27,7 +27,10 @@ default.
   failures never include response bodies, keys or credentials.
 - `OpenCodeProvider` wraps the existing `ChatManager` through
   `ChatManager.as_provider()`. It preserves subprocess, sandbox, agent, session,
-  image and cancellation behavior.
+  image and cancellation behavior. `ChatManager` caches OpenCode's available
+  chat models from `GET /api/model` (location-scoped to the Kiyora assets
+  directory), with the built-in Flash pair as fallback; per-model limits and
+  vision/tool capabilities gate the selector.
 
 ## Lifecycle and safety
 

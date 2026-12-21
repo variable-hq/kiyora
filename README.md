@@ -234,8 +234,10 @@ delete, change settings or start paid jobs.
 **Provider.** Chat and Enhance share one provider, chosen in
 **Settings → Assistant → Provider**. The default is **Qwen Local**, a keyless local model. You can use any
 **OpenAI-compatible endpoint**, or **OpenCode** for agentic Admin and Workspace work.
-Admin and Workspace need OpenCode. If the selected provider is unavailable, Kira reports
-the error and does not switch providers.
+Admin and Workspace need OpenCode. For OpenCode, Kira reads the models available
+from your OpenCode providers (connect them with `opencode auth login` or `/connect`)
+and keeps the built-in DeepSeek Flash pair as fallback; if the selected provider is
+unavailable, Kira reports the error and does not switch providers.
 
 **Confinement.** With bubblewrap and `KIYORA_CHAT_SANDBOX` at `auto` (default) or
 `strict`, interactive OpenCode chat runs in a filesystem sandbox. Without bubblewrap,

@@ -7884,23 +7884,61 @@ function formatContext(tokens) {
   return tokens ? " · " + formatTokens(tokens) : "";
 }
 
+function updateAssistantModelSource(info) {
+  const source = $("#assistant-model-source");
+  if (!source) return;
+  const providerId = info.provider?.id || "";
+  if (providerId !== "opencode") {
+    source.textContent = "";
+    return;
+  }
+  if (info.models_source === "opencode") {
+    source.textContent =
+      `Models come from OpenCode (${(info.models || []).length} available). ` +
+      "Add providers with `opencode auth login` or `/connect`, then refresh.";
+  } else {
+    const detail = info.models_error ? ` (${info.models_error})` : "";
+    source.textContent =
+      "Using built-in fallback models" + detail + ". " +
+      "Add providers with `opencode auth login` or `/connect`, then refresh.";
+  }
+}
+
 function populateChatModels(info) {
   state.chat.models = Array.isArray(info.models) ? info.models : [];
   state.chat.defaults = info.defaults || state.chat.defaults;
   const select = $("#chat-model");
   if (!select) return;
   select.innerHTML = "";
+  const datalist = $("#assistant-model-options");
+  if (datalist) datalist.innerHTML = "";
   for (const item of state.chat.models) {
     const option = document.createElement("option");
     option.value = item.id;
     option.textContent = `${item.name}${item.free ? " · free" : ""}${formatContext(item.context)}`;
+    option.title = item.id;
     select.appendChild(option);
+    if (datalist) {
+      const suggestion = document.createElement("option");
+      suggestion.value = item.id;
+      suggestion.label = `${item.name}${item.free ? " · free" : ""}`;
+      datalist.appendChild(suggestion);
+    }
   }
   const stored = localStorage.getItem(CHAT_MODEL_STORAGE);
   const valid = state.chat.models.some((item) => item.id === stored);
   state.chat.model = valid ? stored : defaultModelForMode();
   if (state.chat.model) select.value = state.chat.model;
   select.disabled = state.chat.models.length < 2 || state.chat.busy;
+  const source = info.models_source === "opencode"
+    ? "Models from OpenCode"
+    : info.provider?.id === "opencode"
+      ? "Built-in fallback models"
+      : "";
+  select.title = source
+    ? `${source} · choose the model powering Kira`
+    : "Model powering Kira";
+  updateAssistantModelSource(info);
   applySelectedModelCapabilities();
   updateChatCapabilities();
 }

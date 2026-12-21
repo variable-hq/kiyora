@@ -7,13 +7,25 @@ The **Assistant** tab (`/api/chat`) opens **Kira**, Kiyora's studio assistant.
 Kira wraps the local `opencode` CLI with two agents:
 
 - `kira-guide` — live UI and stack only; no repository, no shell, no logs, web
-  fetch limited to an allowlist of documentation sites. Defaults to
-  `opencode/deepseek-v4.1-flash-free` (200k context, $0).
+  fetch limited to an allowlist of documentation sites. Prefers the configured
+  free-compatible model (`opencode/deepseek-v4.1-flash-free` by default, 200k
+  context, $0) when OpenCode offers it.
 - `kira-admin` — read-only repository inspection, or a writable clone in
-  Workspace; selected only when the UI's Admin toggle is on. Defaults to
-  `opencode-go/deepseek-v4.1-flash` (500k window, compacts at 400k, paid).
+  Workspace; selected only when the UI's Admin toggle is on. Prefers the configured
+  paid model (`opencode-go/deepseek-v4.1-flash` by default, 500k window, compacts
+  at 400k) when available.
 - `kira-prompt` — tool-free prompt rewriter, used for Enhance when OpenCode is the
-  selected assistant provider; free Flash, one-shot, no chat state.
+  selected assistant provider; one-shot, no chat state.
+
+Kiyora reads available models from OpenCode (`GET /api/model` through
+`opencode api`, scoped to the Kiyora assets directory) and offers them in the
+drawer selector, with the built-in Flash pair as fallback if discovery fails.
+Provider connections and sign-in stay in OpenCode: add providers with
+`opencode auth login`, `/connect` in OpenCode, or the provider's environment key,
+then refresh the model list (Settings → Assistant → Save and test connection).
+Kiyora stores no OpenCode credentials. Model metadata supplies context limits,
+vision support and tool support per model; models without tool support stay
+selectable but disable Admin/Workspace.
 
 Model billing for these agents is separate from GPU spend. Kira's typed tools
 cannot enqueue paid GPU jobs; paid generation stays a UI decision behind its
@@ -111,9 +123,10 @@ bounded summary of recent projects (stage, anchor, board counts, cast);
 `settings.studio_notes` is the owner's stable preference list.
 
 `docs/assistant-map.md` is a curated module/API/UI index loaded through
-`instructions` in `.opencode/opencode.json`, on top of `AGENTS.md`. The drawer
-has a curated model selector (free or paid Flash), validated server-side by
-`GET /api/chat/models`.
+`instructions` in `.opencode/opencode.json`, on top of `AGENTS.md`. The drawer's
+model selector and the Assistant settings datalist are server-validated by
+`GET /api/chat/models`; `models_source` reports whether the catalog came from
+OpenCode or from the built-in fallback.
 
 **Enhance prompt** uses the same assistant provider as Chat
 (`Settings → Assistant → Provider`): Qwen Local by default, or OpenCode or an
@@ -143,11 +156,12 @@ drawer without sending); the UI applies these
 on load and keeps the address bar in sync.
 
 The drawer shows measured context usage and a **Compact** action. OpenCode's
-`compaction` config uses a 20% buffer, so it fires at 160k of the free 200k
-window and 400k of the paid 500k window (100k reserve for the prompt and the
-summary request). Kiyora's pre-flight queues a steered compaction at the same
-thresholds before sending, keeping the last 12k tokens. `GET /api/chat/context`
-reads usage and `POST /api/chat/compact` compacts now.
+`compaction` config uses a 20% buffer, so the built-in free model fires at 160k of
+its 200k window and the paid model at 400k of its 500k window (100k reserve for
+the prompt and the summary request). Discovered models use their reported input
+or context limit with the same 20% buffer. Kiyora's pre-flight queues a steered
+compaction at the same thresholds before sending, keeping the last 12k tokens.
+`GET /api/chat/context` reads usage and `POST /api/chat/compact` compacts now.
 
 Each app process exposes a `boot_id` from `/api/chat/status`; a change makes the
 drawer discard its stored session and transcript, so **every Kiyora restart starts
@@ -184,7 +198,9 @@ The wrapper shells out to `opencode run --format json` per message, streams text
 and tool events over SSE, and keeps the session id so follow-ups have context.
 Chat history also lives in `localStorage`; **Clear** drops both, and a Kiyora
 restart starts a new session. The server validates the requested model against
-the curated free/paid Flash catalog.
+OpenCode's live catalog, with the built-in Flash pair as fallback. The guide and
+admin defaults apply only when OpenCode offers them; otherwise Guide prefers a
+free tool-capable model and Admin uses the first tool-capable model.
 
 The assistant reads the effective `settings.nsfw_enabled` value from the live
 UI state. With it off, it keeps answers non-explicit. With an explicit advanced
