@@ -163,17 +163,17 @@ def _model_context_limit(record: dict) -> int:
     return context or input_limit or MODEL_CONTEXT_FALLBACK
 
 
-def _discover_models(payload) -> list[dict]:
+def _discover_models(payload) -> list[dict] | None:
     if not isinstance(payload, dict):
-        return []
+        return None
     data = payload.get("data")
     if not isinstance(data, list):
-        return []
+        return None
     models: list[dict] = []
     seen: set[str] = set()
     for record in data:
         if not isinstance(record, dict):
-            continue
+            return None
         if record.get("type") not in (None, "chat"):
             continue
         if record.get("enabled") is False:
@@ -251,6 +251,8 @@ async def refresh_models(*, force: bool = False) -> list[dict]:
     except (TypeError, json.JSONDecodeError):
         return _discovery_failed("OpenCode returned an invalid model list", now)
     discovered = _discover_models(payload)
+    if discovered is None:
+        return _discovery_failed("OpenCode returned an invalid model list", now)
     if not discovered:
         return _discovery_failed(
             "OpenCode reported no available models",
