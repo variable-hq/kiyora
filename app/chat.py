@@ -249,8 +249,6 @@ def _model_compact_at(item: dict) -> int:
     explicit = item.get("compact_at")
     if isinstance(explicit, int) and 0 < explicit <= limit:
         return explicit
-    if item["id"] in COMPACT_AT:
-        return COMPACT_AT[item["id"]]
     return max(1, int(limit * MODEL_COMPACT_RATIO))
 
 
@@ -775,6 +773,7 @@ class ChatManager:
                     context_limit=int(item.get("context") or MODEL_CONTEXT_FALLBACK),
                     compact_at=_model_compact_at(item),
                     capabilities=capabilities,
+                    free=bool(item.get("free")) if isinstance(item.get("free"), bool) else None,
                 )
             )
         return OpenCodeProvider(self, models=models, available=available)

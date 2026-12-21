@@ -371,6 +371,7 @@ def test_chat_models_endpoint_serves_open_code_catalog(temp_db_for_api, monkeypa
             name="Plain Model",
             context=300_000,
             tools=False,
+            input_price=1,
         ),
     ))
     temp_db_for_api.set_setting("assistant_provider", "opencode")
@@ -389,6 +390,8 @@ def test_chat_models_endpoint_serves_open_code_catalog(temp_db_for_api, monkeypa
     assert body["models_error"] is None
     assert body["available"] is True
     by_id = {item["id"]: item for item in body["models"]}
+    assert by_id["acme/tool-model"]["free"] is True
+    assert by_id["acme/plain-model"]["free"] is False
     assert by_id["acme/tool-model"]["capabilities"]["vision"] is True
     assert by_id["acme/tool-model"]["capabilities"]["repository_tools"] is True
     assert by_id["acme/plain-model"]["capabilities"]["vision"] is False
@@ -442,6 +445,123 @@ def test_provider_probe_forces_open_code_catalog_refresh(temp_db_for_api, monkey
     assert probe.status_code == 200
     assert probe.json()["available"] is True
     assert len(calls) == 2
+
+
+def test_live_flash_record_derives_compaction_from_discovered_limit(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, _payload(
+        _model_record(
+            "deepseek-v4.1-flash-free",
+            provider="opencode",
+            context=100_000,
+            input_limit=100_000,
+            inputs=["text", "image"],
+        ),
+    ))
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+
+    with TestClient(main.app) as client:
+        body = client.get("/api/chat/models").json()
+
+    assert body["available"] is True
+    model = next(
+        item for item in body["models"]
+        if item["id"] == "opencode/deepseek-v4.1-flash-free"
+    )
+    assert model["context"] == 100_000
+    assert model["compact_at"] == 80_000
+    assert model["free"] is True
+    info = chat.context_info("opencode/deepseek-v4.1-flash-free", 0)
+    assert info["limit"] == 100_000
+    assert info["compact_at"] == 80_000
+
+
+def test_configured_model_is_a_default_not_a_live_catalog_filter(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, _payload(
+        _model_record("first-model", context=200_000),
+        _model_record("second-model", context=300_000),
+    ))
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+    temp_db_for_api.set_setting("assistant_model", "acme/first-model")
+
+    with TestClient(main.app) as client:
+        body = client.get("/api/chat/models").json()
+        status = client.get("/api/chat/status").json()
+
+    assert [item["id"] for item in body["models"]] == [
+        "acme/first-model",
+        "acme/second-model",
+    ]
+    assert body["defaults"] == {
+        "guide": "acme/first-model",
+        "admin": "acme/first-model",
+    }
+    assert [item["id"] for item in status["models"]] == [
+        "acme/first-model",
+        "acme/second-model",
+    ]
+    assert status["defaults"] == body["defaults"]
+
+
+def test_live_opencode_catalog_ignores_tested_removed_models(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import chat
+
+    monkeypatch.setattr(chat, "_opencode_bin", lambda: "/mock/opencode")
+    _mock_api(monkeypatch, chat, _payload(
+        _model_record("keep-model", context=200_000),
+        _model_record("removed-model", context=300_000),
+    ))
+    temp_db_for_api.set_setting("assistant_provider", "opencode")
+    temp_db_for_api.set_setting("assistant_model", "acme/removed-model")
+
+    with TestClient(main.app) as client:
+        first = client.post("/api/chat/provider/probe", json={"use": "chat"})
+        assert first.status_code == 200
+        assert first.json()["available"] is True
+        assert any(
+            item["id"] == "acme/removed-model"
+            for item in main._assistant_tested_models(
+                main._assistant_provider_config()
+            )
+        )
+
+        _mock_api(monkeypatch, chat, _payload(
+            _model_record("keep-model", context=200_000),
+        ))
+        second = client.post("/api/chat/provider/probe", json={"use": "chat"})
+        assert second.status_code == 200
+        assert second.json()["available"] is True
+        body = client.get("/api/chat/models").json()
+        status = client.get("/api/chat/status").json()
+        rejected = client.post(
+            "/api/chat/model",
+            json={"model": "acme/removed-model"},
+        )
+
+    assert [item["id"] for item in body["models"]] == ["acme/keep-model"]
+    assert [item["id"] for item in status["models"]] == ["acme/keep-model"]
+    assert body["defaults"] == {
+        "guide": "acme/keep-model",
+        "admin": "acme/keep-model",
+    }
+    assert rejected.status_code == 409
 
 
 def test_settings_and_drawer_expose_model_source_controls():

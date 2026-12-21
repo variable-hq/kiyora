@@ -415,6 +415,8 @@ def _remember_assistant_tested_model(configured: dict, model: dict) -> None:
         "compact_at": compact,
         "tested_at": db.now_iso(),
     }
+    if isinstance(model.get("free"), bool):
+        record["free"] = model["free"]
     updated = [
         item for item in entries
         if isinstance(item, dict) and str(item.get("id") or "") != model_id
@@ -448,6 +450,7 @@ def _assistant_record_model(
         context_limit=context,
         compact_at=compact,
         capabilities=capabilities,
+        free=record.get("free") if isinstance(record.get("free"), bool) else None,
     )
 
 
@@ -463,6 +466,13 @@ def _provider_model_public(
     return payload
 
 
+def _opencode_live_catalog(provider_id: str | None = None) -> bool:
+    return (
+        provider_id == "opencode"
+        and chat.model_catalog_source() == "opencode"
+    )
+
+
 def _provider_catalog(
     provider: AssistantProvider,
     *,
@@ -470,19 +480,24 @@ def _provider_catalog(
     configured: dict | None = None,
 ) -> list[dict]:
     provider_models = list(provider.models)
-    tested = _assistant_tested_models(configured) if configured is not None else []
+    live_opencode = _opencode_live_catalog(provider.provider_id)
+    tested = (
+        []
+        if live_opencode
+        else (_assistant_tested_models(configured) if configured is not None else [])
+    )
     tested_ids = {
         str(item.get("id") or "").strip()
         for item in tested
         if str(item.get("id") or "").strip()
     }
-    if pinned_model:
+    if pinned_model and provider.provider_id != "opencode":
         allowed = {pinned_model, *tested_ids}
         models = [model for model in provider_models if model.id in allowed]
     else:
         models = provider_models
     known = {model.id for model in models}
-    if provider.provider_id != DEFAULT_PROVIDER_ID:
+    if provider.provider_id != DEFAULT_PROVIDER_ID and not live_opencode:
         for record in tested:
             model_id = str(record.get("id") or "").strip()
             if not model_id or model_id in known:
@@ -517,8 +532,8 @@ def _assistant_defaults(
     }
     if selected and selected in available_ids:
         return {"guide": selected, "admin": selected}
-    pinned = configured.get("model")
-    if pinned:
+    pinned = str(configured.get("model") or "").strip()
+    if pinned and pinned in available_ids:
         return {"guide": pinned, "admin": pinned}
     if configured.get("provider_id", configured.get("provider")) == "opencode":
         return {
@@ -982,19 +997,20 @@ async def _assistant_probe(use: str) -> dict:
                 "capabilities": effective_capabilities.as_dict(),
             }
             models = [model]
-        for record in _assistant_tested_models(configured_snapshot or configured):
-            rid = str(record.get("id") or "").strip()
-            if not rid or any(item.get("id") == rid for item in models):
-                continue
-            try:
-                entry = _assistant_record_model(
-                    configured["provider_id"],
-                    record,
-                    effective_capabilities,
-                ).as_dict()
-            except (ValueError, TypeError):
-                continue
-            models.append(entry)
+        if not _opencode_live_catalog(configured["provider_id"]):
+            for record in _assistant_tested_models(configured_snapshot or configured):
+                rid = str(record.get("id") or "").strip()
+                if not rid or any(item.get("id") == rid for item in models):
+                    continue
+                try:
+                    entry = _assistant_record_model(
+                        configured["provider_id"],
+                        record,
+                        effective_capabilities,
+                    ).as_dict()
+                except (ValueError, TypeError):
+                    continue
+                models.append(entry)
         defaults = _assistant_defaults(configured, models)
         configure = (
             "Run `opencode auth login` or /connect in OpenCode, then refresh."
@@ -2824,17 +2840,26 @@ async def chat_model(payload: dict | None = None):
         configured.get("provider_id") or DEFAULT_PROVIDER_ID
     )
     known: set[str] = set()
-    if configured.get("model"):
-        known.add(str(configured["model"]).strip())
-    if provider_id == DEFAULT_PROVIDER_ID:
-        known.add(str(configured.get("model") or "qwen3").strip())
-    elif provider_id == "opencode":
+    if provider_id == "opencode":
         await chat.refresh_models()
-        known.update(str(item["id"]) for item in chat.list_models())
-    known.update(
-        str(item.get("id") or "").strip()
-        for item in _assistant_tested_models(configured)
-    )
+        if _opencode_live_catalog(provider_id):
+            known.update(str(item["id"]) for item in chat.list_models())
+        else:
+            if configured.get("model"):
+                known.add(str(configured["model"]).strip())
+            known.update(
+                str(item.get("id") or "").strip()
+                for item in _assistant_tested_models(configured)
+            )
+    else:
+        if configured.get("model"):
+            known.add(str(configured["model"]).strip())
+        if provider_id == DEFAULT_PROVIDER_ID:
+            known.add(str(configured.get("model") or "qwen3").strip())
+        known.update(
+            str(item.get("id") or "").strip()
+            for item in _assistant_tested_models(configured)
+        )
     if model not in known:
         raise HTTPException(
             409,
