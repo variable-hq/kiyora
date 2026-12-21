@@ -48,6 +48,9 @@ const state = {
     pollTimer: null,
     closeTimer: null,
     healthUnavailable: false,
+    services: null,
+    refreshPromise: null,
+    refreshError: null,
   },
   backends: [],
   backendHealth: {},
@@ -845,33 +848,75 @@ function scheduleSetupRepairClose(delay = 1500) {
 
 async function refreshSetupRepair({ force = false } = {}) {
   const repair = state.setupRepair;
-  if (repair.loading || repair.executing) return;
-  if (!force && repair.waiting) return;
-  if (!force && Date.now() - repair.checkedAt < 30000) return;
-  repair.loading = true;
-  try {
-    const plan = await api("/api/setup/repair");
-    repair.plan = plan;
-    repair.checkedAt = Date.now();
-  } catch (error) {
-    console.warn("setup repair detection failed", error);
-    return;
-  } finally {
-    repair.loading = false;
+  if (repair.executing) return null;
+  if (repair.refreshPromise) {
+    const existing = await repair.refreshPromise;
+    if (existing || !force) return existing;
   }
-  renderSetupRepairButton();
-  if (setupRepairModalOpen()) renderSetupRepairModal(repair.plan);
+  if (repair.executing) return null;
+  if (!force && repair.waiting) return null;
+  if (!force && Date.now() - repair.checkedAt < 30000) return null;
+  repair.loading = true;
+  let request = null;
+  request = (async () => {
+    try {
+      const plan = await api("/api/setup/repair");
+      repair.plan = plan;
+      repair.checkedAt = Date.now();
+      repair.refreshError = null;
+      return plan;
+    } catch (error) {
+      console.warn("setup repair detection failed", error);
+      repair.refreshError = error?.message || "request failed";
+      return null;
+    } finally {
+      repair.loading = false;
+      if (repair.refreshPromise === request) repair.refreshPromise = null;
+    }
+  })();
+  repair.refreshPromise = request;
+  const plan = await request;
+  if (plan) {
+    renderSetupRepairButton();
+    if (setupRepairModalOpen()) renderSetupRepairModal(repair.plan);
+  }
+  return plan;
+}
+
+async function refreshSetupRepairServices() {
+  try {
+    const data = await api("/api/stack");
+    const services = data?.services;
+    if (!services || typeof services !== "object") {
+      throw new Error("stack status is unavailable");
+    }
+    state.setupRepair.services = services;
+    return services;
+  } catch (error) {
+    console.warn("setup repair stack status failed", error);
+    return null;
+  }
 }
 
 function renderSetupRepairButton() {
+  const repair = state.setupRepair;
   const button = $("#btn-setup-repair");
   const label = $("#setup-repair-label");
   if (!button) return;
-  const plan = state.setupRepair.plan;
-  const needed = Boolean(plan && plan.needed);
+  const plan = repair.plan;
+  const refreshError = Boolean(repair.refreshError);
+  const needed = Boolean(plan && plan.needed) || refreshError;
   button.classList.toggle("hidden", !needed);
   if (!needed) return;
-  if (label) label.textContent = plan.label || "Setup";
+  if (label) label.textContent = plan?.label || "Setup";
+  if (refreshError) {
+    button.title = "Setup state could not be refreshed. Open to retry.";
+    button.setAttribute(
+      "aria-label",
+      `${plan?.label || "Setup"} — setup state could not be refreshed; retry refresh`,
+    );
+    return;
+  }
   const actionCount = (plan.actions || []).length;
   button.title = plan.summary
     + (actionCount ? " Open to review fixes." : " Open for guidance.");
@@ -933,98 +978,138 @@ function setupRepairReadySummary(services) {
 }
 
 function renderSetupRepairModal(plan, result = state.setupRepair.result) {
-  if (!plan) return;
   const repair = state.setupRepair;
+  const refreshError = repair.refreshError || "";
+  if (!plan && !refreshError) return;
+  const displayPlan = plan || {
+    label: "Repair",
+    summary: "",
+    issues: [],
+    actions: [],
+  };
   const waiting = repair.waiting;
-  $("#setup-repair-title").textContent = plan.label === "Repair"
+  const serviceSource = repair.services || state.services || {};
+  $("#setup-repair-title").textContent = displayPlan.label === "Repair"
     ? "Repair Kiyora"
     : "Set up Kiyora";
-  $("#setup-repair-summary").textContent = waiting
-    ? "Repair started — waiting for services to become ready…"
-    : (plan.summary || "");
+  $("#setup-repair-summary").textContent = refreshError
+    ? "Could not refresh setup state."
+    : waiting
+      ? "Repair started — waiting for services to become ready…"
+      : (displayPlan.summary || "");
   const issueBox = $("#setup-repair-issues");
   issueBox.replaceChildren();
-  const issues = Array.isArray(plan.issues) ? plan.issues : [];
-  if (!issues.length) {
+  const issues = !refreshError && Array.isArray(displayPlan.issues)
+    ? displayPlan.issues
+    : [];
+  if (refreshError) {
+    const warning = document.createElement("p");
+    warning.className = "tiny muted";
+    warning.textContent = "The previous plan may be out of date. Retry refresh to load the current setup state.";
+    issueBox.appendChild(warning);
+  } else if (!issues.length) {
     const empty = document.createElement("p");
     empty.className = "tiny muted";
     empty.textContent = "No setup issues were detected.";
     issueBox.appendChild(empty);
   }
-  for (const issue of issues) {
-    const card = document.createElement("div");
-    card.className = "setup-repair-issue" + (issue.severity === "error" ? " error" : "");
-    const head = document.createElement("div");
-    head.className = "row wrap";
-    const message = document.createElement("strong");
-    message.textContent = issue.message || issue.code || "Setup issue";
-    const status = document.createElement("span");
-    status.className = "tiny muted";
-    status.textContent = issue.fixable ? "automatic fix" : "manual step";
-    head.append(message, status);
-    card.appendChild(head);
-    if (issue.remediation) {
-      const fix = document.createElement("p");
-      fix.className = "tiny muted";
-      fix.textContent = issue.remediation;
-      card.appendChild(fix);
+  if (!refreshError) {
+    for (const issue of issues) {
+      const card = document.createElement("div");
+      card.className = "setup-repair-issue" + (issue.severity === "error" ? " error" : "");
+      const head = document.createElement("div");
+      head.className = "row wrap";
+      const message = document.createElement("strong");
+      message.textContent = issue.message || issue.code || "Setup issue";
+      const status = document.createElement("span");
+      status.className = "tiny muted";
+      status.textContent = issue.fixable ? "automatic fix" : "manual step";
+      head.append(message, status);
+      card.appendChild(head);
+      if (issue.remediation) {
+        const fix = document.createElement("p");
+        fix.className = "tiny muted";
+        fix.textContent = issue.remediation;
+        card.appendChild(fix);
+      }
+      issueBox.appendChild(card);
     }
-    issueBox.appendChild(card);
   }
   const actionList = $("#setup-repair-actions");
   actionList.replaceChildren();
-  const actions = Array.isArray(plan.actions) ? plan.actions : [];
-  if (!actions.length) {
+  const actions = !refreshError && Array.isArray(displayPlan.actions)
+    ? displayPlan.actions
+    : [];
+  if (refreshError) {
+    const empty = document.createElement("li");
+    empty.textContent = "Actions are hidden until the current setup state is loaded.";
+    actionList.appendChild(empty);
+  } else if (!actions.length) {
     const empty = document.createElement("li");
     empty.textContent = "No automatic fix is available. Follow the guidance above, then reopen setup.";
     actionList.appendChild(empty);
   }
-  for (const action of actions) {
-    const item = document.createElement("li");
-    const title = document.createElement("strong");
-    title.textContent = action.title || action.id || "Setup action";
-    item.appendChild(title);
-    if (action.description) {
-      const description = document.createElement("span");
-      description.className = "tiny muted";
-      description.textContent = action.description;
-      item.appendChild(description);
-    }
-    const steps = Array.isArray(action.steps) ? action.steps : [];
-    if (steps.length) {
-      const stepList = document.createElement("ul");
-      for (const step of steps) {
-        const line = document.createElement("li");
-        line.className = "tiny";
-        line.textContent = step;
-        stepList.appendChild(line);
+  if (!refreshError) {
+    for (const action of actions) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = action.title || action.id || "Setup action";
+      item.appendChild(title);
+      if (action.description) {
+        const description = document.createElement("span");
+        description.className = "tiny muted";
+        description.textContent = action.description;
+        item.appendChild(description);
       }
-      item.appendChild(stepList);
+      const steps = Array.isArray(action.steps) ? action.steps : [];
+      if (steps.length) {
+        const stepList = document.createElement("ul");
+        for (const step of steps) {
+          const line = document.createElement("li");
+          line.className = "tiny";
+          line.textContent = step;
+          stepList.appendChild(line);
+        }
+        item.appendChild(stepList);
+      }
+      if (action.command_hint) {
+        const hint = document.createElement("span");
+        hint.className = "tiny faint mono";
+        hint.textContent = `Equivalent command: ${action.command_hint}`;
+        item.appendChild(hint);
+      }
+      actionList.appendChild(item);
     }
-    if (action.command_hint) {
-      const hint = document.createElement("span");
-      hint.className = "tiny faint mono";
-      hint.textContent = `Equivalent command: ${action.command_hint}`;
-      item.appendChild(hint);
-    }
-    actionList.appendChild(item);
   }
   $("#setup-repair-note").textContent = waiting
     ? "Kiyora is waiting for the started services to report ready."
-    : actions.length
-      ? "Nothing runs until you confirm. Kiyora will use its existing setup routines for these steps."
-      : "No automatic action is available; apply the manual steps above, then refresh Kiyora.";
+    : refreshError
+      ? `Could not refresh setup state (${refreshError}). Retry refresh to load the current plan.`
+      : actions.length
+        ? "Nothing runs until you confirm. Kiyora will use its existing setup routines for these steps."
+        : "No automatic action is available; apply the manual steps above, then refresh Kiyora.";
+  const refreshButton = $("#btn-refresh-setup-repair");
+  if (refreshButton) {
+    refreshButton.classList.toggle("hidden", !refreshError);
+    refreshButton.disabled = repair.executing || repair.loading;
+    refreshButton.textContent = repair.loading ? "Refreshing…" : "Retry refresh";
+  }
   const runButton = $("#btn-run-setup-repair");
   const cancelButton = $("#btn-cancel-setup-repair");
   if (runButton) {
-    runButton.classList.toggle("hidden", actions.length === 0 || waiting);
+    runButton.classList.toggle(
+      "hidden",
+      actions.length === 0 || waiting || Boolean(refreshError),
+    );
     runButton.disabled = repair.executing;
     runButton.textContent = repair.executing
       ? "Running…"
-      : (plan.confirm_label || "Run setup");
+      : (displayPlan.confirm_label || "Run setup");
   }
   if (cancelButton) {
-    cancelButton.textContent = actions.length && !waiting ? "Cancel" : "Close";
+    cancelButton.textContent = actions.length && !waiting && !refreshError
+      ? "Cancel"
+      : "Close";
     cancelButton.disabled = repair.executing;
   }
   const resultBox = $("#setup-repair-result");
@@ -1058,7 +1143,7 @@ function renderSetupRepairModal(plan, result = state.setupRepair.result) {
         if (item.ok) {
           const service = setupRepairServiceForAction(item.id);
           if (service) {
-            const current = serviceState(state.services && state.services[service]);
+            const current = serviceState(serviceSource[service]);
             const label = setupRepairServiceLabel(service);
             if (current === "running") {
               stateTag = "ready";
@@ -1084,7 +1169,7 @@ function renderSetupRepairModal(plan, result = state.setupRepair.result) {
         const note = document.createElement("p");
         note.className = "tiny muted";
         note.textContent = repair.healthUnavailable
-          ? "Health check unavailable — retrying…"
+          ? "Stack status unavailable — retrying…"
           : "Waiting for services to become ready…";
         resultBox.appendChild(note);
       }
@@ -1101,9 +1186,24 @@ async function openSetupRepairModal() {
   repair.awaitedServices = [];
   repair.executedActions = [];
   repair.healthUnavailable = false;
-  await refreshSetupRepair({ force: true });
-  const plan = repair.plan;
-  if (!plan || !plan.needed) {
+  repair.services = null;
+  repair.refreshError = null;
+  const plan = await refreshSetupRepair({ force: true });
+  if (!plan) {
+    const error = $("#setup-repair-error");
+    if (error) {
+      error.textContent = `Could not refresh setup state: ${repair.refreshError || "request failed"}. Retry refresh.`;
+      error.classList.remove("hidden");
+    }
+    renderSetupRepairButton();
+    renderSetupRepairModal(repair.plan, null);
+    $("#setup-repair-modal").classList.remove("hidden");
+    $("#btn-setup-repair")?.setAttribute("aria-expanded", "true");
+    const refreshButton = $("#btn-refresh-setup-repair");
+    if (refreshButton && !refreshButton.classList.contains("hidden")) refreshButton.focus();
+    return;
+  }
+  if (!plan.needed) {
     toast("Kiyora setup looks complete.", "ok");
     return;
   }
@@ -1126,8 +1226,37 @@ function closeSetupRepairModal() {
   repair.waiting = false;
   repair.awaitedServices = [];
   repair.healthUnavailable = false;
+  repair.services = null;
   $("#setup-repair-modal")?.classList.add("hidden");
   $("#btn-setup-repair")?.setAttribute("aria-expanded", "false");
+}
+
+async function retrySetupRepairRefresh() {
+  const repair = state.setupRepair;
+  if (repair.loading || repair.executing) return false;
+  const refreshButton = $("#btn-refresh-setup-repair");
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.textContent = "Refreshing…";
+  }
+  const plan = await refreshSetupRepair({ force: true });
+  const box = $("#setup-repair-error");
+  if (!plan) {
+    if (box) {
+      box.textContent = `Could not refresh setup state: ${repair.refreshError || "request failed"}. Retry refresh.`;
+      box.classList.remove("hidden");
+    }
+    renderSetupRepairButton();
+    if (setupRepairModalOpen()) renderSetupRepairModal(repair.plan, repair.result);
+    return false;
+  }
+  if (box) {
+    box.textContent = "";
+    box.classList.add("hidden");
+  }
+  renderSetupRepairButton();
+  if (setupRepairModalOpen()) renderSetupRepairModal(plan, repair.result);
+  return true;
 }
 
 function rememberSetupRepairOperations(operations) {
@@ -1150,9 +1279,9 @@ function rememberSetupRepairOperations(operations) {
 async function pollSetupRepairProgress() {
   const repair = state.setupRepair;
   if (!repair.waiting || repair.executing) return;
-  const healthy = await checkHealth();
+  const snapshot = await refreshSetupRepairServices();
   if (!repair.waiting) return;
-  if (!healthy) {
+  if (!snapshot) {
     repair.healthUnavailable = true;
     if (setupRepairModalOpen()) {
       renderSetupRepairModal(repair.plan, repair.result);
@@ -1162,7 +1291,7 @@ async function pollSetupRepairProgress() {
   repair.healthUnavailable = false;
   const services = repair.awaitedServices || [];
   const states = services.map(
-    (name) => serviceState(state.services && state.services[name]),
+    (name) => serviceState(snapshot[name]),
   );
   const failed = services.filter(
     (_name, index) => ["error", "stopped"].includes(states[index]),
@@ -1178,12 +1307,25 @@ async function pollSetupRepairProgress() {
       ok: false,
       summary: `Repair could not start ${failed.map(setupRepairServiceLabel).join(" and ")}.`,
     };
-    await refreshSetupRepair({ force: true });
+    const fresh = await refreshSetupRepair({ force: true });
+    const box = $("#setup-repair-error");
+    if (fresh && box) {
+      box.textContent = "";
+      box.classList.add("hidden");
+    } else if (!fresh && box) {
+      box.textContent = `Could not refresh the setup state: ${repair.refreshError || "request failed"}. Retry refresh.`;
+      box.classList.remove("hidden");
+    }
     renderSetupRepairButton();
     if (setupRepairModalOpen()) {
-      renderSetupRepairModal(repair.plan, repair.result);
+      renderSetupRepairModal(fresh || repair.plan, repair.result);
     }
-    toast(repair.result.summary, "error");
+    toast(
+      fresh
+        ? repair.result.summary
+        : `${repair.result.summary} Could not refresh setup state.`,
+      "error",
+    );
     return;
   }
   if (services.length && states.every((state) => state === "running")) {
@@ -1222,6 +1364,8 @@ async function runSetupRepair() {
   repair.executedActions = executedActions;
   repair.result = null;
   repair.healthUnavailable = false;
+  repair.services = null;
+  repair.refreshError = null;
   let outcome = null;
   const error = $("#setup-repair-error");
   if (error) {
@@ -1282,18 +1426,33 @@ async function runSetupRepair() {
   } catch (error) {
     repair.executing = false;
     if (apiErrorCode(error, "SETUP_REPAIR_PLAN_CHANGED")) {
-      await refreshSetupRepair({ force: true });
-      const fresh = repair.plan;
-      if (fresh && !fresh.needed) {
+      const fresh = await refreshSetupRepair({ force: true });
+      if (!fresh) {
+        repair.result = null;
+        repair.waiting = false;
+        const box = $("#setup-repair-error");
+        if (box) {
+          box.textContent = "The setup state changed while starting, but the refreshed plan could not be loaded: "
+            + `${repair.refreshError || "request failed"}. Retry refresh.`;
+          box.classList.remove("hidden");
+        }
+        renderSetupRepairButton();
+        if (setupRepairModalOpen()) renderSetupRepairModal(repair.plan, null);
+        toast("Could not refresh the setup plan. Retry refresh.", "error");
+        return;
+      }
+      if (!fresh.needed) {
         const services = setupRepairServicesFromActions(executedActions);
         let servicesReady = true;
         if (services.length) {
-          const healthy = await checkHealth();
-          servicesReady = healthy && services.every(
-            (name) => serviceState(state.services && state.services[name]) === "running",
+          const snapshot = await refreshSetupRepairServices();
+          servicesReady = Boolean(snapshot) && services.every(
+            (name) => serviceState(snapshot[name]) === "running",
           );
-          if (!healthy) {
+          if (!snapshot) {
             repair.healthUnavailable = true;
+          } else {
+            repair.healthUnavailable = false;
           }
         }
         if (!servicesReady) {
@@ -1301,9 +1460,7 @@ async function runSetupRepair() {
           repair.awaitedServices = services;
           repair.result = {
             ok: true,
-            summary: services.length
-              ? "Waiting for started services to become ready."
-              : "Kiyora setup is now complete.",
+            summary: "Waiting for started services to become ready.",
             results: (executedActions || [])
               .filter((action) => setupRepairServiceForActionDefinition(action))
               .map((action) => {
@@ -1337,7 +1494,7 @@ async function runSetupRepair() {
           toast("Kiyora setup is complete.", "ok");
           scheduleSetupRepairClose(1200);
         }
-      } else if (fresh) {
+      } else {
         repair.result = null;
         const box = $("#setup-repair-error");
         if (box) {
@@ -1349,6 +1506,7 @@ async function runSetupRepair() {
         renderSetupRepairButton();
         if (setupRepairModalOpen()) renderSetupRepairModal(fresh);
       }
+
     } else {
       const box = $("#setup-repair-error");
       if (box) {
@@ -9577,6 +9735,7 @@ function bind() {
   $("#btn-setup-repair").addEventListener("click", openSetupRepairModal);
   $("#btn-close-setup-repair").addEventListener("click", closeSetupRepairModal);
   $("#btn-cancel-setup-repair").addEventListener("click", closeSetupRepairModal);
+  $("#btn-refresh-setup-repair").addEventListener("click", retrySetupRepairRefresh);
   $("#btn-run-setup-repair").addEventListener("click", runSetupRepair);
   $("#setup-repair-modal").addEventListener("click", (event) => {
     if (event.target === $("#setup-repair-modal")) closeSetupRepairModal();
