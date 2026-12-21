@@ -47,6 +47,7 @@ const state = {
     executedActions: [],
     pollTimer: null,
     closeTimer: null,
+    healthUnavailable: false,
   },
   backends: [],
   backendHealth: {},
@@ -896,12 +897,26 @@ function setupRepairServiceLabel(service) {
   return service || "Service";
 }
 
+function setupRepairServiceForActionDefinition(action) {
+  if (action?.service) return action.service;
+  if (action?.id === "start_comfy") return "comfy";
+  if (action?.id === "start_llm" || action?.id === "llm_setup") return "llm";
+  return null;
+}
+
+function setupRepairServicesFromActions(actions) {
+  const services = new Set();
+  for (const action of actions || []) {
+    const service = setupRepairServiceForActionDefinition(action);
+    if (service) services.add(service);
+  }
+  return Array.from(services);
+}
+
 function setupRepairAwaitedServices(actions, result) {
   const services = new Set();
   for (const action of actions || []) {
-    const service = action?.service
-      || (action?.id === "start_comfy" ? "comfy" : null)
-      || (action?.id === "start_llm" ? "llm" : null);
+    const service = setupRepairServiceForActionDefinition(action);
     if (!service) continue;
     const outcome = (result?.results || []).find(
       (item) => item.id === action.id,
@@ -1054,6 +1069,9 @@ function renderSetupRepairModal(plan, result = state.setupRepair.result) {
             } else if (waiting) {
               stateTag = "pending";
               text = `${label}: ${item.message || "start requested"}`;
+            } else if (current === "error" || current === "stopped") {
+              stateTag = "error";
+              text = `${label} is not running (${current}).`;
             }
           }
         }
@@ -1065,7 +1083,9 @@ function renderSetupRepairModal(plan, result = state.setupRepair.result) {
       if (waiting) {
         const note = document.createElement("p");
         note.className = "tiny muted";
-        note.textContent = "Waiting for services to become ready…";
+        note.textContent = repair.healthUnavailable
+          ? "Health check unavailable — retrying…"
+          : "Waiting for services to become ready…";
         resultBox.appendChild(note);
       }
     }
@@ -1080,6 +1100,7 @@ async function openSetupRepairModal() {
   repair.waiting = false;
   repair.awaitedServices = [];
   repair.executedActions = [];
+  repair.healthUnavailable = false;
   await refreshSetupRepair({ force: true });
   const plan = repair.plan;
   if (!plan || !plan.needed) {
@@ -1104,6 +1125,7 @@ function closeSetupRepairModal() {
   clearSetupRepairTimers();
   repair.waiting = false;
   repair.awaitedServices = [];
+  repair.healthUnavailable = false;
   $("#setup-repair-modal")?.classList.add("hidden");
   $("#btn-setup-repair")?.setAttribute("aria-expanded", "false");
 }
@@ -1128,8 +1150,16 @@ function rememberSetupRepairOperations(operations) {
 async function pollSetupRepairProgress() {
   const repair = state.setupRepair;
   if (!repair.waiting || repair.executing) return;
-  await checkHealth();
+  const healthy = await checkHealth();
   if (!repair.waiting) return;
+  if (!healthy) {
+    repair.healthUnavailable = true;
+    if (setupRepairModalOpen()) {
+      renderSetupRepairModal(repair.plan, repair.result);
+    }
+    return;
+  }
+  repair.healthUnavailable = false;
   const services = repair.awaitedServices || [];
   const states = services.map(
     (name) => serviceState(state.services && state.services[name]),
@@ -1148,6 +1178,7 @@ async function pollSetupRepairProgress() {
       ok: false,
       summary: `Repair could not start ${failed.map(setupRepairServiceLabel).join(" and ")}.`,
     };
+    await refreshSetupRepair({ force: true });
     renderSetupRepairButton();
     if (setupRepairModalOpen()) {
       renderSetupRepairModal(repair.plan, repair.result);
@@ -1190,6 +1221,7 @@ async function runSetupRepair() {
   repair.awaitedServices = [];
   repair.executedActions = executedActions;
   repair.result = null;
+  repair.healthUnavailable = false;
   let outcome = null;
   const error = $("#setup-repair-error");
   if (error) {
@@ -1253,19 +1285,58 @@ async function runSetupRepair() {
       await refreshSetupRepair({ force: true });
       const fresh = repair.plan;
       if (fresh && !fresh.needed) {
-        const result = {
-          ok: true,
-          summary: "Kiyora setup is now complete.",
-          results: [],
-        };
-        repair.result = result;
-        repair.waiting = false;
-        renderSetupRepairButton();
-        if (setupRepairModalOpen()) {
-          renderSetupRepairModal(fresh, result);
+        const services = setupRepairServicesFromActions(executedActions);
+        let servicesReady = true;
+        if (services.length) {
+          const healthy = await checkHealth();
+          servicesReady = healthy && services.every(
+            (name) => serviceState(state.services && state.services[name]) === "running",
+          );
+          if (!healthy) {
+            repair.healthUnavailable = true;
+          }
         }
-        toast("Kiyora setup is complete.", "ok");
-        scheduleSetupRepairClose(1200);
+        if (!servicesReady) {
+          repair.waiting = true;
+          repair.awaitedServices = services;
+          repair.result = {
+            ok: true,
+            summary: services.length
+              ? "Waiting for started services to become ready."
+              : "Kiyora setup is now complete.",
+            results: (executedActions || [])
+              .filter((action) => setupRepairServiceForActionDefinition(action))
+              .map((action) => {
+                const service = setupRepairServiceForActionDefinition(action);
+                return {
+                  id: action.id,
+                  title: action.title || action.id,
+                  ok: true,
+                  message: `${setupRepairServiceLabel(service)} is starting.`,
+                };
+              }),
+          };
+          renderSetupRepairButton();
+          if (setupRepairModalOpen()) {
+            renderSetupRepairModal(fresh, repair.result);
+          }
+          repair.pollTimer = setInterval(pollSetupRepairProgress, 1500);
+        } else {
+          const result = {
+            ok: true,
+            summary: "Kiyora setup is now complete.",
+            results: [],
+          };
+          repair.result = result;
+          repair.waiting = false;
+          repair.healthUnavailable = false;
+          renderSetupRepairButton();
+          if (setupRepairModalOpen()) {
+            renderSetupRepairModal(fresh, result);
+          }
+          toast("Kiyora setup is complete.", "ok");
+          scheduleSetupRepairClose(1200);
+        }
       } else if (fresh) {
         repair.result = null;
         const box = $("#setup-repair-error");
@@ -4873,6 +4944,7 @@ async function refreshResources(force = false) {
 }
 
 async function checkHealth() {
+  let healthy = true;
   try {
     const data = await api("/api/health");
     state.kiyoraOffline = 0;
@@ -4884,6 +4956,7 @@ async function checkHealth() {
     renderService("comfy", state.services.comfy);
     renderService("llm", state.services.llm);
   } catch (error) {
+    healthy = false;
     state.kiyoraOffline = (Number(state.kiyoraOffline) || 0) + 1;
     if (!state.restarting && !state.kiyoraStopping) {
       if (state.kiyoraOffline >= 2) {
@@ -4914,6 +4987,7 @@ async function checkHealth() {
   ) {
     refreshSetupRepair();
   }
+  return healthy;
 }
 
 function serviceState(info) {
