@@ -17,14 +17,16 @@ Use the Python environment available to you; the commands here assume the repo
 For shared configuration, dependency or cross-cutting changes, use the fast
 tier or rely on CI. CI runs the required suites.
 
-`main` in the canonical repository is protected against deletion and
-non-fast-forward updates. Unless branch rules also enforce pull-request review
-and required status checks, treat pull-request review, independent review and
-fresh green required CI as the default manual merge gates; exceptions follow
-[Exceptions](#exceptions). Do not push directly to `main`, and never force-push
-`main`, in the canonical repository unless an exception applies. Open pull
-requests against `main` and push work branches to a fork. This protection does
-not apply to a fork.
+`main` holds released code and `develop` holds the next release. In the
+canonical repository both are protected: changes arrive by pull request, as
+merge commits, and deletion and non-fast-forward updates are blocked. Unless
+branch rules also enforce review and required status checks, treat pull-request
+review, independent review and fresh green required CI as the default manual
+merge gates; exceptions follow [Exceptions](#exceptions). Open pull requests
+against `develop` and push work branches to a fork. `main` changes only through
+a release or hotfix pull request (see
+[Releases and versioning](#releases-and-versioning)). This protection does not
+apply to a fork.
 
 ## Tests
 
@@ -74,13 +76,13 @@ not gates: to depart from one, say why in one line.
 
 ## Branches and commits
 
-- Create work branches from `main`, named with a prefix: `feat/`, `fix/`,
+- Create work branches from `develop`, named with a prefix: `feat/`, `fix/`,
   `docs/`, `test/`, `refactor/` or `chore/`. Kira workspace branches use
   `kira/<session>`.
-- Rebase onto `main` before opening a pull request.
+- Rebase onto `develop` before opening a pull request.
 - `git push --force-with-lease` is allowed on work branches; amending commits
-  for hygiene before review is fine. Never force-push `main` in the canonical
-  repository.
+  for hygiene before review is fine. Never force-push `main` or `develop` in the
+  canonical repository.
 - Review fixes are pushed as new commits on top, never squashed into the commit
   they fix, so re-review compares against a known commit.
 - Commit messages use:
@@ -100,7 +102,7 @@ not gates: to depart from one, say why in one line.
 
 ## Pull requests
 
-Open pull requests against `main` using the
+Open pull requests against `develop` using the
 [pull request template](.github/pull_request_template.md):
 
 - **Goal:** why the change exists.
@@ -132,8 +134,9 @@ provide the reason it needs to be in the same PR.
 
 ## Review
 
-Changes reach `main` through a pull request with independent review and fresh
-green required CI by default; exceptions follow [Exceptions](#exceptions).
+Changes reach `develop` and `main` through a pull request with independent review
+and fresh green required CI by default; exceptions follow
+[Exceptions](#exceptions).
 Independent review must come from outside the authoring session.
 
 - **Severity:** a **Blocking** finding names a concrete failure and must be
@@ -167,14 +170,16 @@ Independent review must come from outside the authoring session.
 Required CI is the default objective baseline for a merge. Merge through a pull
 request once review is complete and required CI is green on the merge result,
 unless an exception under [Exceptions](#exceptions) applies. Before merging,
-reread the PR head and `main` and confirm the required checks ran on that merge
-result or a recorded exception applies:
+reread the PR head and its base branch and confirm the required checks ran on
+that merge result or a recorded exception applies:
 
 - If the PR head changed, obtain fresh CI on the new head.
-- If `main` advanced while the PR head stayed the same, old green checks may
-  predate the new base and are not sufficient unless a recorded exception
+- If the base branch advanced while the PR head stayed the same, old green checks
+  may predate the new base and are not sufficient unless a recorded exception
   applies; update the branch and obtain fresh CI on the new merge result, or
-  use an enforced equivalent such as a merge queue.
+  use an enforced equivalent such as a merge queue. A release pull request is up
+  to date when the merge result has the same tree as its head; the release merge
+  commits that only `main` carries do not count.
 - A missing, red, stale or superseded required result is accepted only through
   a recorded exception with the stated reason.
 
@@ -182,10 +187,37 @@ When branch rules do not enforce these gates, the merger is responsible for
 checking them; GitHub's ability to merge and a stale green check are not
 sufficient.
 
+## Releases and versioning
+
+`main` holds released code. Work merges into `develop` and reaches `main` only
+through a release pull request from `develop`, or a `hotfix/X.Y.Z` pull request
+from a branch cut from `main`. There are no release branches.
+
+| Bump | When |
+|---|---|
+| Patch `x.y.Z` | Fixes only |
+| Minor `x.Y.0` | Any new feature |
+| Major `X.0.0` | Breaking change to data, API or install |
+
+- Versions are plain `X.Y.Z`, without suffixes, and are written only in
+  `app/__init__.py`. Tags are annotated `vX.Y.Z` and are never moved or deleted;
+  a bad release gets a new patch.
+- **Cut-off:** the merge commit of the `chore(release): X.Y.Z` pull request into
+  `develop`. The version changes only in that pull request, or in a hotfix.
+- **Pause:** nothing else merges into `develop` from the cut-off until the release
+  is tagged, because the release pull request follows the branch. A fix needed in
+  between is an ordinary pull request whose merge commit becomes the new cut-off,
+  and the release gates are repeated.
+- **Release record:** the release pull request states the cut-off commit, the pull
+  requests included and anything held back. GitHub Releases is the changelog.
+
+The gates and commands are in
+[docs/project/releasing.md](docs/project/releasing.md).
+
 ## Exceptions
 
 Exceptions require explicit approval from outside the authoring session, citing
 the reason explicitly and recording it with any follow-up in the PR. The owner
 may approve any exception. A reviewer may approve exceptions to other rules; the
-pull-request path to canonical `main`, independent review, required CI, and
-waiving or deferring findings require owner approval.
+pull-request path to canonical `main` and `develop`, independent review, required
+CI, and waiving or deferring findings require owner approval.

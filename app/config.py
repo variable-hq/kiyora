@@ -7,6 +7,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from app import __version__
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = Path(__file__).resolve().parent
 PACKAGED_ASSETS_DIR = PACKAGE_DIR / "resources"
@@ -482,7 +484,7 @@ TITLE_LLM = _boolean(
 )
 
 APP_NAME = "Kiyora"
-VERSION = "1.0.0"
+VERSION = __version__
 OUTPUT_PREFIX = "kiyora"
 
 
