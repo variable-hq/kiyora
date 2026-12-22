@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - develop
   workflow_dispatch:
     inputs:
       run_operations:
@@ -31,6 +32,19 @@ jobs:
       operations: ${{ steps.changes.outputs.operations }}
 
     steps:
+      # Catches a mistargeted pull request; it is not a security control.
+      - name: Check release source
+        if: github.base_ref == 'main'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            case "$HEAD_REF" in develop|hotfix/*) exit 0 ;; esac
+          fi
+          echo "::error::Pull requests into main come from develop or hotfix/* in $GITHUB_REPOSITORY."
+          exit 1
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 2
@@ -44,6 +58,8 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             echo "operations=${{ inputs.run_operations }}" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_BASE_REF" = main ]; then
+            echo "operations=true" | tee -a "$GITHUB_OUTPUT"
           else
             git diff --name-only --no-renames -z HEAD^1 HEAD |
               python3 scripts/ci_applicability.py | tee -a "$GITHUB_OUTPUT"
@@ -79,7 +95,7 @@ jobs:
   # What it takes to install, launch and package Kiyora: launcher and setup scripts, the
   # installed wheel, model handling, overlays and runtime supervision. Runs when
   # scripts/ci_applicability.py names one of those areas for the change (its log line
-  # says which), or on demand from the Actions tab.
+  # says which), on every pull request into main, or on demand from the Actions tab.
   operations:
     name: Operations
     needs: validate
