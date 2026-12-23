@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import config, overlays, rating_policy
+from . import config, model_sources, overlays, rating_policy
 from . import presets as preset_engine
 from .logging_setup import log
 from .loras import apply_to_workflow
@@ -69,7 +69,7 @@ class Profile:
     runtime: dict[str, Any] = field(default_factory=dict)
 
     def missing_models(self) -> list[str]:
-        return [m for m in self.requires_models if not (config.MODELS_DIR / m).exists()]
+        return model_sources.missing_for_requirements(self.requires_models)
 
     def available(self) -> bool:
         return self.enabled and not self.missing_models()

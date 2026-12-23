@@ -35,7 +35,8 @@ Derived defaults:
 
 - inputs: `<data>/inputs`
 - outputs: `<data>/outputs`
-- models: `<data>/models`
+- models (writable primary root): `<data>/models`
+- extra read-only model sources: `KIYORA_MODEL_PATHS` / `[models].paths`; UI-approved sources are stored in `<data>/model_sources.json`
 - ComfyUI inputs: `~/.local/share/ai/inputs` until the T005 service handoff
 - recipes: `<data>/recipes.json`
 - database: `<state>/kiyora.db`
@@ -75,6 +76,8 @@ command = ["/opt/llama.cpp/llama-server", "-m", "/models/prompt.gguf"]
 
 [models]
 directory = "/var/lib/kiyora/models"
+# Extra folders are read-only discovery sources; they are never install targets.
+paths = ["/opt/ComfyUI/models", "/mnt/ai/shared-models"]
 
 [assistant]
 model_guide = "opencode/deepseek-v4.1-flash-free"
@@ -106,7 +109,8 @@ variables below; a repository `.env` is not loaded implicitly.
 |---|---|---|
 | `KIYORA_COMFY_URL` | `http://127.0.0.1:8188` | ComfyUI endpoint |
 | `KIYORA_COMFY_INPUT_DIR` | `~/.local/share/ai/inputs` | where the current local ComfyUI reads inputs |
-| `KIYORA_MODELS_DIR` | `<data>/models` | `requires_models` checks |
+| `KIYORA_MODELS_DIR` | `<data>/models` | writable primary models root and `requires_models` checks |
+| `KIYORA_MODEL_PATHS` | *(empty)* | path-separated extra **read-only** model source roots; `[models].paths` is the TOML equivalent |
 | `KIYORA_LLM_URL` | `http://127.0.0.1:8080` | llama.cpp server |
 | `KIYORA_BACKENDS_FILE` | `<assets>/backends.json` | optional multi-backend config |
 

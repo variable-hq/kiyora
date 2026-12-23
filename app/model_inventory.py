@@ -11,8 +11,11 @@ from __future__ import annotations
 import difflib
 import os
 import stat
+import threading
 import time
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -246,6 +249,17 @@ def _add_folder(
     return entry
 
 
+def _source_metadata(entry: Mapping[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    if entry.get("source_id"):
+        metadata["source_id"] = entry["source_id"]
+    if entry.get("origin"):
+        metadata["origin"] = entry["origin"]
+    if entry.get("mode"):
+        metadata["mode"] = entry["mode"]
+    return metadata
+
+
 def _scan_folder(
     entry: dict[str, Any],
     *,
@@ -259,8 +273,13 @@ def _scan_folder(
 ) -> bool:
     """Scan one verified folder recursively. Return True when a global limit stopped it."""
     path = Path(entry["path"])
-    source = "configured" if "configured" in entry["sources"] else "reported"
+    source = (
+        str(entry.get("_record_source"))
+        if entry.get("_record_source")
+        else ("configured" if "configured" in entry["sources"] else "reported")
+    )
     strict_descendants = "configured" not in entry["sources"]
+    allowed_roots = tuple(entry.get("_allowed_roots") or authorized_roots)
     if not path.is_absolute() and source == "reported":
         warnings.append(
             {
@@ -283,7 +302,11 @@ def _scan_folder(
         entry["truncated"] = False
         return False
     entry["exists"] = safe_is_dir(path)
-    entry["writable"] = safe_writable(path) if entry["exists"] else False
+    entry["writable"] = (
+        False
+        if entry.get("read_only")
+        else (safe_writable(path) if entry["exists"] else False)
+    )
     if not entry["exists"]:
         info = _safe_lstat(path)
         if info is not None and stat.S_ISLNK(info.st_mode):
@@ -317,7 +340,7 @@ def _scan_folder(
                     }
                 )
                 continue
-            if not any(_contained(resolved_dir, root) for root in authorized_roots):
+            if not any(_contained(resolved_dir, root) for root in allowed_roots):
                 warnings.append(
                     {
                         "code": "symlink_outside_authority",
@@ -384,7 +407,7 @@ def _scan_folder(
                                 }
                             )
                             continue
-                        if not any(_contained(resolved_target, root) for root in authorized_roots):
+                        if not any(_contained(resolved_target, root) for root in allowed_roots):
                             warnings.append(
                                 {
                                     "code": "symlink_outside_authority",
@@ -411,6 +434,7 @@ def _scan_folder(
                                     "orphan": not refs,
                                     "partial": partial,
                                     "broken_symlink": True,
+                                    **_source_metadata(entry),
                                     "_folder_path": os.path.normpath(entry["path"]),
                                 }
                             )
@@ -454,6 +478,7 @@ def _scan_folder(
                             "orphan": not refs,
                             "partial": partial,
                             "broken_symlink": False,
+                            **_source_metadata(entry),
                             "_folder_path": os.path.normpath(entry["path"]),
                         }
                     )
@@ -618,6 +643,8 @@ def build_inventory(
     reported_folders: Mapping[str, Sequence[str | Path]] | None = None,
     reported_authority: str = "unknown",
     authorized_roots: Iterable[str | Path] | None = None,
+    extra_sources: Sequence[Mapping[str, Any]] = (),
+    profile_missing: Mapping[str, Sequence[str]] | None = None,
     operations: Iterable[Mapping[str, Any]] | None = None,
     max_files: int = MAX_FILES,
     max_folders: int = MAX_FOLDERS,
@@ -672,7 +699,14 @@ def build_inventory(
         if not profile_id:
             continue
         requires = fields["requires_models"]
-        missing = [requirement for requirement in requires if not safe_exists(root / requirement)]
+        if profile_missing is not None and profile_id in profile_missing:
+            missing = list(profile_missing.get(profile_id) or ())
+        else:
+            missing = [
+                requirement
+                for requirement in requires
+                if not safe_exists(root / requirement)
+            ]
         available = fields["enabled"] and not missing
         profiles_out.append(
             {
@@ -700,6 +734,62 @@ def build_inventory(
             source="configured",
             authority="verified_local",
         )
+
+    sources_summary: list[dict[str, Any]] = []
+    for raw_source in extra_sources:
+        if not isinstance(raw_source, Mapping):
+            continue
+        source_id = str(raw_source.get("id") or "")
+        source_path = str(raw_source.get("path") or "")
+        if not source_id or not source_path:
+            continue
+        source_categories = raw_source.get("categories")
+        source_root = _safe_resolve(Path(source_path))
+        sources_summary.append(
+            {
+                "id": source_id,
+                "path": source_path,
+                "mode": "read_only",
+                **{
+                    key: raw_source.get(key)
+                    for key in (
+                        "origin",
+                        "status",
+                        "visibility",
+                        "visible",
+                        "visible_categories",
+                        "read_only",
+                        "created_at",
+                        "warnings",
+                    )
+                    if key in raw_source
+                },
+            }
+        )
+        if source_root is None or not isinstance(source_categories, Mapping):
+            continue
+        for category_name, category_value in source_categories.items():
+            if not isinstance(category_name, str) or not isinstance(category_value, str):
+                continue
+            category_path = Path(category_value)
+            entry = _add_folder(
+                records,
+                index,
+                name=category_name,
+                path=category_path,
+                source="source",
+                authority="verified_local",
+            )
+            entry.update(
+                {
+                    "source_id": source_id,
+                    "origin": str(raw_source.get("origin") or "manual"),
+                    "mode": "read_only",
+                    "read_only": True,
+                    "_record_source": "source",
+                    "_allowed_roots": (source_root,),
+                }
+            )
 
     warned_reported: set[str] = set()
     for name in sorted(reported_folders or {}):
@@ -892,6 +982,7 @@ def build_inventory(
             "source": "configured",
         },
         "folders": records,
+        "sources": sources_summary,
         "profiles": profiles_out,
         "files": files,
         "near_misses": near_misses,
@@ -987,3 +1078,599 @@ def empty_chat_models_snapshot(models_root: Path) -> dict[str, Any]:
         },
         "operations": [],
     }
+
+
+FULL_SCAN_PAGE_SIZE = 500
+
+
+@dataclass
+class InventoryScanState:
+    id: str
+    state: str = "running"
+    started_at: str = ""
+    finished_at: str | None = None
+    total_files: int = 0
+    scanned_entries: int = 0
+    error: str | None = None
+    files: list[dict[str, Any]] = field(default_factory=list)
+    folders: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    near_misses: list[dict[str, Any]] = field(default_factory=list)
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    thread: threading.Thread | None = field(default=None, repr=False)
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "scan_id": self.id,
+            "state": self.state,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "total_files": self.total_files,
+            "scanned_entries": self.scanned_entries,
+            "error": self.error,
+            "complete": self.state == "complete",
+            "cancelled": self.state == "cancelled",
+        }
+
+
+_SCANS_LOCK = threading.RLock()
+_SCANS: dict[str, InventoryScanState] = {}
+_LATEST_SCAN_ID: str | None = None
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _full_scan_entries(
+    root: Path,
+    extra_sources: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    entries: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    if safe_is_dir(root):
+        try:
+            with os.scandir(root) as iterator:
+                names = sorted(dirent.name for dirent in iterator if safe_is_dir(Path(dirent.path)))
+        except _STAT_ERRORS:
+            names = []
+            warnings.append(
+                {
+                    "code": "folder_unavailable",
+                    "message": "The models folder could not be read.",
+                    "path": str(root),
+                }
+            )
+        for name in names:
+            entries.append(
+                {
+                    "name": name,
+                    "path": root / name,
+                    "root": root,
+                    "strict": False,
+                    "source": "configured",
+                    "record_source": "configured",
+                    "read_only": False,
+                }
+            )
+    for raw_source in extra_sources:
+        if not isinstance(raw_source, Mapping):
+            continue
+        source_id = str(raw_source.get("id") or "")
+        source_path = str(raw_source.get("path") or "")
+        source_root = _safe_resolve(Path(source_path)) if source_path else None
+        categories = raw_source.get("categories")
+        if source_root is None or not isinstance(categories, Mapping):
+            continue
+        for name in sorted(categories):
+            category_value = categories.get(name)
+            if not isinstance(name, str) or not isinstance(category_value, str):
+                continue
+            entries.append(
+                {
+                    "name": name,
+                    "path": Path(category_value),
+                    "root": source_root,
+                    "strict": True,
+                    "source": "source",
+                    "record_source": "source",
+                    "read_only": True,
+                    "source_id": source_id,
+                    "origin": str(raw_source.get("origin") or "manual"),
+                    "mode": "read_only",
+                }
+            )
+    return entries, warnings
+
+
+def _scan_full_entry(
+    entry: dict[str, Any],
+    *,
+    referenced_by: Mapping[str, Sequence[str]],
+    warnings: list[dict[str, Any]],
+    cancel_event: threading.Event,
+    progress: Any | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], bool, int]:
+    """Scan one approved folder recursively without a global file/depth cap.
+
+    Returns (files, folder_record, cancelled, visited_entries).
+    """
+    path = Path(entry["path"])
+    metadata = _source_metadata(entry)
+    folder = {
+        "name": entry["name"],
+        "path": str(path),
+        "sources": [entry["source"]],
+        "authority": "verified_local",
+        "exists": safe_is_dir(path),
+        "writable": False,
+        "file_count": 0,
+        "truncated": False,
+        **metadata,
+    }
+    if not folder["exists"]:
+        if _safe_lstat(path) is not None and path.is_symlink():
+            warnings.append(
+                {
+                    "code": "broken_symlink",
+                    "message": "A symlink is broken or loops.",
+                    "path": str(path),
+                }
+            )
+        return [], folder, False, 0
+    strict = bool(entry.get("strict"))
+    allowed_root = Path(entry["root"])
+    source = str(entry["source"])
+    files: list[dict[str, Any]] = []
+    visited_dirs: set[tuple[int, int]] = set()
+    stack: list[tuple[Path, str]] = [(path, str(entry["name"]))]
+    visited = 0
+    cancelled = False
+    while stack and not cancelled:
+        if cancel_event.is_set():
+            cancelled = True
+            break
+        dir_path, rel_prefix = stack.pop()
+        if strict:
+            resolved_dir = _safe_resolve(dir_path)
+            if resolved_dir is None or not _contained(resolved_dir, allowed_root):
+                warnings.append(
+                    {
+                        "code": "symlink_outside_authority",
+                        "message": "A symlink inside a read-only source points outside the source root; it was not followed.",
+                        "path": rel_prefix,
+                    }
+                )
+                continue
+        info = _safe_stat(dir_path)
+        if info is None or not stat.S_ISDIR(info.st_mode):
+            warnings.append(
+                {
+                    "code": "folder_unavailable",
+                    "message": "The folder could not be read.",
+                    "path": rel_prefix,
+                }
+            )
+            continue
+        identity = (int(info.st_dev), int(info.st_ino))
+        if identity in visited_dirs:
+            warnings.append(
+                {
+                    "code": "symlink_loop",
+                    "message": "A directory symlink loops or repeats an already scanned folder.",
+                    "path": rel_prefix,
+                }
+            )
+            continue
+        visited_dirs.add(identity)
+        try:
+            with os.scandir(dir_path) as iterator:
+                for dirent in iterator:
+                    if cancel_event.is_set():
+                        cancelled = True
+                        break
+                    visited += 1
+                    if progress is not None:
+                        progress(visited)
+                    relative_path = _normalize_relative(f"{rel_prefix}/{dirent.name}")
+                    file_path = Path(dirent.path)
+                    local_info = _safe_lstat(file_path)
+                    if local_info is None:
+                        warnings.append(
+                            {
+                                "code": "folder_unavailable",
+                                "message": "An entry could not be read.",
+                                "path": relative_path,
+                            }
+                        )
+                        continue
+                    is_link = stat.S_ISLNK(local_info.st_mode)
+                    if is_link and strict:
+                        resolved_target = _safe_resolve(file_path)
+                        if resolved_target is None or not _contained(resolved_target, allowed_root):
+                            warnings.append(
+                                {
+                                    "code": "symlink_outside_authority",
+                                    "message": "A symlink inside a read-only source points outside the source root; it was not followed.",
+                                    "path": relative_path,
+                                }
+                            )
+                            continue
+                    target = _safe_stat(file_path) if is_link else local_info
+                    partial = _is_partial(dirent.name)
+                    refs = sorted(set(referenced_by.get(relative_path, ())))
+                    if target is None:
+                        if is_link:
+                            files.append(
+                                {
+                                    "folder": entry["name"],
+                                    "name": dirent.name,
+                                    "relative_path": relative_path,
+                                    "path": str(file_path),
+                                    "source": source,
+                                    "size_bytes": 0,
+                                    "mtime": int(local_info.st_mtime),
+                                    "referenced_by": refs,
+                                    "orphan": not refs,
+                                    "partial": partial,
+                                    "broken_symlink": True,
+                                    **metadata,
+                                    "_folder_path": os.path.normpath(str(path)),
+                                }
+                            )
+                            folder["file_count"] += 1
+                            warnings.append(
+                                {
+                                    "code": "broken_symlink",
+                                    "message": "A symlink is broken or loops.",
+                                    "path": relative_path,
+                                }
+                            )
+                        else:
+                            warnings.append(
+                                {
+                                    "code": "folder_unavailable",
+                                    "message": "An entry could not be read.",
+                                    "path": relative_path,
+                                }
+                            )
+                        continue
+                    if stat.S_ISDIR(target.st_mode):
+                        stack.append((file_path, relative_path))
+                        continue
+                    if not stat.S_ISREG(target.st_mode):
+                        continue
+                    files.append(
+                        {
+                            "folder": entry["name"],
+                            "name": dirent.name,
+                            "relative_path": relative_path,
+                            "path": str(file_path),
+                            "source": source,
+                            "size_bytes": int(target.st_size),
+                            "mtime": int(target.st_mtime),
+                            "referenced_by": refs,
+                            "orphan": not refs,
+                            "partial": partial,
+                            "broken_symlink": False,
+                            **metadata,
+                            "_folder_path": os.path.normpath(str(path)),
+                        }
+                    )
+                    folder["file_count"] += 1
+                    if partial:
+                        warnings.append(
+                            {
+                                "code": "partial_file",
+                                "message": "A partial download file is present.",
+                                "path": relative_path,
+                            }
+                        )
+        except _STAT_ERRORS:
+            warnings.append(
+                {
+                    "code": "folder_unavailable",
+                    "message": "The folder could not be read.",
+                    "path": rel_prefix,
+                }
+            )
+    return files, folder, cancelled, visited
+
+
+def _annotate_file_visibility(
+    files: list[dict[str, Any]],
+    *,
+    models_root: Path,
+    extra_sources: Sequence[Mapping[str, Any]],
+    evidence: Any | None,
+) -> None:
+    """Mark full-listing files effective, shadowed or unknown per renderer order."""
+    if evidence is None or getattr(evidence, "state", None) != "ok":
+        for item in files:
+            item["visibility"] = "unknown"
+            item["effective"] = None
+            item["shadowed"] = False
+        return
+    folders = getattr(evidence, "folders", {}) or {}
+    approved_dirs: dict[str, dict[str, str]] = {}
+    for category in folders:
+        primary = _safe_resolve(Path(models_root) / str(category))
+        if primary is not None:
+            approved_dirs.setdefault(str(category), {})[str(primary)] = str(
+                Path(models_root) / str(category)
+            )
+    for raw_source in extra_sources:
+        if not isinstance(raw_source, Mapping):
+            continue
+        categories = raw_source.get("categories")
+        if not isinstance(categories, Mapping):
+            continue
+        for category, raw_path in categories.items():
+            if not isinstance(category, str) or not isinstance(raw_path, str):
+                continue
+            resolved = _safe_resolve(Path(raw_path))
+            if resolved is not None:
+                approved_dirs.setdefault(category, {})[str(resolved)] = raw_path
+    file_lookup: dict[tuple[str, str], bool] = {}
+    for item in files:
+        if item.get("broken_symlink"):
+            continue
+        folder_path = os.path.normpath(str(item.get("_folder_path") or ""))
+        relative = str(item.get("relative_path") or "")
+        file_lookup[(folder_path, relative)] = True
+
+    order_cache: dict[str, list[tuple[str | None, str | None]]] = {}
+    for category, raw_dirs in folders.items():
+        ordered: list[tuple[str | None, str | None]] = []
+        for raw_dir in raw_dirs:
+            if _is_slow_path(Path(str(raw_dir))):
+                ordered.append((None, None))
+                continue
+            resolved = _safe_resolve(Path(str(raw_dir)))
+            if resolved is None:
+                ordered.append((None, None))
+                continue
+            approved = approved_dirs.get(str(category), {}).get(str(resolved))
+            ordered.append((str(resolved), approved))
+        order_cache[str(category)] = ordered
+
+    for item in files:
+        category = str(item.get("folder") or "")
+        folder_path = os.path.normpath(str(item.get("_folder_path") or ""))
+        ordered = order_cache.get(category, [])
+        index = next(
+            (
+                position
+                for position, (_resolved, approved) in enumerate(ordered)
+                if approved is not None and os.path.normpath(approved) == folder_path
+            ),
+            None,
+        )
+        if index is None:
+            item["visibility"] = "not_visible"
+            item["effective"] = False
+            item["shadowed"] = False
+            continue
+        state = "effective"
+        shadowed = False
+        effective = True
+        for _resolved_dir, approved in ordered[:index]:
+            if approved is None:
+                state = "unresolved_shadow_risk"
+                effective = False
+                break
+            if file_lookup.get((os.path.normpath(approved), str(item.get("relative_path") or ""))):
+                state = "shadowed"
+                shadowed = True
+                effective = False
+                break
+        item["visibility"] = state
+        item["effective"] = effective
+        item["shadowed"] = shadowed
+
+
+def _run_inventory_scan(
+    scan: InventoryScanState,
+    *,
+    models_root: Path,
+    extra_sources: Sequence[Mapping[str, Any]],
+    profiles: Iterable[Any],
+    evidence: Any | None,
+    missing_requirements: Sequence[str],
+) -> None:
+    try:
+        profile_list = list(profiles)
+        referenced_by: dict[str, list[str]] = {}
+        for profile in profile_list:
+            fields = _profile_fields(profile)
+            profile_id = fields["id"]
+            if not profile_id:
+                continue
+            for requirement in fields["requires_models"]:
+                normalized = _normalize_relative(requirement)
+                referenced_by.setdefault(normalized, []).append(profile_id)
+        entries, warnings = _full_scan_entries(Path(models_root), extra_sources)
+        all_files: list[dict[str, Any]] = []
+        folders: list[dict[str, Any]] = []
+        scanned = 0
+        cancelled = False
+        for entry in entries:
+            if scan.cancel_event.is_set():
+                cancelled = True
+                break
+            files, folder, stopped, visited = _scan_full_entry(
+                entry,
+                referenced_by=referenced_by,
+                warnings=warnings,
+                cancel_event=scan.cancel_event,
+                progress=None,
+            )
+            scanned += visited
+            with _SCANS_LOCK:
+                scan.scanned_entries = scanned
+                scan.total_files = len(all_files) + len(files)
+            if stopped:
+                cancelled = True
+                break
+            all_files.extend(files)
+            folders.append(folder)
+        if cancelled or scan.cancel_event.is_set():
+            return
+        _annotate_file_visibility(
+            all_files,
+            models_root=Path(models_root),
+            extra_sources=extra_sources,
+            evidence=evidence,
+        )
+        folder_counts: dict[str, int] = {}
+        for item in all_files:
+            folder_path = os.path.normpath(str(item.get("_folder_path") or ""))
+            folder_counts[folder_path] = folder_counts.get(folder_path, 0) + 1
+        for folder in folders:
+            folder_key = os.path.normpath(str(folder.get("path") or ""))
+            folder["file_count"] = folder_counts.get(folder_key, folder.get("file_count", 0))
+        for item in all_files:
+            item.pop("_folder_path", None)
+        folder_order = {folder["name"]: position for position, folder in enumerate(folders)}
+        all_files.sort(
+            key=lambda item: (
+                folder_order.get(str(item.get("folder") or ""), len(folders)),
+                str(item.get("relative_path") or ""),
+                str(item.get("path") or ""),
+            )
+        )
+        near_misses = _near_misses(
+            (_normalize_relative(item) for item in missing_requirements),
+            all_files,
+        )
+        with _SCANS_LOCK:
+            if scan.cancel_event.is_set() or scan.state == "cancelled":
+                return
+            scan.files = all_files
+            scan.folders = folders
+            scan.warnings = _dedupe_warnings(warnings)
+            scan.near_misses = near_misses
+            scan.total_files = len(all_files)
+            scan.scanned_entries = scanned
+            scan.state = "complete"
+            scan.finished_at = _now_iso()
+    except Exception as exc:
+        with _SCANS_LOCK:
+            if scan.cancel_event.is_set() or scan.state == "cancelled":
+                return
+            scan.state = "failed"
+            scan.error = str(exc)[:500]
+            scan.finished_at = _now_iso()
+
+
+def start_inventory_scan(
+    *,
+    models_root: Path,
+    extra_sources: Sequence[Mapping[str, Any]],
+    profiles: Iterable[Any],
+    evidence: Any | None = None,
+    missing_requirements: Sequence[str] = (),
+) -> dict[str, Any]:
+    scan = InventoryScanState(
+        id=f"scan-{uuid.uuid4().hex[:12]}",
+        started_at=_now_iso(),
+    )
+    with _SCANS_LOCK:
+        _SCANS[scan.id] = scan
+        global _LATEST_SCAN_ID
+        _LATEST_SCAN_ID = scan.id
+    thread = threading.Thread(
+        target=_run_inventory_scan,
+        kwargs={
+            "scan": scan,
+            "models_root": Path(models_root),
+            "extra_sources": list(extra_sources),
+            "profiles": list(profiles),
+            "evidence": evidence,
+            "missing_requirements": list(missing_requirements),
+        },
+        name=f"kiyora-model-scan-{scan.id}",
+        daemon=True,
+    )
+    scan.thread = thread
+    thread.start()
+    return scan.public()
+
+
+def get_inventory_scan(scan_id: str) -> dict[str, Any] | None:
+    with _SCANS_LOCK:
+        scan = _SCANS.get(scan_id)
+        return scan.public() if scan is not None else None
+
+
+def latest_inventory_scan() -> InventoryScanState | None:
+    with _SCANS_LOCK:
+        if _LATEST_SCAN_ID is None:
+            return None
+        return _SCANS.get(_LATEST_SCAN_ID)
+
+
+def cancel_inventory_scan(scan_id: str) -> dict[str, Any] | None:
+    with _SCANS_LOCK:
+        scan = _SCANS.get(scan_id)
+        if scan is None:
+            return None
+        if scan.state == "running":
+            scan.cancel_event.set()
+            scan.state = "cancelled"
+            scan.finished_at = _now_iso()
+            scan.files = []
+            scan.folders = []
+            scan.near_misses = []
+            scan.total_files = 0
+        return scan.public()
+
+
+def invalidate_inventory_scans(*, cancel_running: bool = True) -> None:
+    global _LATEST_SCAN_ID
+    with _SCANS_LOCK:
+        if cancel_running:
+            for scan in _SCANS.values():
+                if scan.state == "running":
+                    scan.cancel_event.set()
+                    scan.state = "cancelled"
+                    scan.finished_at = _now_iso()
+                    scan.files = []
+                    scan.folders = []
+                    scan.near_misses = []
+                    scan.total_files = 0
+        _LATEST_SCAN_ID = None
+
+
+def page_inventory_scan(
+    scan_id: str,
+    *,
+    cursor: str | None = None,
+    page_size: int = FULL_SCAN_PAGE_SIZE,
+) -> dict[str, Any] | None:
+    with _SCANS_LOCK:
+        scan = _SCANS.get(scan_id)
+        if scan is None or scan.state != "complete":
+            return None
+        try:
+            offset = int(cursor) if cursor not in (None, "") else 0
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid inventory cursor") from exc
+        if offset < 0:
+            raise ValueError("Invalid inventory cursor")
+        limit = max(1, int(page_size))
+        page = [dict(item) for item in scan.files[offset : offset + limit]]
+        next_offset = offset + len(page)
+        next_cursor = str(next_offset) if next_offset < len(scan.files) else None
+        return {
+            "files": page,
+            "next_cursor": next_cursor,
+            "complete": next_cursor is None,
+            "offset": offset,
+            "page_size": limit,
+            "total_files": len(scan.files),
+            "scan": scan.public(),
+            "folders": [dict(item) for item in scan.folders],
+            "warnings": [dict(item) for item in scan.warnings],
+            "near_misses": [dict(item) for item in scan.near_misses],
+        }

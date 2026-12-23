@@ -21,6 +21,10 @@ class ComfyError(RuntimeError):
         self.detail = detail
 
 
+class ComfyFolderPathsUnsupported(ComfyError):
+    """The renderer does not expose its internal model folder paths."""
+
+
 @dataclass(frozen=True)
 class ComfyFreeResult:
     outcome: Literal["released", "unchanged", "unavailable"]
@@ -79,6 +83,34 @@ class ComfyClient:
             ) from exc
         if not isinstance(payload, dict):
             raise ComfyError("ComfyUI returned invalid node definitions")
+        return payload
+
+    async def folder_paths(self, *, timeout: float | None = None) -> dict[str, Any]:
+        """Return ComfyUI's internal model folder paths without touching the local FS."""
+        try:
+            response = await (
+                self._client.get("/internal/folder_paths")
+                if timeout is None
+                else self._client.get("/internal/folder_paths", timeout=timeout)
+            )
+        except httpx.HTTPError as exc:
+            raise ComfyError("ComfyUI folder paths are unavailable") from exc
+        if response.status_code in {404, 405, 501}:
+            raise ComfyFolderPathsUnsupported(
+                "ComfyUI does not expose internal folder paths",
+                status_code=response.status_code,
+            )
+        if not response.is_success:
+            raise ComfyError(
+                "ComfyUI folder paths are unavailable",
+                status_code=response.status_code,
+            )
+        try:
+            payload = response.json()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            raise ComfyError("ComfyUI returned invalid folder paths") from exc
+        if not isinstance(payload, dict):
+            raise ComfyError("ComfyUI returned invalid folder paths")
         return payload
 
     async def upload_image(self, path: str | Path, name: str) -> str:

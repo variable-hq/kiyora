@@ -75,10 +75,18 @@ set, send it as `X-API-Token`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/profiles` | profiles with availability |
-| POST | `/api/profiles/reload` | re-read `workflows/` |
-| GET | `/api/models/inventory` | read-only configured/reported model folder inventory |
-| POST | `/api/models/open` | open the models root or a known folder in the file manager |
+| GET | `/api/profiles` | profiles with availability (`?mode=`, optional `?backend=`) |
+| POST | `/api/profiles/reload` | re-read `workflows/` and invalidate model scans |
+| GET | `/api/models/inventory` | read-only configured/reported/approved source inventory; `?full=1&cursor=` pages the complete listing |
+| GET | `/api/models/sources` | configured and UI-approved read-only sources with renderer visibility and scan state |
+| POST | `/api/models/detect` | bounded discovery of candidate folders from the active local ComfyUI and common locations |
+| POST | `/api/models/sources/preview` | validate a proposed path/category mapping without scanning or persisting |
+| POST | `/api/models/sources` | add a read-only source and start its complete inventory scan |
+| DELETE | `/api/models/sources/{id}` | remove a UI-managed source (configured entries cannot be removed) |
+| POST | `/api/models/sources/{id}/rescan` | start a fresh complete inventory scan |
+| GET | `/api/models/scans/{scan_id}` | scan progress and completion state |
+| POST | `/api/models/scans/{scan_id}/cancel` | cancel an in-flight scan and discard partial results |
+| POST | `/api/models/open` | open the models root, a known folder or an approved source in the file manager |
 | GET | `/api/loras` | catalogue (`?profile=`) |
 | GET | `/api/loras/suggest` | suggestions (`?profile=&prompt=`) |
 

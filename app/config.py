@@ -268,6 +268,21 @@ COMFY_INPUT_DIR = _path(
     ("paths", "comfy_input_dir"),
     default=_HOME / ".local" / "share" / "ai" / "inputs",
 )
+def _model_paths() -> tuple[Path, ...]:
+    raw = os.getenv("KIYORA_MODEL_PATHS")
+    if raw is not None and raw.strip():
+        items = [item.strip() for item in raw.split(os.pathsep) if item.strip()]
+        return tuple(_resolve_path(item, Path.cwd()) for item in items)
+    value = _toml_value(("models", "paths"))
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError("models.paths must be an array of strings")
+    return tuple(
+        _resolve_path(item, CONFIG_DIR) for item in value if item.strip()
+    )
+
+
 MODELS_DIR = _path(
     "KIYORA_MODELS_DIR",
     ("models", "directory"),
@@ -275,6 +290,7 @@ MODELS_DIR = _path(
     ("paths", "models_dir"),
     default=DATA_DIR / "models",
 )
+MODEL_PATHS = _model_paths()
 LLM_URL = str(
     _value("KIYORA_LLM_URL", ("llm", "url"), default="http://127.0.0.1:8080")
 ).rstrip("/")
