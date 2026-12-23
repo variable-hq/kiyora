@@ -202,7 +202,10 @@ from a branch cut from `main`. There are no release branches.
 - Versions are plain `X.Y.Z`, without suffixes, and are written only in
   `app/__init__.py`. Tags are annotated `vX.Y.Z` and are never moved or deleted;
   a bad release gets a new patch.
-- **Cut-off:** the merge commit of the `chore(release): X.Y.Z` pull request into
+- **Titles:** the version bump into `develop` is `chore(version): X.Y.Z`, from a
+  `chore/version-X.Y.Z` branch. The release pull request into `main` is
+  `chore(release): X.Y.Z`.
+- **Cut-off:** the merge commit of the `chore(version): X.Y.Z` pull request into
   `develop`. The version changes only in that pull request, or in a hotfix.
 - **Pause:** nothing else merges into `develop` from the cut-off until the release
   is tagged, because the release pull request follows the branch. A fix needed in

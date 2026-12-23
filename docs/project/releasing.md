@@ -8,8 +8,8 @@ check with `git remote -v`.
 
 ## Release
 
-1. Merge `chore(release): X.Y.Z`, which changes only `app/__init__.py`, into
-   `develop`. Pause other merges.
+1. From a `chore/version-X.Y.Z` branch, merge `chore(version): X.Y.Z`, which
+   changes only `app/__init__.py`, into `develop`. Pause other merges.
 2. Open the release pull request:
 
    ```sh
