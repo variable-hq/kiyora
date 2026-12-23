@@ -211,6 +211,7 @@ class ComfyClient:
                 ),
             )
         after: int | None = None
+        after_at = 0.0
         while time.monotonic() < deadline:
             if cancelled and cancelled():
                 return ComfyFreeResult(
@@ -237,6 +238,7 @@ class ComfyClient:
                 # no time left; neither discards an earlier reading.
                 continue
             after = reading
+            after_at = time.monotonic()
             freed = max(0, after - before)
             if freed >= release_threshold_bytes:
                 return ComfyFreeResult(
@@ -246,7 +248,9 @@ class ComfyClient:
                     vram_free_after=after,
                     freed_bytes=freed,
                 )
-        if after is None:
+        # "Unchanged" needs a reading from the last poll cycle, not an early one
+        # followed by failures.
+        if after is None or deadline - after_at > request_timeout_s + poll_interval_s:
             return ComfyFreeResult(
                 outcome="unavailable",
                 accepted=True,

@@ -34,8 +34,8 @@ MAX_FILES = 2000
 MAX_FOLDERS = 128
 # Kiyora's download staging and deleted files are not installed models.
 INTERNAL_DIRS = (".kiyora-downloads", ".kiyora-trash")
-# ComfyUI folder keys that hold code, not models.
-NON_MODEL_FOLDERS = ("custom_nodes",)
+# ComfyUI folder keys that hold code or training data, not models.
+NON_MODEL_FOLDERS = ("custom_nodes", "datasets")
 MAX_ENTRIES = 10000
 MAX_DEPTH = 8
 MAX_NEAR_MISSES = 50

@@ -1949,14 +1949,18 @@ def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
 
 
 @pytest.mark.parametrize(
-    ("after_unload", "expected"),
+    ("good_readings", "later", "expected"),
     [
-        ((100, None), "unchanged"),
-        ((None, 200 * 1024 * 1024), "released"),
+        # Only the final, cut-short poll fails.
+        (1000, None, "unchanged"),
+        # An early reading followed by sustained failures proves nothing.
+        (2, None, "unavailable"),
+        # A failed poll is retried until the release shows up.
+        (1, 200 * 1024 * 1024, "released"),
     ],
 )
-def test_comfy_client_tolerates_a_failed_unload_poll(after_unload, expected):
-    readings = iter((100, *after_unload))
+def test_comfy_client_tolerates_a_failed_unload_poll(good_readings, later, expected):
+    polls = {"count": 0}
 
     async def run():
         client = ComfyClient(base_url="https://gpu.example")
@@ -1965,14 +1969,24 @@ def test_comfy_client_tolerates_a_failed_unload_poll(after_unload, expected):
             base_url="https://gpu.example",
             transport=httpx.MockTransport(lambda _request: httpx.Response(200)),
         )
-        last = after_unload[-1]
 
         async def vram_free(*, timeout_s):
-            return next(readings, last)
+            polls["count"] += 1
+            if timeout_s < 0.005:
+                return None
+            if polls["count"] <= good_readings:
+                return 100
+            if polls["count"] == good_readings + 1:
+                return None
+            return later
 
         client._vram_free = vram_free
         try:
-            return await client.free_models(deadline_s=0.1, poll_interval_s=0.01)
+            return await client.free_models(
+                deadline_s=0.3,
+                request_timeout_s=0.05,
+                poll_interval_s=0.01,
+            )
         finally:
             await client.close()
 
