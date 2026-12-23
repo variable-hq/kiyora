@@ -2598,6 +2598,7 @@ async def test_managers_sharing_destination_are_serialized(tmp_path, monkeypatch
         python_executable=first.python_executable,
     )
     monkeypatch.setattr(second, "_git_revision", first._git_revision)
+    monkeypatch.setattr(second, "_driver_cuda_version", lambda: None)
     first_task = asyncio.create_task(first.install())
     await entered.wait()
     second_task = asyncio.create_task(second.install())
