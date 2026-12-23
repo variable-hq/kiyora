@@ -70,7 +70,8 @@ def test_service_commands_accept_shell_and_toml_shapes(monkeypatch):
     ) == ("/opt/comfy/python", "main.py")
 
 
-def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stale_pid", [False, True])
+def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch, stale_pid):
     from app import cli
 
     pid_file = tmp_path / "ui.pid"
@@ -78,6 +79,7 @@ def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
     log_file = tmp_path / "ui.log"
     monkeypatch.setattr(cli, "PID_FILE", pid_file)
     monkeypatch.setattr(cli, "PORT_FILE", port_file)
+    monkeypatch.setattr(cli, "META_FILE", tmp_path / "ui.json")
     monkeypatch.setattr(cli, "LOG_FILE", log_file)
     monkeypatch.setattr(cli.config, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(cli.config, "LOG_DIR", tmp_path / "logs")
@@ -110,10 +112,20 @@ def test_start_uses_packaged_runtime_and_effective_port(tmp_path, monkeypatch):
         return Process()
 
     monkeypatch.setattr(cli.subprocess, "Popen", popen)
-    monkeypatch.setattr(cli, "_pid_alive", lambda pid: False)
+    if stale_pid:
+        # A crashed UI's PID now held by an unrelated process.
+        pid_file.write_text("1795\n")
+        cli.META_FILE.write_text(json.dumps({
+            "pid": 1795,
+            "identity": {"start_id": "before-crash", "argv": ["python"], "cwd": "/"},
+        }))
+        monkeypatch.setattr(cli, "_process_start_id", lambda pid: "after-reboot")
+        monkeypatch.setattr(cli, "_process_argv", lambda pid: ["/usr/sbin/sshd"])
+    monkeypatch.setattr(cli, "_pid_alive", lambda pid: stale_pid)
     result = cli._start_ui(port=9124, host="0.0.0.0", open_browser=False)
 
     assert result["started"] is True
+    assert pid_file.read_text() == "4242\n"
     command, kwargs = launches[0]
     assert command[-4:] == ["--host", "0.0.0.0", "--port", "9124"]
     assert kwargs["cwd"] == str(cli.config.STATE_DIR)
@@ -1117,7 +1129,8 @@ def test_force_stop_waits_for_delayed_exit(monkeypatch):
     assert cli.signal.SIGKILL in signals
 
 
-def test_stop_refuses_pid_reuse_without_signaling(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reused", [True, False])
+def test_stop_never_signals_an_unverified_pid(tmp_path, monkeypatch, reused):
     identity = {"start_id": "original", "argv": ["python", "app"], "cwd": str(tmp_path)}
     monkeypatch.setattr(cli, "PID_FILE", tmp_path / "ui.pid")
     monkeypatch.setattr(cli, "PORT_FILE", tmp_path / "ui.port")
@@ -1130,17 +1143,25 @@ def test_stop_refuses_pid_reuse_without_signaling(tmp_path, monkeypatch):
         "port": 9124,
         "identity": identity,
     }))
-    monkeypatch.setattr(cli, "_pid_alive", lambda pid: True)
-    monkeypatch.setattr(
-        cli,
-        "_process_identity",
-        lambda pid: {**identity, "start_id": "replacement"},
+    current = (
+        {"start_id": "replacement", "argv": ["sshd"], "cwd": "/"}
+        if reused
+        else {**identity, "cwd": "/elsewhere"}
     )
+    monkeypatch.setattr(cli, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(cli, "_process_identity", lambda pid: current)
+    monkeypatch.setattr(cli, "_process_start_id", lambda pid: current["start_id"])
+    monkeypatch.setattr(cli, "_process_argv", lambda pid: current["argv"])
     stopped = []
     monkeypatch.setattr(cli, "_stop_pid", lambda pid, **kwargs: stopped.append(pid))
 
-    with pytest.raises(cli.CLIError, match="not Kiyora"):
-        cli._stop_ui(force=True)
+    if reused:
+        assert cli._stop_ui(force=True)["already_stopped"] is True
+        assert not cli.PID_FILE.exists()
+    else:
+        with pytest.raises(cli.CLIError, match="not Kiyora"):
+            cli._stop_ui(force=True)
+        assert cli.PID_FILE.exists()
     assert stopped == []
 
 
