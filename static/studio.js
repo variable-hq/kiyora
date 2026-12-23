@@ -1498,7 +1498,7 @@ function renderStudioRecipe(item) {
   const note = document.createElement("p");
   note.className = "tiny muted";
   note.textContent =
-    "Copies the recipe's profile, presets, parameters, LoRAs, negative and suffix to this scene. References stay Studio-managed.";
+    "Copies the recipe's prompt, profile, presets, parameters, LoRAs, negative and suffix to this scene. References stay Studio-managed.";
   box.append(field, row, note);
   return box;
 }

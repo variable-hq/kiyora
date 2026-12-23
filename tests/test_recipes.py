@@ -17,6 +17,7 @@ def test_upsert_and_list():
     entry = recipes.upsert({
         "name": "Moody portrait",
         "profile": "sdxl_fast",
+        "prompt": "A brass key resting on dark velvet",
         "presets": {"quality": "high", "aspect": "2:3"},
         "params": {"width": 900, "loras": [{"id": "x"}], "lora_mode": "manual"},
         "loras": [{"id": "sdxl-realism", "weight": 0.85}],
@@ -29,6 +30,7 @@ def test_upsert_and_list():
     })
     assert entry["id"]
     assert entry["profile"] == "sdxl_fast"
+    assert entry["prompt"] == "A brass key resting on dark velvet"
     # lora bookkeeping stays in `loras`, never duplicated into params
     assert "loras" not in entry["params"]
     assert entry["loras"] == [{"id": "sdxl-realism", "weight": 0.85}]
@@ -78,10 +80,20 @@ def test_requires_profile():
         recipes.upsert({"name": "no profile"})
 
 
+def test_prompt_is_capped():
+    entry = recipes.upsert({
+        "name": "Long prompt",
+        "profile": "sdxl_fast",
+        "prompt": "x" * 9000,
+    })
+    assert len(entry["prompt"]) == 8000
+
+
 def test_from_job_captures_lora_selection():
     job = {
         "id": "abcdef123456",
         "profile": "flux3_klein",
+        "prompt": "a fox crossing a frozen creek",
         "negative": "text",
         "params": {
             "presets": {"quality": "standard"},
@@ -91,6 +103,7 @@ def test_from_job_captures_lora_selection():
         },
     }
     entry = recipes.from_job(job, "From job")
+    assert entry["prompt"] == "a fox crossing a frozen creek"
     assert entry["presets"] == {"quality": "standard"}
     assert entry["loras"] == [{"id": "qwen-realism", "weight": 0.9}]
     assert entry["lora_mode"] == "manual"
@@ -136,6 +149,7 @@ def test_from_job_updates_existing_recipe_and_keeps_labels():
     existing = recipes.upsert({
         "name": "Portrait",
         "description": "Keep this description",
+        "prompt": "old prompt",
         "prompt_suffix": "soft window light",
         "profile": "sdxl_fast",
         "presets": {"aspect": "1:1"},
@@ -143,12 +157,14 @@ def test_from_job_updates_existing_recipe_and_keeps_labels():
     entry = recipes.from_job({
         "id": "abcdef123456",
         "profile": "flux3_edit",
+        "prompt": "new prompt from the job",
         "params": {"presets": {"aspect": "2:3"}, "width": 832},
         "negative": "blurry",
     }, recipe_id=existing["id"])
     assert entry["id"] == existing["id"]
     assert entry["name"] == "Portrait"
     assert entry["description"] == "Keep this description"
+    assert entry["prompt"] == "new prompt from the job"
     assert entry["prompt_suffix"] == "soft window light"
     assert entry["profile"] == "flux3_edit"
     assert entry["presets"] == {"aspect": "2:3"}

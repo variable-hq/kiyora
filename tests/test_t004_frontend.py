@@ -60,6 +60,23 @@ def test_create_tabs_and_status_bar_replace_the_old_bottom_bar():
     assert 'id="mode-switch"' not in html
 
 
+def test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'id="recipe-prompt"' in html
+    assert '$("#recipe-prompt").value = options.prompt || ""' in js
+    assert 'prompt: $("#recipe-prompt").value.trim()' in js
+    assert 'appendRecipeViewRow(grid, "Prompt", recipe.prompt)' in js
+    assert '"prompt", "prompt_suffix"' in js
+    assert 'if (recipe.prompt) box.value = recipe.prompt' in js
+    tile_start = js.index("function buildRecipeTile(recipe)")
+    tile_end = js.index("function renderRecipes()", tile_start)
+    tile = js[tile_start:tile_end]
+    assert "recipe.prompt" not in tile
+    assert '"Prompt"' not in tile
+
+
 def test_history_results_use_native_keyboard_open_controls():
     js = (ROOT / "static/app.js").read_text()
 

@@ -458,8 +458,9 @@
       <section class="tab-panel recipes" id="create-panel-recipes" role="tabpanel"
                aria-labelledby="create-tab-recipes" hidden>
         <p class="tiny muted">
-          A recipe saves the profile, presets, advanced values, LoRAs and negative
-          prompt. Prompts stay separate so one recipe serves many ideas.
+          A recipe saves the prompt, profile, presets, advanced values, LoRAs and
+          negative prompt. Saved prompts restore on apply and appear in the recipe
+          view and editor, not in the recipe row label.
         </p>
         <div class="recipe-toolbar">
           <button class="btn sm" id="btn-save-recipe" type="button"
@@ -1424,10 +1425,11 @@
         <p class="tiny muted">
           Paste one recipe object using the <code>POST /api/recipes</code> body:
           <code>profile</code> is required; <code>name</code>, <code>description</code>,
-          <code>presets</code>, <code>params</code>, <code>loras</code>,
-          <code>references</code>, <code>lora_mode</code>, <code>negative</code> and
-          <code>prompt_suffix</code> are optional. A matching <code>id</code> updates
-          the existing recipe; anything else creates a new one.
+          <code>prompt</code>, <code>presets</code>, <code>params</code>,
+          <code>loras</code>, <code>references</code>, <code>lora_mode</code>,
+          <code>negative</code> and <code>prompt_suffix</code> are optional. A
+          matching <code>id</code> updates the existing recipe; anything else creates
+          a new one.
         </p>
         <div class="row wrap">
           <label class="ghost small file-pick">
@@ -1464,6 +1466,11 @@
         <label class="field">
           <span>Name</span>
           <input id="recipe-name" maxlength="80" required autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Prompt</span>
+          <textarea id="recipe-prompt" maxlength="8000" rows="4"
+                    placeholder="Base prompt saved with this recipe"></textarea>
         </label>
         <div id="recipe-form-extra">
           <label class="field">

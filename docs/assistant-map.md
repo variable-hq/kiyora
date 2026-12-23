@@ -240,8 +240,9 @@ and [kira.md](guides/kira.md).
   `#studio-cast-role`, `#studio-cast-prompt`, `#studio-cast-negative`,
   `#studio-cast-delete`) saves a take, the anchor or a prompt-only member and
   edits it later.
-- Recipe modals: `#recipe-form-modal`, `#recipe-import-modal` and
-  `#recipe-view-modal`, opened from the Create Recipes tab.
+- Recipe modals: `#recipe-form-modal` (`#recipe-prompt`, `#recipe-suffix`),
+  `#recipe-import-modal` and `#recipe-view-modal`, opened from the Create
+  Recipes tab; recipe rows label by name without showing the saved prompt.
 - Kira drawer: `#chat-drawer`, `#chat-log`, `#chat-input`, `#chat-admin`,
   `#chat-workspace`, `#chat-workspace-wrap`, `#chat-model` (populated from
   OpenCode's live catalog, built-in fallback on failure), `#chat-context`

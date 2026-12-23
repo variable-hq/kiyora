@@ -6825,9 +6825,16 @@ function deselectRecipe(recipe) {
   if (state.activeRecipeId !== recipe.id) return;
   state.activeRecipeId = null;
   state.expectedRefs = [];
+  const box = $("#prompt");
+  const savedPrompt = String(recipe.prompt || "").trim();
   const suffix = String(recipe.prompt_suffix || "").trim();
-  if (suffix) {
-    const box = $("#prompt");
+  let appliedPrompt = savedPrompt;
+  if (savedPrompt && suffix && !savedPrompt.toLowerCase().includes(suffix.toLowerCase())) {
+    appliedPrompt = `${savedPrompt}, ${suffix}`;
+  }
+  if (savedPrompt && box.value.trim() === appliedPrompt) {
+    box.value = "";
+  } else if (suffix) {
     const current = box.value;
     const index = current.toLowerCase().lastIndexOf(suffix.toLowerCase());
     if (index >= 0) {
@@ -6913,8 +6920,9 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
     state.loraPicks[item.id] = { checked: true, weight: item.weight };
   }
   renderLoraPanel();
+  const box = $("#prompt");
+  if (recipe.prompt) box.value = recipe.prompt;
   if (recipe.prompt_suffix) {
-    const box = $("#prompt");
     if (!box.value.toLowerCase().includes(recipe.prompt_suffix.toLowerCase())) {
       box.value = (box.value.trim() ? box.value.trim() + ", " : "") + recipe.prompt_suffix;
     }
@@ -6941,6 +6949,7 @@ function currentRecipePayload(extra = {}) {
   if (!profile) return null;
   return {
     profile: profile.id,
+    prompt: $("#prompt").value.trim(),
     presets: state.presetPicks,
     params: collectParams(),
     loras: selectedLoras(),
@@ -6963,7 +6972,8 @@ function saveCurrentRecipe() {
     title: "Save current as recipe",
     submitLabel: "Save recipe",
     name: profile.name,
-    note: "Captures the current profile, presets, advanced values, LoRAs, references and negative prompt. The prompt itself is not saved.",
+    prompt: $("#prompt").value.trim(),
+    note: "Captures the current prompt, profile, presets, advanced values, LoRAs, references and negative prompt.",
     onSubmit: async (values) => {
       const payload = currentRecipePayload(values);
       const entry = await api("/api/recipes", { method: "POST", json: payload });
@@ -6997,12 +7007,13 @@ async function saveResultAsRecipe() {
     title: "Save result as recipe",
     submitLabel: "Save recipe",
     name: job.title || "Saved result",
+    prompt: job.prompt || "",
     simple: true,
-    note: "Captures this result's profile, seed, parameters and LoRA weights.",
+    note: "Captures this result's prompt, profile, seed, parameters and LoRA weights.",
     onSubmit: async (values) => {
       await api("/api/recipes/from-job/" + job.id, {
         method: "POST",
-        json: { name: values.name },
+        json: { name: values.name, prompt: values.prompt },
       });
       toast("Recipe saved from result", "ok");
       await loadRecipes();
@@ -7065,6 +7076,7 @@ function openRecipeView(recipe) {
     "Profile",
     profile ? profile.name + (paidOnly ? " (Paid)" : "") : recipe.profile,
   );
+  appendRecipeViewRow(grid, "Prompt", recipe.prompt);
   appendRecipeViewRow(grid, "Lora mode", recipe.lora_mode);
   appendRecipeViewRow(grid, "Prompt suffix", recipe.prompt_suffix);
   appendRecipeViewRow(grid, "Negative prompt", recipe.negative);
@@ -7098,8 +7110,9 @@ function editRecipe(recipe) {
     submitLabel: "Save changes",
     name: recipe.name,
     description: recipe.description || "",
+    prompt: recipe.prompt || "",
     suffix: recipe.prompt_suffix || "",
-    note: "Edits the recipe's labels only. Use Update from current to capture the composer setup.",
+    note: "Edits the recipe's saved fields. Use Update from current to capture the composer setup.",
     onSubmit: async (values) => {
       const payload = { ...recipe, ...values };
       delete payload.created_at;
@@ -7117,6 +7130,7 @@ function duplicateRecipe(recipe) {
     submitLabel: "Create copy",
     name: recipe.name + " copy",
     description: recipe.description || "",
+    prompt: recipe.prompt || "",
     suffix: recipe.prompt_suffix || "",
     note: "Copies every saved setting; the copy gets its own id.",
     onSubmit: async (values) => {
@@ -7500,7 +7514,7 @@ async function reviewWorkflowImport() {
 
 const RECIPE_IMPORT_KEYS = [
   "id", "name", "description", "profile", "presets", "params", "loras",
-  "references", "lora_mode", "negative", "prompt_suffix",
+  "references", "lora_mode", "negative", "prompt", "prompt_suffix",
 ];
 
 function recipeImportExample() {
@@ -7514,6 +7528,7 @@ function recipeImportExample() {
     references: [],
     lora_mode: "off",
     negative: "blurry, watermark, extra fingers",
+    prompt: "A moody portrait by a rain-streaked window, soft afternoon light",
     prompt_suffix: "",
   };
 }
@@ -7564,7 +7579,7 @@ function parseRecipeImport(text, { quiet = false } = {}) {
   if (typeof payload.profile !== "string" || !payload.profile.trim()) {
     return fail("`profile` is required, for example \"sdxl_fast\".");
   }
-  for (const key of ["name", "description", "lora_mode", "negative", "prompt_suffix"]) {
+  for (const key of ["name", "description", "lora_mode", "negative", "prompt", "prompt_suffix"]) {
     if (payload[key] !== undefined && typeof payload[key] !== "string") {
       return fail("`" + key + "` must be a string.");
     }
@@ -7654,6 +7669,7 @@ function openRecipeForm(options) {
   $("#btn-submit-recipe-form").textContent = options.submitLabel || "Save recipe";
   $("#recipe-name").value = options.name || "";
   $("#recipe-description").value = options.description || "";
+  $("#recipe-prompt").value = options.prompt || "";
   $("#recipe-suffix").value = options.suffix || "";
   $("#recipe-form-extra").classList.toggle("hidden", Boolean(options.simple));
   const note = $("#recipe-form-note");
@@ -7687,6 +7703,7 @@ async function submitRecipeForm(event) {
   const values = {
     name,
     description: $("#recipe-description").value.trim(),
+    prompt: $("#recipe-prompt").value.trim(),
     prompt_suffix: $("#recipe-suffix").value.trim(),
   };
   const handler = state.recipeFormSubmit;

@@ -2576,6 +2576,7 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
             json={
                 "name": "Portrait warm",
                 "profile": "sdxl_photo",
+                "prompt": "a lantern stall at golden hour",
                 "presets": {"quality": "standard", "aspect": "1:1"},
                 "params": {"steps": 22, "seed": 7},
                 "loras": [],
@@ -2628,6 +2629,7 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
         assert applied.status_code == 200, applied.text
         updated = applied.json()
         assert updated["profile"] == "sdxl_photo"
+        assert updated["prompt"] == "a lantern stall at golden hour"
         assert updated["recipe_id"] == recipe["id"]
         assert updated["recipe_name"] == "Portrait warm"
         assert updated["params"]["negative"] == "blurry"
@@ -2686,6 +2688,7 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
         assert job["recipe_id"] == recipe["id"]
         assert job["recipe_name"] == "Portrait warm"
         assert job["negative"] == "blurry"
+        assert job["prompt"].startswith("a lantern stall at golden hour")
         assert job["prompt"].endswith("soft window light")
         assert job["params"]["steps"] == 22
         assert job["params"]["seed"] == 7

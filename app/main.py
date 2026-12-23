@@ -6003,8 +6003,11 @@ async def recipe_from_job(job_id: str, payload: dict | None = None):
     if recipe_id and not any(item.get("id") == recipe_id for item in recipes.load()):
         raise HTTPException(404, "Recipe not found")
     name = str(data.get("name") or "").strip() or None
+    prompt = data.get("prompt")
+    if prompt is not None and not isinstance(prompt, str):
+        raise HTTPException(400, "prompt must be a string")
     try:
-        return recipes.from_job(job, name, recipe_id=recipe_id)
+        return recipes.from_job(job, name, recipe_id=recipe_id, prompt=prompt)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -7071,13 +7074,16 @@ async def studio_apply_recipe(project_id: str, item_id: str, payload: dict):
         raise HTTPException(400, f"Recipe profile is unavailable: {profile_id}") from exc
     _studio_check_profile(project, profile)
     params = studio.recipe_look_params(item, recipe)
-    updated = db.update_project_item(
-        item_id,
-        params=params,
-        profile=profile.id,
-        recipe_id=recipe["id"],
-        recipe_name=str(recipe.get("name") or "")[:80],
-    )
+    fields: dict[str, Any] = {
+        "params": params,
+        "profile": profile.id,
+        "recipe_id": recipe["id"],
+        "recipe_name": str(recipe.get("name") or "")[:80],
+    }
+    recipe_prompt = str(recipe.get("prompt") or "").strip()
+    if recipe_prompt:
+        fields["prompt"] = recipe_prompt
+    updated = db.update_project_item(item_id, **fields)
     db.touch_project(project_id)
     event(
         "studio_recipe_applied",

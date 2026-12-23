@@ -39,8 +39,10 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Advanced** — raw steps, CFG, width, height, seed, LoRA mode/weights. Model
   filenames sit behind a **Weights · Default / Custom** switch: Default sends no
   overrides, Custom reveals the editable paths.
-- **Recipes** — a compact tray above Prompt for saved configurations; apply,
-  save, import or manage from the item's icon menu without leaving Create.
+- **Recipes** — a compact tray above Prompt for saved configurations
+  (prompt included); apply, save, import or manage from the item's icon menu
+  without leaving Create. The prompt appears as an editable field in the recipe
+  form and view, not in the recipe row label.
 - **Generate** — queues the job. `Ctrl/Cmd+Enter` works too.
 
 **Result panel**
