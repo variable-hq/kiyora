@@ -193,6 +193,11 @@ def _cuda_runtime() -> dict[str, Any]:
     }
 
 
+def nvidia_driver_cuda_version() -> str | None:
+    """CUDA version the NVIDIA driver supports, or None when no GPU is detected."""
+    return _cuda_runtime()["version"]
+
+
 def _rocm_runtime() -> dict[str, Any]:
     command = "rocm-smi"
     if not shutil.which(command):

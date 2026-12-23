@@ -1133,6 +1133,7 @@ def manager_for(
         runner=runner or FakeRunner(),
         python_executable=sys.executable,
     )
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: None)
     monkeypatch.setattr(
         manager,
         "_git_revision",
@@ -1848,6 +1849,63 @@ async def test_install_to_managed_runtime_keeps_caller_operation_handle(
     assert returned is operation
     assert operation.action == "repair"
     assert operation.status == "ready"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cuda", [(12, 2), (13, 0)])
+async def test_nvidia_install_picks_torch_for_driver_and_probes_gpu(
+    tmp_path,
+    monkeypatch,
+    cuda,
+):
+    runner = FakeRunner()
+    manager = manager_for(tmp_path, monkeypatch, runner=runner)
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: cuda)
+
+    await manager.install()
+
+    commands = [command for command, _ in runner.calls]
+    pip_installs = [c for c in commands if c[1:4] == ("-m", "pip", "install")]
+    if cuda < (13, 0):
+        assert pip_installs[0][4:] == (
+            "torch==2.14.1",
+            "torchvision==0.29.1",
+            "--index-url",
+            "https://download.pytorch.org/whl/cu126",
+        )
+    else:
+        assert all("--index-url" not in c for c in pip_installs)
+    assert commands[-1][1] == "-c"
+    assert "torch.cuda.is_available()" in commands[-1][2]
+
+
+@pytest.mark.asyncio
+async def test_nvidia_install_fails_when_torch_cannot_use_gpu(tmp_path, monkeypatch):
+    class NoCudaRunner(FakeRunner):
+        async def run(self, argv, *, cwd, operation):
+            if argv[1] == "-c":
+                from app.comfy_runtime import ComfyRuntimeCommandError
+
+                raise ComfyRuntimeCommandError("exit 1")
+            await super().run(argv, cwd=cwd, operation=operation)
+
+    manager = manager_for(tmp_path, monkeypatch, runner=NoCudaRunner())
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: (12, 2))
+
+    with pytest.raises(Exception, match="cannot use the NVIDIA GPU"):
+        await manager.install()
+
+    assert not manager.managed_root.exists()
+
+
+def test_preflight_blocks_nvidia_driver_older_than_cuda_12(tmp_path, monkeypatch):
+    manager = manager_for(tmp_path, monkeypatch)
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: (11, 8))
+
+    preflight = manager.preflight()
+
+    assert preflight.ok is False
+    assert [r.code for r in preflight.reasons] == ["nvidia_driver_unsupported"]
 
 
 @pytest.mark.asyncio
