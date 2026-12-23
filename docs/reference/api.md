@@ -17,7 +17,7 @@ set, send it as `X-API-Token`.
 | POST | `/api/stack` | `{"action":"start\|stop\|restart","service":"comfy\|llm","force":false}` |
 | GET | `/api/backends` | backends; `?probe=true` to ping each |
 | GET | `/api/metrics` | aggregate stats |
-| GET | `/api/system` | live GPU utilization/VRAM/temperature and RAM/swap |
+| GET | `/api/system` | live GPU utilization/VRAM/temperature and RAM/swap; `gpu_status` is `ok`, `error` or `absent` |
 | POST | `/api/profiles/{id}/resolve` | preview preset → width/height/steps for the UI |
 | GET | `/api/paid` | monthly pool, spend, remaining, ledger, paid backends |
 

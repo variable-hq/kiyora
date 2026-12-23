@@ -827,7 +827,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 }
 .pane { background: var(--panel); min-width: 0; }
 .pane.l { border-right: 1px solid var(--line); }
-.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; align-self: start; }
+.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; }
 .pane-h {
   display: flex;
   align-items: center;
@@ -1138,9 +1138,14 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .resource-track { order: 1; width: 36px; height: 4px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .resource-fill { height: 100%; width: 0%; background: var(--run); transition: width 0.4s ease; }
 .resource-fill.warm { background: var(--warn); }
-.resource.stale, .resource.unavailable { color: var(--warn); }
+.resource.stale, .resource.unavailable, .resource.hot, .resource.hot .resource-head b { color: var(--warn); }
 .resource.unavailable .resource-fill, .resource.stale .resource-fill { background: var(--faint); }
-.resource-meta { display: none; }
+/* The bar sits at the bottom: its tips open upward, anchored to the bar so they
+   stay inside the viewport and never lengthen the page. */
+.statusbar { position: relative; }
+.statusbar .hover-tip { position: static; }
+.statusbar .hover-tip::after { box-sizing: border-box; top: auto; bottom: calc(100% + 4px); left: 8px; max-width: calc(100% - 16px); transform: translateY(3px); }
+.statusbar .hover-tip:hover::after, .statusbar .hover-tip:focus-visible::after { transform: none; }
 .resource-grid { display: flex; gap: 14px; }
 .sb { display: inline-flex; align-items: center; gap: 6px; }
 

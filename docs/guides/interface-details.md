@@ -54,7 +54,10 @@ After the sampler finishes, the bar switches to **decoding / finalizing** and
 shows how long the decode has been running. If that phase passes five minutes,
 an amber warning appears with a **Stop job** button — VAE decode has no progress
 events of its own, so this is the only reliable signal that it is unusually
-slow. The same live GPU/RAM meters are in the Metrics pane.
+slow. The status bar under the result shows **GPU**, **VRAM** and **RAM** meters.
+A meter that is nearly full (VRAM or RAM at 90%), or a GPU that is at 100% or
+80 °C, turns amber with a warning icon that says why. On a machine without an
+NVIDIA GPU the bar shows **GPU not available**; on macOS it shows RAM.
 
 **Remove BG** is now a **Remove BG** profile. **Upscale ×4** is
 available in the **Upscale** profile; the Results pane keeps the

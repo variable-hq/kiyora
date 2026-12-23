@@ -706,5 +706,5 @@ def test_sysmon_disk_snapshot_and_existing_snapshot_shape(tmp_path, monkeypatch)
     monkeypatch.setattr(sysmon, "gpu_snapshot", lambda: None)
     monkeypatch.setattr(sysmon, "memory_snapshot", lambda: {"total_mb": 1})
     snapshot = sysmon.snapshot(ttl=0)
-    assert set(snapshot) == {"gpu", "ram", "cpu", "sampled_at"}
+    assert set(snapshot) == {"gpu", "gpu_status", "ram", "cpu", "sampled_at"}
     assert "hardware" not in snapshot
