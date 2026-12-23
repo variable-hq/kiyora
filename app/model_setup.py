@@ -115,7 +115,7 @@ class HttpModelTransfer:
                 expected_size = int(content_length)
         def safe_chunks():
             try:
-                yield from response.iter_bytes()
+                yield from response.iter_bytes(64 * 1024)
             except httpx.HTTPError as exc:
                 raise ModelDownloadError(
                     "TRANSFER_INTERRUPTED",
