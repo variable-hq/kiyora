@@ -24,14 +24,20 @@ and [kira.md](guides/kira.md).
 | `app/jobs.py` | job queue, ComfyUI polling, outputs, metrics, validation |
 | `app/comfy.py` | minimal ComfyUI HTTP/WebSocket client, including remote input uploads |
 | `app/backends.py` | backend registry: `backends.json`, Local/Paid routing, probes |
-| `app/workflows.py` | profile registry; `manifest.json` + `workflow.json` templating |
+| `app/workflows.py` | profile registry; `manifest.json` + `workflow.json` templating, optional `stable_diffusion_cpp.json` sidecars and engine-aware availability |
+| `app/engine_setup.py` | local engine requirements, threshold constants, tooltips, selection policy and stored engine selection |
+| `app/engine_discovery.py` | read-only engine/install discovery and explicit bounded loopback probe |
+| `app/engines/base.py` | shared engine adapters, errors and request/result contracts |
+| `app/engines/comfyui.py` | ComfyUI engine adapter boundary over the existing HTTP/WebSocket client |
+| `app/engines/stable_diffusion_cpp.py` | pinned `/sdcpp/v1` client, declarative request mapping, cancellation and media decode |
+| `app/engines/stable_diffusion_cpp_runtime.py` | pinned release assets/checksums, archive safety, managed install, adopted paths, launch args and preflight |
 | `app/model_inventory.py` | read-only model folder inventory, near-miss matching, warnings, bounded chat snapshot, paged complete scans |
-| `app/model_sources.py` | read-only extra model source registry, auto-detect candidates, renderer evidence and exact requirement resolution |
+| `app/model_sources.py` | read-only extra model source registry, auto-detect candidates, engine-aware renderer evidence and exact requirement resolution |
 | `app/presets.py` | quality / aspect / creativity → concrete params |
 | `app/loras.py`, `app/lora_cli.py` | LoRA catalogue, selection, graph insertion, `kiyora lora` |
 | `app/media.py` | uploads, thumbnails, path safety |
 | `app/db.py` | SQLite schema and queries (`data/kiyora.db`) |
-| `app/stack.py` | start/stop/status for ComfyUI + prompt LLM |
+| `app/stack.py` | start/stop/status for ComfyUI, stable-diffusion.cpp, prompt LLM; active-engine readiness and free-memory |
 | `app/sysmon.py` | nvidia-smi + `/proc/meminfo` (macOS: `vm_stat`) snapshot |
 | `app/setup_repair.py` | Read-only setup/repair detection and confirmed repair actions using existing setup flows |
 | `app/assistant_providers.py` | Inactive provider/capability contract, Qwen Local, OpenAI-compatible and OpenCode adapters |
@@ -67,8 +73,15 @@ and [kira.md](guides/kira.md).
 - Docs/paths: `GET /api/docs` (README text + `paths`), `GET /outputs`
   (browser gallery), `GET /metrics` (detailed metrics), `POST /api/outputs/open`
   and `POST /api/outputs/{job_id}/open` (reveal on the Kiyora machine).
+- Engines: `GET /api/engines` (plan, tooltips, requirements, hardware,
+  discovery, runtime, services), `POST /api/engines/probe` (confirmed executing
+  probe; rejects cross-origin, refuses non-loopback binds without
+  `KIYORA_UI_TOKEN`, never a Kira/MCP tool). `/api/settings` accepts `engine`,
+  `engine_path` and `engine_backend`.
 - Profiles/workflows: `GET /api/profiles`, `POST /api/profiles/reload`,
-  `POST /api/profiles/{id}/resolve`.
+  `POST /api/profiles/{id}/resolve`. `/api/profiles` accepts `?engine=` and
+  returns `engine`, `engines`, `supported`, `requires_comfyui` and per-engine
+  availability/missing files.
 - Setup/models: `GET /api/setup`, `POST /api/setup/preview`, `POST /api/setup`,
   `GET /api/setup/repair` (read-only detection), `POST /api/setup/repair`
   (requires `confirmed: true` and the current `plan_token`), `GET /api/models`,
@@ -129,7 +142,9 @@ and [kira.md](guides/kira.md).
   below the nav moves to the bottom bar `#phone-tabs` (Create, Studio, History,
   Kira).
 - Create is three panes in `#view-create`. The **Composer** (left) holds
-  `#profile`, the recipe line (`#recipe-line`, `#recipe-active`,
+  `#profile` (local profiles are filtered to those supported by the active
+  engine; `#engine-profile-note` explains why ComfyUI-only profiles are hidden),
+  the recipe line (`#recipe-line`, `#recipe-active`,
   `#btn-recipes-tab`), `#prompt` with `#btn-enhance`, the reference dropzone,
   preset chips, the collapsible Advanced group (`#negative`, `#lora-mode`,
   `#param-<field>` inputs and notifiers) and `#btn-generate`. Paid profiles put
@@ -182,13 +197,22 @@ and [kira.md](guides/kira.md).
     `#btn-refresh-recipes`.
 - Settings modal `#settings-modal`, tabs `services`, `models`, `assistant` and
   `paid` (`data-settings-tab`; `#btn-save-settings` saves).
-  - **Services** holds the inline `#stack-toggle`, `#comfy-svc` and `#llm-svc`
-    pills, `#btn-restart-kiyora` and red `#btn-stop-kiyora` on the
-    service-status row (`#kiyora-stopped` is the full-page stopped notice), then
+  - **Services** holds the inline `#stack-toggle`, `#comfy-svc` (active local
+    engine pill, labelled ComfyUI or stable-diffusion.cpp) and `#llm-svc` pills,
+    `#btn-restart-kiyora` and red `#btn-stop-kiyora` on the service-status row
+    (`#kiyora-stopped` is the full-page stopped notice). `renderStack` and
+    `renderKiyoraStatus` follow `state.engine` and the active engine service;
+    setup repair's `#setup-repair-engine` shows active/setup/suggested engine and
+    the no-default warning, then
     the **Generation** (`#default-enhance`, `#studio-notes`), **Notifications**,
     **Workflows** (`#btn-import-workflow`) and **Policy** (rated-overlay
     consent) sections.
-  - **Models**: the **Custom models** read-only onboarding card
+  - **Models**: the local engine card `#engine-setup-card` (`#engine-suggested`,
+    `#engine-no-default-warning`, `#engine-cards` with per-engine tooltips,
+    verdicts, detected values, reasons, requirement rows and override
+    checkboxes; `#engine-probe-select`, `#engine-path`, `#btn-engine-check`,
+    `#btn-engine-use`, `#engine-probe-status`, `#engine-probe-error`,
+    `#btn-engine-refresh`), then the **Custom models** read-only onboarding card
     (`#custom-models-card`, root `#custom-models-root`, folders
     `#custom-models-folders`, warnings `#custom-models-warnings`, missing
     profiles `#custom-models-missing`, inventory `#custom-models-inventory`,
@@ -302,6 +326,9 @@ Prefer these over describing a click path in answers.
   (browser open panel/tab, visible `elements`, the open project under
   `studio`, and a smaller `models` inventory block); `data/chat/screens/` images.
 - `data/logs/errors/` error artifacts; `data/kiyora.db` SQLite (WAL).
+- Managed stable-diffusion.cpp runtime under `<data>/stable-diffusion-cpp/`;
+  API key at `KIYORA_SDCPP_API_KEY_FILE`; service log
+  `<state>/services/stable-diffusion.log`.
 
 ## Profiles
 
@@ -311,9 +338,16 @@ Image: `sdxl_fast` (SDXL Fast), `sdxl_photo` (SDXL Juggernaut),
 `wan_t2v`, `wan_i2v`,
 `wan_t2v_paid`, `wan_i2v_paid`, `wan_t2v_paid_fast`, `wan_i2v_paid_fast`,
 `vace_edit`. Utility:
-`remove_bg`, `upscale`. A profile is available when every path in its
-`requires_models` exists under `KIYORA_MODELS_DIR` (`/mnt/ai`) or an approved
-read-only source visible to the active local ComfyUI renderer. The model
+`remove_bg`, `upscale`. Profiles opt into stable-diffusion.cpp with
+`workflows/<id>/stable_diffusion_cpp.json` (mode, model slots, engine
+`requires_models`, field mapping, input, LoRA support and defaults). Without a
+sidecar a profile is ComfyUI-only except the engine-independent `remove_bg`
+utility; shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`,
+`flux3_klein`, `flux3_edit`, `wan_t2v`, `wan_i2v` and `vace_edit`.
+`sdxl_inpaint`, `upscale` and Paid profiles stay ComfyUI-only. A profile is
+available when every path in its active engine's requirements exists under
+`KIYORA_MODELS_DIR` (`/mnt/ai`) or an approved read-only source visible to the
+active local renderer. The model
 inventory is read-only: ComfyUI-reported folders are display context and never
 become write targets, and near-misses only suggest file moves or symlinks. Paid
 profiles omit `requires_models` because the remote host owns its model files. The Paid
@@ -328,7 +362,13 @@ disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
 ## Where to change what
 
 - **Add/alter a profile:** `workflows/<id>/manifest.json` + `workflow.json`;
-  no Python change. Reload with `POST /api/profiles/reload`.
+  no Python change. Add `stable_diffusion_cpp.json` for stable-diffusion.cpp
+  support. Reload with `POST /api/profiles/reload`.
+- **Change engine requirements/selection:** `app/engine_setup.py`; discovery and
+  probe safety in `app/engine_discovery.py`; runtime assets/install/preflight in
+  `app/engines/stable_diffusion_cpp_runtime.py`; native client/mapping in
+  `app/engines/stable_diffusion_cpp.py`; API/UI wiring in `app/main.py`,
+  `static/app.js` and `templates/index.html` (engine card, Services engine pill).
 - **Change presets:** `app/presets.py`; dimensions preview via
   `POST /api/profiles/{id}/resolve`.
 - **Change model inventory/onboarding:** `app/model_inventory.py`,
@@ -362,6 +402,15 @@ disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
 ## Invariants to respect
 
 - Single GPU job at a time (RTX 4060 8 GB). Never move models off `/mnt/ai`.
+- **Local engines:** default suggestion follows `app/engine_setup.py`: ComfyUI
+  when it qualifies, stable-diffusion.cpp when ComfyUI does not qualify and the
+  native engine/starter does, otherwise no default plus the explicit warning.
+  ComfyUI-only features stay on ComfyUI: node graphs, custom nodes, workflow
+  import, `sdxl_inpaint`, `upscale` and Paid/remote backends. Automatic engine
+  discovery is file-only; `POST /api/engines/probe` requires `confirmed: true`,
+  rejects cross-origin requests, is refused on non-loopback binds without
+  `KIYORA_UI_TOKEN`, and is never a Kira or MCP tool. Adopted engine trees and
+  model roots are read-only; model sources still reuse `model_sources.py`.
 - Restarting Kiyora kills in-flight jobs and marks them `interrupted`.
 - No build step and no frontend frameworks; keep JS/CSS vanilla.
 - `data/` is runtime state and is gitignored.

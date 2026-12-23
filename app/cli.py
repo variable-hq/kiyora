@@ -19,7 +19,8 @@ from typing import Any
 
 import httpx
 
-from . import config, processes, setup_guidance, stack
+from . import config, engine_setup, hardware, processes, setup_guidance, stack
+from .engines import stable_diffusion_cpp_runtime as sdcpp_runtime
 
 PID_FILE = config.STATE_DIR / "kiyora-ui.pid"
 META_FILE = config.STATE_DIR / "kiyora-ui.json"
@@ -865,6 +866,70 @@ def _cmd_restart(args: argparse.Namespace) -> int:
     return _cmd_start(args)
 
 
+def _engine_cli_report() -> dict[str, Any]:
+    try:
+        facts = hardware.probe_hardware(
+            models_root=config.MODELS_DIR,
+            staging_root=config.STATE_DIR,
+        )
+        plan = engine_setup.engine_plan(
+            facts,
+            adopted_paths=engine_setup.stored_adopted_paths(),
+            adopted_backends=engine_setup.stored_adopted_backends(),
+        )
+        sdcpp = sdcpp_runtime.run_plan(
+            facts,
+            adopted_path=engine_setup.stored_engine_path(
+                engine_setup.STABLE_DIFFUSION_CPP
+            ),
+            adopted_backend=engine_setup.stored_adopted_backends().get(
+                engine_setup.STABLE_DIFFUSION_CPP
+            ),
+        )
+    except Exception as exc:
+        return {
+            "active": engine_setup.active_engine(),
+            "error": f"{exc.__class__.__name__}: {exc}",
+        }
+    return {
+        "active": engine_setup.active_engine(),
+        "suggested": plan.get("suggested"),
+        "compatible": plan.get("compatible_engines") or [],
+        "no_default_warning": plan.get("no_default_warning"),
+        "hardware": facts,
+        "engines": {
+            engine_id: {
+                "label": evaluation.get("label"),
+                "verdict": evaluation.get("verdict"),
+                "fit_label": evaluation.get("fit_label"),
+                "qualified": evaluation.get("qualified"),
+                "selectable": evaluation.get("selectable"),
+                "selected_backend": evaluation.get("selected_backend"),
+                "starter_variant_id": evaluation.get("starter_variant_id"),
+                "reasons": evaluation.get("reasons") or [],
+                "requirements": evaluation.get("requirements"),
+                "active": engine_id == engine_setup.active_engine(),
+            }
+            for engine_id, evaluation in (plan.get("engines") or {}).items()
+        },
+        "stable_diffusion_cpp": {
+            key: sdcpp.get(key)
+            for key in (
+                "ownership",
+                "state",
+                "action",
+                "binary",
+                "backend",
+                "verified",
+                "managed",
+                "adopted",
+                "adopted_error",
+                "reasons",
+            )
+        },
+    }
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
     pid = _read_pid()
     metadata = _metadata()
@@ -878,6 +943,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         and health.get("boot_id") == metadata.get("boot_id")
     )
     owned = bool(pid and running and _pid_is_kiyora_ui(pid))
+    engines = _engine_cli_report()
     result = {
         "ui": {
             "running": owned,
@@ -886,14 +952,29 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "health": health,
         },
         "stack": asyncio.run(_stack_status()),
+        "engine": engines.get("active"),
+        "engines": engines.get("engines") or {},
+        "engine_report": engines,
     }
     if args.json:
         _print_json(result)
     else:
         ui = result["ui"]
         print(f"Kiyora: {'running' if ui['running'] else 'stopped'}  {ui['url']}")
+        print(
+            f"Active engine: {engine_setup.ENGINE_LABELS.get(engines.get('active') or '', engines.get('active'))}"
+        )
         for service in result["stack"]["services"].values():
             print(f"{service.get('label') or service['id']}: {service['state']}")
+        for engine_id, info in (engines.get("engines") or {}).items():
+            reasons = "; ".join(
+                str(reason.get("message") or reason.get("code"))
+                for reason in info.get("reasons") or []
+            )
+            suffix = f" — {reasons}" if reasons else ""
+            print(
+                f"{info.get('label') or engine_id}: {info.get('fit_label') or info.get('verdict')}{suffix}"
+            )
     return 0
 
 
@@ -928,6 +1009,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             )
         ),
         "stack": services,
+        "engine": engine_setup.active_engine(),
+        "engines": _engine_cli_report(),
         "overlays": overlay_report,
         "overlay_error": overlay_error,
     }
@@ -936,12 +1019,18 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_logs(args: argparse.Namespace) -> int:
+    selected = {
+        "sdcpp": "stable_diffusion_cpp",
+        "sd": "stable_diffusion_cpp",
+        "stable-diffusion-cpp": "stable_diffusion_cpp",
+    }.get(args.service, args.service)
     paths = {
         "ui": LOG_FILE,
         "comfy": stack.STATE_DIR / "comfyui.log",
         "llm": stack.STATE_DIR / "llm.log",
+        "stable_diffusion_cpp": stack.STATE_DIR / "stable-diffusion.log",
     }
-    path = paths[args.service]
+    path = paths[selected]
     if args.follow:
         _follow(path)
     else:
@@ -957,8 +1046,14 @@ def _cmd_free(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(result)
     else:
-        print("ComfyUI cache unload requested")
-        if result["llm_stopped"]:
+        if result.get("engine") == engine_setup.STABLE_DIFFUSION_CPP:
+            message = result.get("message") or (
+                result.get("reason") or "stable-diffusion.cpp residency requested"
+            )
+            print(f"stable-diffusion.cpp: {message}")
+        else:
+            print("ComfyUI cache unload requested")
+        if result.get("llm_stopped"):
             print("LLM stopped")
     return 0
 
@@ -1022,6 +1117,65 @@ def _print_setup_plan(
         f"{plan['hardware'].get('arch')}",
         file=target,
     )
+    engine_section = plan.get("engines")
+    if isinstance(engine_section, dict):
+        suggested = plan.get("suggested_engine") or plan.get("default_engine")
+        print(
+            "Suggested engine: "
+            + (
+                engine_setup.ENGINE_LABELS.get(str(suggested), str(suggested))
+                if suggested
+                else "none"
+            ),
+            file=target,
+        )
+        if plan.get("no_default_warning"):
+            print(f"Warning: {plan.get('no_default_warning')}", file=target)
+        print(
+            "Active engine: "
+            + engine_setup.ENGINE_LABELS.get(
+                str(plan.get("active_engine") or plan.get("engine") or ""),
+                str(plan.get("active_engine") or plan.get("engine")),
+            ),
+            file=target,
+        )
+        for engine_id, evaluation in engine_section.items():
+            if not isinstance(evaluation, dict):
+                continue
+            label = evaluation.get("label") or engine_id
+            verdict = evaluation.get("fit_label") or evaluation.get("verdict") or "Unknown"
+            markers = []
+            if engine_id == suggested:
+                markers.append("suggested")
+            if engine_id == (plan.get("active_engine") or plan.get("engine")):
+                markers.append("active")
+            suffix = f" ({', '.join(markers)})" if markers else ""
+            print(f"{label}: {verdict}{suffix}", file=target)
+            for reason in evaluation.get("reasons") or []:
+                if not isinstance(reason, dict):
+                    continue
+                message = reason.get("message") or reason.get("code")
+                details = []
+                if reason.get("detected") is not None:
+                    details.append(
+                        f"detected {setup_guidance.format_value(reason['detected'])}"
+                    )
+                if reason.get("required") is not None:
+                    details.append(
+                        f"required {setup_guidance.format_value(reason['required'])}"
+                    )
+                extra = f" ({'; '.join(details)})" if details else ""
+                print(f"  - {message}{extra}", file=target)
+            requirements = evaluation.get("requirements") or {}
+            for row in requirements.get("rows") or []:
+                if not isinstance(row, dict):
+                    continue
+                minimum = row.get("minimum") or ""
+                detected = row.get("detected")
+                line = f"  {row.get('label') or row.get('id')}: minimum {minimum}"
+                if detected is not None:
+                    line += f"; detected {detected}"
+                print(line, file=target)
     llm = plan.get("llm")
     if llm:
         action = llm.get("action")
@@ -1137,20 +1291,26 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         )
 
     async def run() -> dict[str, Any]:
+        preview_kwargs: dict[str, Any] = {
+            "variant_ids": args.variant or None,
+            "override_exceeds_specs": args.override_exceeds_specs,
+        }
+        if getattr(args, "engine", None):
+            preview_kwargs["engine"] = args.engine
+        if getattr(args, "engine_path", None):
+            preview_kwargs["engine_path"] = args.engine_path
         try:
-            plan = await coordinator.preview(
-                variant_ids=args.variant or None,
-                override_exceeds_specs=args.override_exceeds_specs,
-            )
+            plan = await coordinator.preview(**preview_kwargs)
         except SetupModelError as exc:
             blocked_codes = {"RENDERER_BLOCKED", "MODEL_BLOCKED"}
             if args.plan and exc.code == "FIT_OVERRIDE_REQUIRED":
                 # Validate the rest of the selection; this preview is not shown.
                 try:
-                    await coordinator.preview(
-                        variant_ids=args.variant or None,
-                        override_exceeds_specs=True,
-                    )
+                    checked_kwargs = {
+                        **preview_kwargs,
+                        "override_exceeds_specs": True,
+                    }
+                    await coordinator.preview(**checked_kwargs)
                 except SetupModelError as checked:
                     if checked.code not in blocked_codes:
                         raise
@@ -1189,11 +1349,16 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                 answer = input(prompt).strip()
             if answer.lower() not in {"y", "yes"}:
                 raise CLIError("Setup cancelled")
-        result = await coordinator.confirm(
-            variant_ids=args.variant or None,
-            override_exceeds_specs=args.override_exceeds_specs,
-            preview_token=plan["token"],
-        )
+        confirm_kwargs: dict[str, Any] = {
+            "variant_ids": args.variant or None,
+            "override_exceeds_specs": args.override_exceeds_specs,
+            "preview_token": plan["token"],
+        }
+        if getattr(args, "engine", None):
+            confirm_kwargs["engine"] = args.engine
+        if getattr(args, "engine_path", None):
+            confirm_kwargs["engine_path"] = args.engine_path
+        result = await coordinator.confirm(**confirm_kwargs)
         result["completed_operations"] = await _wait_for_model_operations(
             coordinator,
             result["operations"],
@@ -1438,12 +1603,27 @@ def _parser() -> argparse.ArgumentParser:
     doctor.set_defaults(handler=_cmd_doctor)
 
     logs = subcommands.add_parser("logs", help="show Kiyora service logs")
-    logs.add_argument("service", choices=("ui", "comfy", "llm"), nargs="?", default="ui")
+    logs.add_argument(
+        "service",
+        choices=(
+            "ui",
+            "comfy",
+            "llm",
+            "stable_diffusion_cpp",
+            "sdcpp",
+            "sd",
+            "stable-diffusion-cpp",
+        ),
+        nargs="?",
+        default="ui",
+    )
     logs.add_argument("-f", "--follow", action="store_true")
     logs.add_argument("-n", "--lines", type=int, default=100)
     logs.set_defaults(handler=_cmd_logs)
 
-    free = subcommands.add_parser("free", help="ask ComfyUI to unload cached models")
+    free = subcommands.add_parser(
+        "free", help="ask the active local engine to release cached models"
+    )
     free.add_argument("--llm", action="store_true")
     free.add_argument("--json", action="store_true")
     free.set_defaults(handler=_cmd_free)
@@ -1453,6 +1633,17 @@ def _parser() -> argparse.ArgumentParser:
         help="detect and install the recommended public model setup",
     )
     setup.add_argument("--variant", action="append")
+    setup.add_argument(
+        "--engine",
+        choices=engine_setup.ENGINE_IDS,
+        default=None,
+        help="select a local engine explicitly",
+    )
+    setup.add_argument(
+        "--engine-path",
+        default=None,
+        help="point to an existing adopted engine install",
+    )
     setup.add_argument("--override-exceeds-specs", action="store_true")
     setup.add_argument("--yes", action="store_true")
     setup.add_argument("--plan", action="store_true")

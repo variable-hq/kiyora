@@ -12,9 +12,11 @@ set, send it as `X-API-Token`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/health` | app + ComfyUI + LLM + stack status |
-| GET | `/api/stack` | service states, readiness, summary |
-| POST | `/api/stack` | `{"action":"start\|stop\|restart","service":"comfy\|llm","force":false}` |
+| GET | `/api/health` | app + active engine + LLM + stack status (`engine`, `engines`, `comfy`, `stable_diffusion_cpp`, `llm`) |
+| GET | `/api/engines` | both local engine evaluations, tooltips, requirements, detected hardware, discovery, runtime status and services |
+| POST | `/api/engines/probe` | confirmed `{engine, path, confirmed:true, timeout?, slow_mount_confirmed?}` probe; cross-origin rejected, and non-loopback binds require `KIYORA_UI_TOKEN`; never exposed to Kira/MCP |
+| GET | `/api/stack` | service states, active-engine readiness and summary (`comfy`, `stable_diffusion_cpp`, `llm`) |
+| POST | `/api/stack` | `{"action":"start\|stop\|restart\|free","service":"comfy\|stable_diffusion_cpp\|llm","force":false}` |
 | GET | `/api/backends` | backends; `?probe=true` to ping each |
 | GET | `/api/metrics` | aggregate stats |
 | GET | `/api/system` | live GPU utilization/VRAM/temperature and RAM/swap; `gpu_status` is `ok`, `error` or `absent` |
@@ -79,11 +81,11 @@ set, send it as `X-API-Token`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/profiles` | profiles with availability (`?mode=`, optional `?backend=`) |
+| GET | `/api/profiles` | profiles with availability, `engines`, `engine`, `supported`, `requires_comfyui` and per-engine `engine_availability`; `engine=` may select the active evaluation (`?mode=`, optional `?backend=`) |
 | POST | `/api/profiles/reload` | re-read `workflows/` and invalidate model scans |
 | GET | `/api/models/inventory` | read-only configured/reported/approved source inventory; `?full=1&cursor=` pages the complete listing |
 | GET | `/api/models/sources` | configured and UI-approved read-only sources with renderer visibility and scan state |
-| POST | `/api/models/detect` | bounded discovery of candidate folders from the active local ComfyUI and common locations |
+| POST | `/api/models/detect` | bounded discovery of candidate folders from the active local engine (ComfyUI or stable-diffusion.cpp evidence) and common locations |
 | POST | `/api/models/sources/preview` | validate a proposed path/category mapping without scanning or persisting |
 | POST | `/api/models/sources` | add a read-only source and start its complete inventory scan |
 | DELETE | `/api/models/sources/{id}` | remove a UI-managed source (configured entries cannot be removed) |
@@ -112,8 +114,8 @@ set, send it as `X-API-Token`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/settings` | public settings |
-| PUT | `/api/settings` | update |
+| GET | `/api/settings` | public settings (including engine selection, adopted paths and probe verification metadata) |
+| PUT | `/api/settings` | update; accepts `engine` (`comfyui` or `stable_diffusion_cpp`), `engine_path` and `engine_backend` |
 | DELETE | `/api/settings/{key}` | clear a secret |
 | POST | `/api/settings/test/discord` | test webhook |
 | POST | `/api/settings/test/telegram` | test bot |

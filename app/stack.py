@@ -15,7 +15,8 @@ from pathlib import Path
 
 import httpx
 
-from . import comfy_runtime, config, processes, sysmon
+from . import comfy_runtime, config, db, engine_setup, model_sources, processes, sysmon
+from .engines import stable_diffusion_cpp_runtime as sdcpp_runtime
 from .llm_runtime import LlmRuntimeError, LlmRuntimeManager
 
 STATE_DIR = config.STATE_DIR / "services"
@@ -58,7 +59,21 @@ SERVICES: dict[str, Service] = {
         log_name="llm.log",
         start_timeout=120,
     ),
+    "stable_diffusion_cpp": Service(
+        id="stable_diffusion_cpp",
+        label="stable-diffusion.cpp",
+        url=config.SDCPP_URL,
+        health_path="/sdcpp/v1/capabilities",
+        command=config.SDCPP_COMMAND,
+        working_dir=config.SDCPP_WORKDIR,
+        log_name="stable-diffusion.log",
+        start_timeout=60,
+    ),
 }
+
+
+def active_local_engine() -> str:
+    return engine_setup.active_engine()
 
 
 def managed_runtime_spec_for_host() -> comfy_runtime.ManagedRuntimeSpec:
@@ -408,8 +423,16 @@ class StackManager:
                 }
             else:
                 services[key] = status
-        any_running = any(s["state"] in {"running", "starting"} for s in services.values())
-        states = [s["state"] for s in services.values()]
+        active_keys = ["comfy", "llm"]
+        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP:
+            active_keys = ["stable_diffusion_cpp", "llm"]
+        active_services = [
+            services[key] for key in active_keys if key in services
+        ]
+        any_running = any(
+            s["state"] in {"running", "starting"} for s in active_services
+        )
+        states = [s["state"] for s in active_services]
         if all(state == "running" for state in states):
             summary = "ready"
         elif any(state == "starting" for state in states):
@@ -465,12 +488,67 @@ class StackManager:
                             )
                 except comfy_runtime.ComfyRuntimeError as exc:
                     raise StackError(str(exc)) from exc
+            if service_id == "stable_diffusion_cpp" and service.command is None:
+                managed_service = self._sdcpp_launch_service(service)
+                if managed_service is not None:
+                    return await self._start_service(service_id, managed_service)
             if not service.command:
                 raise StackError(
                     f"{service.label} start command is not configured. "
                     f"Set KIYORA_{service.id.upper()}_COMMAND or start an external service."
                 )
             return await self._start_service(service_id, service)
+
+    def _sdcpp_launch_service(self, service: Service) -> Service | None:
+        settings = db.all_settings()
+        runtime_status = sdcpp_runtime.status(settings=settings)
+        binary: Path | None = None
+        if (
+            (
+                runtime_status.get("ownership") == "managed"
+                and runtime_status.get("managed", {}).get("verified")
+            )
+            or (
+                runtime_status.get("ownership") == "adopted"
+                and runtime_status.get("binary")
+            )
+        ):
+            binary = Path(str(runtime_status["binary"]))
+        if binary is None or not binary.is_file():
+            return None
+        preflight = sdcpp_runtime.model_root_preflight(
+            [config.MODELS_DIR],
+            extra_sources=[source.path for source in model_sources.list_sources()],
+        )
+        if not preflight["ok"]:
+            detail = "; ".join(
+                issue.get("message") or issue.get("code") or "invalid model root"
+                for issue in preflight["issues"]
+            )
+            raise StackError(
+                f"stable-diffusion.cpp model root preflight failed: {detail}"
+            )
+        host, port = sdcpp_runtime.parse_endpoint(service.url)
+        if host not in {"127.0.0.1", "::1", "localhost"}:
+            raise StackError("stable-diffusion.cpp must listen on loopback only.")
+        try:
+            api_key_file = sdcpp_runtime.ensure_api_key()
+        except OSError as exc:
+            raise StackError(
+                f"Could not prepare the stable-diffusion.cpp API key file: {exc}"
+            ) from exc
+        command = sdcpp_runtime.launch_command(
+            binary,
+            preflight["launch_roots"],
+            host=host,
+            port=port,
+            api_key_file=api_key_file,
+        )
+        return dataclasses.replace(
+            service,
+            command=tuple(command),
+            working_dir=config.SDCPP_WORKDIR,
+        )
 
     async def _start_service(self, service_id: str, service: Service) -> dict:
         if not service.command:
@@ -509,9 +587,12 @@ class StackManager:
         return await self.status(service_id)
 
     async def start_all(self) -> dict:
-        # Both services start in parallel; neither blocks on readiness.
+        # Both core services start in parallel; neither blocks on readiness.
+        keys = ["comfy", "llm"]
+        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP:
+            keys.append("stable_diffusion_cpp")
         results = await asyncio.gather(
-            *(self.start(key) for key in SERVICES), return_exceptions=True
+            *(self.start(key) for key in keys), return_exceptions=True
         )
         for result in results:
             if isinstance(result, Exception):
@@ -594,12 +675,40 @@ class StackManager:
             return {**result, "managed_stopped": managed_stopped}
 
     async def stop_all(self) -> dict:
-        await asyncio.gather(*(self.stop(key) for key in SERVICES), return_exceptions=True)
+        keys = ["comfy", "llm"]
+        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP or _read_pid(
+            SERVICES["stable_diffusion_cpp"]
+        ):
+            keys.append("stable_diffusion_cpp")
+        await asyncio.gather(*(self.stop(key) for key in keys), return_exceptions=True)
         return await self.all_status()
 
     async def restart_all(self) -> dict:
         await self.stop_all()
         return await self.start_all()
+
+    async def _free_sdcpp_memory(self, *, include_llm: bool = False) -> dict:
+        from .engines.stable_diffusion_cpp import StableDiffusionCppClient
+
+        service = SERVICES["stable_diffusion_cpp"]
+        client = StableDiffusionCppClient(service.url)
+        try:
+            result = await client.free_memory()
+        finally:
+            await client.close()
+        llm_stopped = False
+        if include_llm:
+            stopped = await self.stop("llm")
+            llm_stopped = bool(stopped.get("managed_stopped"))
+        return {
+            "ok": bool(result.get("ok", True)),
+            "unloaded": bool(result.get("released")),
+            "llm_stopped": llm_stopped,
+            "engine": engine_setup.STABLE_DIFFUSION_CPP,
+            "engine_result": result,
+            "reason": result.get("reason"),
+            "message": result.get("message"),
+        }
 
     async def free_memory(self, *, include_llm: bool = False) -> dict:
         """Unload ComfyUI's cached models and empty its CUDA cache.
@@ -612,6 +721,9 @@ class StackManager:
         service = SERVICES["comfy"]
         pid = _read_pid(service)
         comfy_pid = pid if _owned(service, pid) else None
+        active_engine = active_local_engine()
+        if active_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            return await self._free_sdcpp_memory(include_llm=include_llm)
 
         before = sysmon.snapshot(ttl=0)
         free_before = await _comfy_vram_free_mb(service.url)

@@ -3,7 +3,11 @@
   "scope": {
     "query": "mode",
     "default": "local",
-    "values": ["local", "paid", "all"],
+    "values": [
+      "local",
+      "paid",
+      "all"
+    ],
     "invalid_status": 400,
     "foreign_status": 404,
     "policy_hidden_status": 404
@@ -11,7 +15,9 @@
   "job": {
     "metadata": {
       "gallery_folder": "string|null",
-      "gallery_tags": ["string"],
+      "gallery_tags": [
+        "string"
+      ],
       "gallery_trashed_at": "ISO-8601 string|null"
     },
     "legacy_defaults": {
@@ -24,7 +30,14 @@
     {
       "method": "GET",
       "path": "/api/gallery",
-      "query": ["mode", "trashed", "folder", "tag", "limit", "offset"],
+      "query": [
+        "mode",
+        "trashed",
+        "folder",
+        "tag",
+        "limit",
+        "offset"
+      ],
       "success": 200
     },
     {
@@ -32,7 +45,9 @@
       "path": "/api/gallery/{job_id}",
       "body": {
         "gallery_folder": "Folder name or null",
-        "gallery_tags": ["tag"]
+        "gallery_tags": [
+          "tag"
+        ]
       },
       "success": 200
     },
@@ -51,9 +66,13 @@
       "path": "/api/gallery/bulk",
       "body": {
         "action": "organize|trash|restore",
-        "ids": ["job-id"],
+        "ids": [
+          "job-id"
+        ],
         "gallery_folder": "optional for organize",
-        "gallery_tags": ["optional for organize"]
+        "gallery_tags": [
+          "optional for organize"
+        ]
       },
       "success": 200,
       "partial_success": 207
@@ -61,7 +80,9 @@
     {
       "method": "POST",
       "path": "/api/jobs/{job_id}/use-as-input",
-      "query": ["mode"],
+      "query": [
+        "mode"
+      ],
       "success": 200,
       "returns": "normal upload reference"
     }
@@ -103,6 +124,7 @@
           "profile": "sdxl_fast",
           "title": "Fixture Card",
           "backend": "local",
+          "engine": "comfyui",
           "mode": "local",
           "prompt": "portrait in soft light",
           "negative": "",
@@ -198,7 +220,9 @@
       "item": {
         "id": "job-id",
         "gallery_folder": "Ideas",
-        "gallery_tags": ["portrait"],
+        "gallery_tags": [
+          "portrait"
+        ],
         "gallery_trashed_at": null
       }
     },
@@ -207,7 +231,9 @@
       "action": "trash",
       "mode": "local",
       "requested": 3,
-      "updated": ["local-job"],
+      "updated": [
+        "local-job"
+      ],
       "unchanged": [],
       "failed": [
         {

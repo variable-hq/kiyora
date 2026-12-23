@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "mode": "img_gen",
+  "recipe": "sdxl-checkpoint",
+  "model_fields": {"checkpoint": "model"},
+  "requires_models": [
+    "checkpoints/sd_xl_base_1.0.safetensors",
+    "loras/sdxl_lightning_4step_lora.safetensors"
+  ],
+  "input": {"field": "init_image", "kind": "image", "required": true, "max": 1},
+  "defaults": {
+    "model": {
+      "recipe": "sdxl-checkpoint",
+      "models": {
+        "model": "checkpoints/sd_xl_base_1.0.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "discrete",
+      "sample_method": "euler",
+      "guidance": {"txt_cfg": 1.0, "img_cfg": 7.0}
+    },
+    "lora": [
+      {"path": "loras/sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
+    ],
+    "strength": 0.55,
+    "output_format": "png"
+  },
+  "params": {
+    "prompt": "prompt",
+    "negative": "negative_prompt",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg",
+    "denoise": "strength"
+  },
+  "supports_loras": true,
+  "features": ["lora", "img2img"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+}

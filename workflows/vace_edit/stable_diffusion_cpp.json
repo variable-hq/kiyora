@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "mode": "vid_gen",
+  "recipe": "wan21-vace",
+  "requires_models": [
+    "diffusion_models/wan2.1_vace_1.3B_fp16.safetensors",
+    "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "vae/wan_2.1_vae.safetensors"
+  ],
+  "input": {"field": "control_video", "kind": "video", "required": true, "max": 1},
+  "defaults": {
+    "model": {
+      "recipe": "wan21-vace",
+      "models": {
+        "diffusion_model": "diffusion_models/wan2.1_vace_1.3B_fp16.safetensors",
+        "t5xxl": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "vae": "vae/wan_2.1_vae.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "discrete",
+      "sample_method": "euler",
+      "flow_shift": 16.0,
+      "guidance": {"txt_cfg": 5.0}
+    },
+    "fps": 16,
+    "video_frames": 25,
+    "vace_strength": 1.0,
+    "output_format": "webm"
+  },
+  "params": {
+    "prompt": "prompt",
+    "negative": "negative_prompt",
+    "width": "width",
+    "height": "height",
+    "length": "video_frames",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg",
+    "strength": "vace_strength"
+  },
+  "supports_loras": true,
+  "features": ["lora", "control_frames", "vace", "flow_shift"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+}

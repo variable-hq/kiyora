@@ -20,6 +20,7 @@ from . import (
     config,
     db,
     editor_inpaint,
+    engine_setup,
     media,
     model_sources,
     naming,
@@ -32,8 +33,26 @@ from . import (
 )
 from .backends import Backend, BackendRegistry
 from .comfy import ComfyError, ComfyFreeResult, ComfyTargetedInterruptUnsupported
+from .engines.base import (
+    EngineContractError,
+    EngineError,
+    EngineUnavailable,
+)
+from .engines.stable_diffusion_cpp import (
+    StableDiffusionCppAdapter,
+    data_url_for_file,
+    decode_media_result,
+    request_for_job,
+)
+from .engines.stable_diffusion_cpp import renderer_evidence as sdcpp_renderer_evidence
 from .logging_setup import event, log, save_error_artifact
-from .workflows import Profile, ProfileRegistry, WorkflowError, build_workflow
+from .workflows import (
+    Profile,
+    ProfileRegistry,
+    WorkflowError,
+    build_workflow,
+    engine_context,
+)
 
 
 def _ms_between(start: str | None, end: str | None) -> int | None:
@@ -93,6 +112,7 @@ class JobManager:
         self._local_assistant_owners: set[str] = set()
         self._runtime_recoveries: dict[str, RuntimeRecovery] = {}
         self._runtime_recovery_tasks: dict[str, asyncio.Task[None]] = {}
+        self._last_local_engine: str | None = None
 
     def set_assistant_provider(self, provider: Any = None) -> None:
         self.assistant_provider = provider
@@ -217,7 +237,23 @@ class JobManager:
             self._set_runtime(job_id, phase="cancelled", completed=True)
             prompt_id = str(job.get("comfy_prompt_id") or "").strip()
             cancellation: dict[str, Any] | None = None
-            if prompt_id:
+            job_engine = str(job.get("engine") or "comfyui").strip().lower()
+            if prompt_id and job_engine == engine_setup.STABLE_DIFFUSION_CPP:
+                task = self._cancel_operations.get(job_id)
+                if task is None:
+                    task = asyncio.create_task(
+                        self._cancel_sdcpp_job(prompt_id),
+                        name=f"kiyora-sdcpp-cancel-{job_id}",
+                    )
+                    self._cancel_operations[job_id] = task
+                try:
+                    cancellation = await asyncio.shield(task)
+                except Exception as exc:
+                    cancellation = {
+                        "confirmed": False,
+                        "reason": str(exc)[:500],
+                    }
+            elif prompt_id:
                 try:
                     backend = self.backends.resolve(job.get("backend"))
                     cancellation = await self._ensure_cancel_operation(
@@ -265,16 +301,21 @@ class JobManager:
 
     async def _run(self, job: dict) -> None:
         job_id = job["id"]
+        engine_id = str(job.get("engine") or "comfyui").strip().lower()
+        if engine_id == engine_setup.STABLE_DIFFUSION_CPP:
+            await self._run_sdcpp(job)
+            return
         started = time.monotonic()
         started_iso = db.now_iso()
         backend: Backend | None = None
         event("job_started", job_id=job_id, profile=job["profile"],
               source=job["source"], backend=job.get("backend"),
-              mode=job.get("mode"))
+              mode=job.get("mode"), engine=engine_id)
         metrics: dict[str, Any] = {
             "profile": job["profile"],
             "source": job["source"],
             "backend": job.get("backend", "local"),
+            "engine": "comfyui",
             "loras": [item.get("id") for item in (job.get("params") or {}).get("loras", [])],
             "queue_wait_ms": _ms_between(job["created_at"], started_iso),
         }
@@ -1282,6 +1323,469 @@ class JobManager:
         await asyncio.to_thread(postprocess.remove_background, source, destination)
         return [str(destination.relative_to(config.OUTPUT_DIR))]
 
+    async def _cancel_sdcpp_job(self, engine_job_id: str) -> dict[str, Any]:
+        client = StableDiffusionCppAdapter().client()
+        try:
+            await client.cancel(engine_job_id, timeout=3.0)
+        except Exception as exc:
+            log.warning(
+                "sdcpp_cancel_failed job=%s error=%s",
+                engine_job_id,
+                exc,
+            )
+            return {
+                "confirmed": False,
+                "pending_removed": False,
+                "running_interrupted": False,
+                "verified": False,
+                "reason": str(exc)[:500],
+                "recovering": False,
+                "attempts": 0,
+            }
+        finally:
+            with contextlib.suppress(Exception):
+                await client.close()
+        return {
+            "confirmed": True,
+            "pending_removed": True,
+            "running_interrupted": True,
+            "verified": True,
+            "reason": "Cancellation accepted by stable-diffusion.cpp.",
+            "recovering": False,
+            "attempts": 0,
+        }
+
+    async def _sdcpp_evidence(self):
+        return await sdcpp_renderer_evidence(settings=db.all_settings())
+
+    async def _prepare_sdcpp_runtime(
+        self,
+        job_id: str,
+        profile: Profile,
+        runtime: JobRuntimeState,
+    ) -> None:
+        if profile.utility == "remove_bg":
+            return
+        acquired = await self._acquire_local_job(job_id)
+        if not acquired:
+            return
+        runtime.local_gpu_lease = True
+        # Switching local engines frees the previous engine's resident weights
+        # best-effort before the new engine runs.
+        if self._last_local_engine == engine_setup.COMFYUI:
+            self._set_runtime(job_id, phase="freeing_comfy")
+            try:
+                local_backends = [
+                    item for item in self.backends.backends.values()
+                    if item.is_local and item.enabled
+                ]
+                if local_backends:
+                    outcome = await local_backends[0].client().free_models(
+                        deadline_s=1.5,
+                        cancelled=lambda: self._job_cancelled(job_id),
+                    )
+                    runtime.metrics["comfy_unload"] = asdict(outcome)
+            except Exception as exc:
+                log.warning(
+                    "comfy_unload_before_sdcpp_failed job=%s error=%s",
+                    job_id,
+                    exc,
+                )
+        self._set_runtime(job_id, phase="unloading_assistant")
+        provider = self.assistant_provider
+        capabilities = getattr(provider, "capabilities", None)
+        if provider is not None and getattr(capabilities, "local_lifecycle", False):
+            if not callable(getattr(provider, "unload", None)) or not callable(
+                getattr(provider, "reload", None)
+            ):
+                raise EngineError(
+                    "Local assistant provider is missing unload/reload hooks",
+                    code="assistant_unavailable",
+                )
+            runtime.assistant_provider = provider
+            runtime.assistant_unload_attempted = True
+            runtime.assistant_runtime_suspended = True
+            unload_result = await provider.unload()
+            runtime.assistant_runtime_suspended = unload_result is not False
+            event(
+                "assistant_runtime_unloaded",
+                job_id=job_id,
+                provider=getattr(provider, "provider_id", "unknown"),
+            )
+
+    async def _write_sdcpp_outputs(
+        self,
+        job_id: str,
+        completed_job: dict[str, Any],
+    ) -> list[str]:
+        job = db.get_job(job_id) or {}
+        target_dir = media.output_dir(job_id, job.get("output_subdir"))
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="kiyora-sdcpp-") as tempdir:
+            files, metadata = await asyncio.to_thread(
+                decode_media_result,
+                completed_job,
+                Path(tempdir),
+            )
+            saved: list[str] = []
+            created: list[Path] = []
+            try:
+                for index, source_path in enumerate(files):
+                    payload = await asyncio.to_thread(source_path.read_bytes)
+                    destination = target_dir / source_path.name
+                    if destination.exists():
+                        destination = target_dir / (
+                            f"{destination.stem}_{index}{destination.suffix}"
+                        )
+                    await self._write_owned_file_async(job_id, destination, payload)
+                    created.append(destination)
+                    saved.append(str(destination.relative_to(config.OUTPUT_DIR)))
+            except Exception:
+                self._cleanup_outputs(created)
+                raise
+        if metadata:
+            current = db.get_job(job_id) or {}
+            metrics = dict(current.get("metrics") or {})
+            metrics["engine_media"] = metadata
+            db.update_job(job_id, metrics=metrics)
+        return saved
+
+    async def _run_sdcpp(self, job: dict) -> None:
+        job_id = job["id"]
+        started = time.monotonic()
+        started_iso = db.now_iso()
+        metrics: dict[str, Any] = {
+            "profile": job["profile"],
+            "source": job["source"],
+            "backend": job.get("backend", "local"),
+            "engine": engine_setup.STABLE_DIFFUSION_CPP,
+            "loras": [item.get("id") for item in (job.get("params") or {}).get("loras", [])],
+            "queue_wait_ms": _ms_between(job["created_at"], started_iso),
+        }
+        event(
+            "job_started",
+            job_id=job_id,
+            profile=job["profile"],
+            source=job["source"],
+            backend=job.get("backend"),
+            mode=job.get("mode"),
+            engine=engine_setup.STABLE_DIFFUSION_CPP,
+        )
+        runtime = JobRuntimeState()
+        backend: Backend | None = None
+        self._owned_outputs[job_id] = set()
+        adapter = StableDiffusionCppAdapter()
+        try:
+            provenance = rating_policy.job_execution_provenance(
+                job,
+                self.registry,
+                self.backends,
+                self.loras,
+            )
+            if provenance is None:
+                raise rating_policy.RatingPolicyError(
+                    "Job is unavailable under the active content policy"
+                )
+            if job.get("policy_rating") is None and job.get("policy_origin") is None:
+                db.update_job(
+                    job_id,
+                    policy_rating=provenance[0],
+                    policy_origin=provenance[1],
+                )
+                job = {**job, "policy_rating": provenance[0], "policy_origin": provenance[1]}
+            backend = self.backends.resolve(job.get("backend"))
+            if not backend.is_local:
+                raise WorkflowError(
+                    "stable-diffusion.cpp is local-only; Paid remote backends require ComfyUI."
+                )
+            evidence = await self._sdcpp_evidence()
+            with engine_context(engine_setup.STABLE_DIFFUSION_CPP), model_sources.renderer_context(evidence):
+                profile = self.registry.get(
+                    job["profile"],
+                    check_models=backend.check_models,
+                )
+            if profile.utility == "remove_bg":
+                outputs = await self._run_remove_bg(job)
+                for output in outputs:
+                    self._owned_outputs[job_id].add(
+                        (config.OUTPUT_DIR / output).resolve()
+                    )
+                if job_id in self._cancelled:
+                    return
+            elif profile.utility:
+                raise WorkflowError(f"Unsupported utility profile: {profile.utility}")
+            else:
+                await self._prepare_sdcpp_runtime(job_id, profile, runtime)
+                if self._job_cancelled(job_id):
+                    return
+                if rating_policy.job_execution_provenance(
+                    job,
+                    self.registry,
+                    self.backends,
+                    self.loras,
+                ) is None:
+                    raise rating_policy.RatingPolicyError(
+                        "Job became unavailable under the active content policy"
+                    )
+                upload_ids = list(job.get("inputs") or [])
+                if not upload_ids and job.get("input_id"):
+                    upload_ids = [job["input_id"]]
+                input_urls: list[str] = []
+                for upload_id in upload_ids:
+                    if self._job_cancelled(job_id):
+                        return
+                    upload = db.get_upload(upload_id)
+                    if not upload:
+                        raise WorkflowError("Input upload not found")
+                    source_path = Path(upload["path"])
+                    if not source_path.is_file():
+                        raise WorkflowError("Input upload file is missing")
+                    input_urls.append(
+                        await asyncio.to_thread(data_url_for_file, source_path, upload.get("mime"))
+                    )
+                    if rating_policy.job_execution_provenance(
+                        job,
+                        self.registry,
+                        self.backends,
+                        self.loras,
+                    ) is None:
+                        raise rating_policy.RatingPolicyError(
+                            "Job became unavailable under the active content policy"
+                        )
+                if self._job_cancelled(job_id):
+                    return
+                capabilities = await adapter.client().capabilities(timeout=3.0)
+                kind, payload = request_for_job(profile, job, input_urls)
+                supported_modes = capabilities.get("supported_modes") or []
+                if supported_modes and kind not in supported_modes:
+                    raise EngineContractError(
+                        f"stable-diffusion.cpp does not support the {kind} mode.",
+                        code="unsupported_mode",
+                        detail={"mode": kind, "supported_modes": supported_modes},
+                    )
+                self._set_runtime(job_id, phase="submitting", engine=adapter.id)
+                submit_started = time.monotonic()
+                submission = await adapter.client().submit(payload, kind)
+                engine_job_id = str(submission["id"])
+                submitted_iso = db.now_iso()
+                db.update_job(
+                    job_id,
+                    comfy_prompt_id=engine_job_id,
+                    submitted_at=submitted_iso,
+                )
+                metrics["submit_ms"] = int((time.monotonic() - submit_started) * 1000)
+                metrics["engine_job_id"] = engine_job_id
+                metrics["engine_kind"] = kind
+                event(
+                    "job_submitted",
+                    job_id=job_id,
+                    prompt_id=engine_job_id,
+                    backend=backend.id,
+                    tier=backend.tier,
+                    remote=False,
+                    engine=adapter.id,
+                    kind=kind,
+                )
+                if self._job_cancelled(job_id):
+                    await self._cancel_operations.setdefault(
+                        job_id,
+                        asyncio.create_task(self._cancel_sdcpp_job(engine_job_id)),
+                    )
+                    return
+                self._set_runtime(
+                    job_id,
+                    phase="queued",
+                    prompt_id=engine_job_id,
+                    engine_job_id=engine_job_id,
+                )
+
+                def on_progress(status_payload: dict[str, Any]) -> None:
+                    if self._job_cancelled(job_id):
+                        return
+                    progress = status_payload.get("progress") or {}
+                    stage = str(progress.get("stage") or status_payload.get("status") or "sampling")
+                    completed = progress.get("completed")
+                    total = progress.get("total")
+                    fields: dict[str, Any] = {"phase": stage}
+                    if isinstance(completed, int) and isinstance(total, int) and total > 0:
+                        fields["progress_value"] = completed
+                        fields["progress_max"] = total
+                        fields["completed_steps"] = completed
+                        fields["total_steps"] = total
+                    self._set_runtime(job_id, **fields)
+                    if isinstance(completed, int) and isinstance(total, int) and total > 0:
+                        current = db.get_job(job_id) or {}
+                        live_metrics = dict(current.get("metrics") or {})
+                        update: dict[str, Any] = {
+                            "progress_value": completed,
+                            "progress_max": total,
+                        }
+                        if "first_progress_ms" not in live_metrics and current.get("started_at"):
+                            live_metrics["first_progress_ms"] = _ms_between(
+                                current["started_at"], db.now_iso()
+                            )
+                            update["metrics"] = live_metrics
+                        if completed >= total and not live_metrics.get("sampling_done_at"):
+                            live_metrics["sampling_done_at"] = db.now_iso()
+                            update["metrics"] = live_metrics
+                        db.update_job(job_id, **update)
+
+                final_status = await adapter.client().wait(
+                    engine_job_id,
+                    poll_interval=0.25,
+                    on_progress=on_progress,
+                    cancelled=lambda: self._job_cancelled(job_id),
+                )
+                if job_id in self._cancelled or final_status.get("status") == "cancelled":
+                    return
+                if final_status.get("status") == "failed":
+                    error = final_status.get("error") or {}
+                    message = (
+                        error.get("message") if isinstance(error, dict) else str(error)
+                    ) or "stable-diffusion.cpp generation failed."
+                    code = (
+                        str(error.get("code")) if isinstance(error, dict) and error.get("code")
+                        else "generation_failed"
+                    )
+                    raise EngineError(
+                        str(message)[:2000],
+                        code=code,
+                        detail=final_status,
+                    )
+                if final_status.get("status") != "completed":
+                    raise EngineContractError(
+                        "stable-diffusion.cpp returned an unexpected job status.",
+                        code="job_status_invalid",
+                        detail=final_status,
+                    )
+                if not self._execution_allowed(job_id):
+                    raise rating_policy.RatingPolicyError(
+                        "Job became unavailable under the active content policy"
+                    )
+                self._set_runtime(
+                    job_id,
+                    phase="saving_outputs",
+                    prompt_id=engine_job_id,
+                    engine_job_id=engine_job_id,
+                )
+                outputs = await self._write_sdcpp_outputs(job_id, final_status)
+                media_meta = (db.get_job(job_id) or {}).get("metrics", {}).get("engine_media") or {}
+                if isinstance(media_meta.get("server_duration_ms"), int):
+                    metrics["server_duration_ms"] = media_meta["server_duration_ms"]
+            if self._job_cancelled(job_id):
+                return
+            if not outputs:
+                raise EngineError(
+                    "stable-diffusion.cpp finished but produced no output files.",
+                    code="result_empty",
+                )
+            finished_iso = db.now_iso()
+            metrics.update({
+                "total_ms": int((time.monotonic() - started) * 1000),
+                "run_ms": _ms_between(started_iso, finished_iso),
+                "outputs": len(outputs),
+            })
+            metrics = self._merge_metrics(job_id, metrics, runtime.metrics)
+            db.update_job(
+                job_id,
+                status="succeeded",
+                outputs=outputs,
+                completed_at=finished_iso,
+                metrics=metrics,
+                queue_position=0,
+            )
+            self._set_runtime(job_id, phase="complete", completed=True)
+            self._last_local_engine = engine_setup.STABLE_DIFFUSION_CPP
+            event("job_succeeded", job_id=job_id, **metrics)
+            final_job = db.get_job(job_id)
+            if final_job:
+                final_job["duration_label"] = f"{(metrics['total_ms'] / 1000):.1f}s"
+                await notifiers.deliver(final_job, db.all_settings())
+                await webhooks.deliver(final_job, "succeeded")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            terminal = db.get_job(job_id)
+            if terminal is not None and terminal.get("status") in {"cancelled", "succeeded"}:
+                return
+            finished_iso = db.now_iso()
+            tb = traceback.format_exc()
+            error_type = exc.__class__.__name__
+            error_message = str(exc)[:2000] or error_type
+            if isinstance(exc, (EngineUnavailable, EngineError, EngineContractError)):
+                error_type = exc.__class__.__name__
+            if isinstance(exc, httpx.ConnectError):
+                error_message = (
+                    f"stable-diffusion.cpp is not reachable at {config.SDCPP_URL}. "
+                    "Start it or check KIYORA_SDCPP_URL and retry."
+                )
+                error_type = "EngineUnavailable"
+            metrics.update({
+                "total_ms": int((time.monotonic() - started) * 1000),
+                "run_ms": _ms_between(started_iso, finished_iso),
+            })
+            metrics = self._merge_metrics(job_id, metrics, runtime.metrics)
+            save_error_artifact(
+                job_id,
+                f"job: {job_id}\nprofile: {job['profile']}\nengine: stable_diffusion_cpp\n"
+                f"time: {finished_iso}\n\n{error_message}\n\n{tb}",
+            )
+            db.update_job(
+                job_id,
+                status="failed",
+                error=error_message,
+                error_type=error_type,
+                completed_at=finished_iso,
+                metrics=metrics,
+                queue_position=0,
+            )
+            event(
+                "job_failed",
+                job_id=job_id,
+                error_type=error_type,
+                error=error_message,
+                backend=backend.id if backend else job.get("backend"),
+                mode=job.get("mode"),
+                engine=engine_setup.STABLE_DIFFUSION_CPP,
+            )
+            self._set_runtime(job_id, phase="failed", completed=True)
+            log.exception("job_failed job=%s", job_id)
+            final_job = db.get_job(job_id)
+            if final_job:
+                final_job["duration_label"] = f"{(metrics.get('total_ms', 0) / 1000):.1f}s"
+                final_job["error"] = error_message
+                if not isinstance(exc, rating_policy.RatingPolicyError):
+                    await notifiers.deliver(final_job, db.all_settings())
+                    await webhooks.deliver(final_job, "failed")
+        finally:
+            current = db.get_job(job_id)
+            if current is not None and current.get("status") in {"cancelled", "failed"}:
+                cleanup_error = self._cleanup_outputs(
+                    list(self._owned_outputs.get(job_id, ()))
+                )
+                self._clear_preview_reference(job_id)
+            else:
+                cleanup_error = None
+            await self._wait_cancel_operation(job_id)
+            recovery_error = await self._recover_runtime(job_id, runtime)
+            if runtime.local_gpu_lease:
+                await self._release_local_job(job_id)
+            current = db.get_job(job_id)
+            if current is not None and (
+                runtime.metrics or recovery_error or cleanup_error
+            ):
+                current_metrics = dict(current.get("metrics") or {})
+                current_metrics.update(runtime.metrics)
+                if recovery_error:
+                    current_metrics["runtime_recovery_error"] = recovery_error
+                if cleanup_error:
+                    current_metrics["output_cleanup_error"] = str(cleanup_error)
+                db.update_job(job_id, metrics=current_metrics)
+            self._owned_outputs.pop(job_id, None)
+            self._cancelled.discard(job_id)
+            self._cancel_operations.pop(job_id, None)
+
     async def _monitor(
         self, job_id: str, client_id: str, prompt_id: str, backend: Backend
     ) -> tuple[dict, dict[str, float]]:
@@ -1940,6 +2444,7 @@ def snapshot(
         "profile": job["profile"],
         "title": job.get("title") or None,
         "backend": job.get("backend", "local"),
+        "engine": job.get("engine") or "comfyui",
         "mode": job.get("mode") or "local",
         "prompt": job["prompt"],
         "negative": job.get("negative", ""),

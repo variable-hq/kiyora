@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "mode": "vid_gen",
+  "recipe": "wan22-ti2v-5b",
+  "requires_models": [
+    "diffusion_models/Wan2.2-TI2V-5B-Q8_0.gguf",
+    "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "vae/wan2.2_vae.safetensors"
+  ],
+  "input": {"field": "init_image", "kind": "image", "required": true, "max": 1},
+  "defaults": {
+    "model": {
+      "recipe": "wan22-ti2v-5b",
+      "models": {
+        "diffusion_model": "diffusion_models/Wan2.2-TI2V-5B-Q8_0.gguf",
+        "t5xxl": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "vae": "vae/wan2.2_vae.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "discrete",
+      "sample_method": "euler",
+      "flow_shift": 5.0,
+      "guidance": {"txt_cfg": 5.0}
+    },
+    "fps": 16,
+    "video_frames": 25,
+    "output_format": "webm"
+  },
+  "params": {
+    "prompt": "prompt",
+    "negative": "negative_prompt",
+    "width": "width",
+    "height": "height",
+    "length": "video_frames",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg"
+  },
+  "supports_loras": true,
+  "features": ["lora", "init_image", "flow_shift"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+}

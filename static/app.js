@@ -27,6 +27,15 @@ const state = {
     previewVersion: 0,
     previewPending: 0,
   },
+  engines: {
+    data: null,
+    loading: false,
+    error: "",
+    checkedPath: "",
+    checkedEngine: "",
+    probeResult: null,
+    busy: false,
+  },
   customModels: {
     inventory: null,
     error: "",
@@ -110,6 +119,7 @@ const state = {
   fields: [],
   token: "",
   stack: null,
+  engine: "comfyui",
   services: {},
   resources: null,
   chat: {
@@ -982,12 +992,14 @@ function setupRepairServiceForAction(actionId) {
   );
   if (action?.service) return action.service;
   if (actionId === "start_comfy") return "comfy";
+  if (actionId === "start_stable_diffusion_cpp") return "stable_diffusion_cpp";
   if (actionId === "start_llm" || actionId === "llm_setup") return "llm";
   return null;
 }
 
 function setupRepairServiceLabel(service) {
-  if (service === "comfy") return "ComfyUI";
+  if (service === "comfy") return activeEngineName();
+  if (service === "stable_diffusion_cpp") return "stable-diffusion.cpp";
   if (service === "llm") return "LLM";
   return service || "Service";
 }
@@ -995,6 +1007,7 @@ function setupRepairServiceLabel(service) {
 function setupRepairServiceForActionDefinition(action) {
   if (action?.service) return action.service;
   if (action?.id === "start_comfy") return "comfy";
+  if (action?.id === "start_stable_diffusion_cpp") return "stable_diffusion_cpp";
   if (action?.id === "start_llm" || action?.id === "llm_setup") return "llm";
   return null;
 }
@@ -1102,6 +1115,28 @@ function renderSetupRepairModal(plan, result = state.setupRepair.result) {
     : waiting
       ? "Repair started — waiting for services to become ready…"
       : (displayPlan.summary || "");
+  const engineLine = $("#setup-repair-engine");
+  if (engineLine) {
+    const engines = displayPlan.engines || {};
+    const active = displayPlan.active_engine || displayPlan.engine || "";
+    const selected = displayPlan.selected_engine || "";
+    const suggested = displayPlan.suggested_engine || "";
+    const engineLabel = (id) => (
+      (engines[id] || {}).label
+      || (id === "stable_diffusion_cpp" ? "stable-diffusion.cpp" : "ComfyUI")
+    );
+    const parts = [];
+    if (active) parts.push(`Active engine: ${engineLabel(active)}`);
+    if (selected && selected !== active) {
+      parts.push(`Setup engine: ${engineLabel(selected)}`);
+    }
+    if (suggested && suggested !== selected) {
+      parts.push(`Suggested engine: ${engineLabel(suggested)}`);
+    }
+    const warning = displayPlan.no_default_warning || "";
+    engineLine.textContent = parts.join(" · ") + (warning ? ` ${warning}` : "");
+    engineLine.classList.toggle("warn", Boolean(warning));
+  }
   const issueBox = $("#setup-repair-issues");
   issueBox.replaceChildren();
   const issues = !refreshError && Array.isArray(displayPlan.issues)
@@ -1955,6 +1990,302 @@ async function createModelOperation(operation, action, options = {}) {
       }
     }
     modelError(error.message);
+  }
+}
+
+/* ---------- Local engines ---------- */
+
+function engineInfo(engineId) {
+  const engines = state.engines.data?.engines || {};
+  return engines[engineId] || {};
+}
+
+function engineChoiceLabel(engineId) {
+  return engineInfo(engineId).label || (engineId === "stable_diffusion_cpp"
+    ? "stable-diffusion.cpp"
+    : "ComfyUI");
+}
+
+function renderEngines() {
+  const box = $("#engine-cards");
+  if (!box) return;
+  const data = state.engines.data;
+  const warning = $("#engine-no-default-warning");
+  const suggestedEl = $("#engine-suggested");
+  const err = state.engines.error || "";
+  if (suggestedEl) {
+    if (data) {
+      const suggested = data.suggested || data.default_engine;
+      const active = data.active_engine || data.engine || "";
+      const parts = [];
+      parts.push(
+        suggested
+          ? `Suggested engine: ${engineChoiceLabel(suggested)}`
+          : "Suggested engine: none",
+      );
+      if (active) parts.push(`Active engine: ${engineChoiceLabel(active)}`);
+      suggestedEl.textContent = state.engines.loading
+        ? "Checking local engines…"
+        : parts.join(" · ");
+    } else {
+      suggestedEl.textContent = state.engines.loading
+        ? "Checking local engines…"
+        : err;
+    }
+  }
+  if (warning) {
+    const text = data?.no_default_warning || data?.warning || "";
+    warning.textContent = text;
+    warning.classList.toggle("hidden", !text);
+  }
+  box.replaceChildren();
+  if (!data) {
+    if (state.engines.loading) {
+      box.appendChild(customModelsEl("p", "tiny muted", "Checking engines…"));
+    }
+    return;
+  }
+  const entries = Object.entries(data.engines || {});
+  for (const [engineId, info] of entries) {
+    const card = customModelsEl("div", "engine-card");
+    card.id = `engine-card-${engineId}`;
+    card.dataset.engine = engineId;
+    const head = customModelsEl("div", "engine-card-head");
+    const nameWrap = customModelsEl("label", "engine-card-name");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "engine-choice";
+    radio.value = engineId;
+    radio.checked = info.active === true || info.id === (state.engines.data?.active_engine || "");
+    radio.disabled = info.selectable === false || state.engines.busy;
+    radio.setAttribute("aria-label", `Use ${info.label || engineId}`);
+    radio.addEventListener("change", () => selectEngine(engineId));
+    nameWrap.append(radio, customModelsEl("strong", "", info.label || engineId));
+    head.appendChild(nameWrap);
+    const badge = customModelsEl(
+      "span",
+      "engine-badge verdict-" + String(info.verdict || "unknown"),
+      info.fit_label || info.verdict || "Unknown",
+    );
+    head.appendChild(badge);
+    const tooltipId = `engine-tooltip-${engineId}`;
+    const tooltipWrap = customModelsEl("span", "engine-tooltip-wrap");
+    const infoButton = customModelsEl("button", "engine-info", "i");
+    infoButton.type = "button";
+    infoButton.setAttribute("aria-label", `About ${info.label || engineId}`);
+    infoButton.setAttribute("aria-describedby", tooltipId);
+    const tooltip = customModelsEl(
+      "span",
+      "engine-tooltip",
+      info.tooltip || "",
+    );
+    tooltip.id = tooltipId;
+    tooltip.setAttribute("role", "tooltip");
+    tooltipWrap.append(infoButton, tooltip);
+    head.appendChild(tooltipWrap);
+    card.appendChild(head);
+    const detected = info.detected || {};
+    const detectedParts = [];
+    if (detected.os) detectedParts.push(`${detected.os}${detected.os_version ? " " + detected.os_version : ""} / ${detected.arch || "unknown"}`);
+    if (detected.unified_memory_total_mib) {
+      detectedParts.push(`${detected.unified_memory_total_mib} MiB unified`);
+    } else if (detected.ram_total_mib) {
+      detectedParts.push(`${detected.ram_total_mib} MiB RAM`);
+    }
+    if (detected.runtime) detectedParts.push(detected.runtime);
+    if (detectedParts.length) {
+      card.appendChild(customModelsEl("p", "tiny muted", "Detected: " + detectedParts.join(" · ")));
+    }
+    const reasons = (info.reasons || []).filter((reason) => reason && (reason.message || reason.code));
+    if (reasons.length) {
+      const list = customModelsEl("ul", "engine-reasons");
+      for (const reason of reasons) {
+        const item = customModelsEl("li", "tiny", reason.message || reason.code);
+        list.appendChild(item);
+      }
+      card.appendChild(list);
+    }
+    const requirements = info.requirements?.rows || [];
+    if (requirements.length) {
+      const table = customModelsEl("dl", "engine-requirements");
+      for (const row of requirements) {
+        const term = customModelsEl("dt", "micro", row.label || row.id || "");
+        const detail = customModelsEl("dd", "tiny");
+        const bits = [`minimum ${row.minimum || "unknown"}`];
+        if (row.comfortable) bits.push(`comfortable ${row.comfortable}`);
+        if (row.detected !== undefined && row.detected !== null) {
+          bits.push(`detected ${row.detected}`);
+        }
+        detail.textContent = bits.join(" · ");
+        table.append(term, detail);
+      }
+      card.appendChild(table);
+    }
+    if (info.requires_override) {
+      const overrideWrap = customModelsEl("label", "check engine-override");
+      const override = document.createElement("input");
+      override.type = "checkbox";
+      override.id = `engine-override-${engineId}`;
+      const overrideText = customModelsEl(
+        "span",
+        "",
+        info.override_acknowledgment
+          || "I understand this selection exceeds or could not be verified against detected specs",
+      );
+      overrideWrap.append(override, overrideText);
+      card.appendChild(overrideWrap);
+    }
+    const actions = customModelsEl("div", "row wrap custom-models-actions");
+    const useButton = customModelsEl(
+      "button",
+      "primary small",
+      info.active ? "Active" : `Use ${info.label || engineId}`,
+    );
+    useButton.type = "button";
+    useButton.id = `engine-select-${engineId}`;
+    useButton.disabled = info.selectable === false || state.engines.busy || info.active === true;
+    useButton.addEventListener("click", () => selectEngine(engineId));
+    actions.appendChild(useButton);
+    card.appendChild(actions);
+    box.appendChild(card);
+  }
+}
+
+async function loadEngines() {
+  state.engines.loading = true;
+  state.engines.error = "";
+  renderEngines();
+  try {
+    state.engines.data = await api("/api/engines");
+  } catch (error) {
+    state.engines.error = error.message || "Could not load local engines.";
+  } finally {
+    state.engines.loading = false;
+    renderEngines();
+  }
+  return state.engines.data;
+}
+
+async function selectEngine(engineId) {
+  const info = engineInfo(engineId);
+  if (!info || info.selectable === false) return;
+  if (info.requires_override) {
+    const checkbox = $(`#engine-override-${engineId}`);
+    if (!checkbox?.checked) {
+      toast("Review the requirements and tick the acknowledgment first.", "warn");
+      renderEngines();
+      return;
+    }
+  }
+  state.engines.busy = true;
+  renderEngines();
+  try {
+    await api("/api/settings", {
+      method: "PUT",
+      json: { engine: engineId },
+    });
+    state.engines.busy = false;
+    await loadEngines();
+    await loadProfiles();
+    await checkHealth();
+    toast(`${engineChoiceLabel(engineId)} selected.`, "ok");
+  } catch (error) {
+    state.engines.busy = false;
+    state.engines.error = error.message;
+    renderEngines();
+  }
+}
+
+async function probeEnginePath() {
+  const statusEl = $("#engine-probe-status");
+  const errorEl = $("#engine-probe-error");
+  const useButton = $("#btn-engine-use");
+  const engineId = $("#engine-probe-select")?.value || "stable_diffusion_cpp";
+  const path = ($("#engine-path")?.value || "").trim();
+  if (statusEl) statusEl.textContent = "";
+  if (errorEl) {
+    errorEl.textContent = "";
+    errorEl.classList.add("hidden");
+  }
+  state.engines.probeResult = null;
+  state.engines.checkedPath = "";
+  state.engines.checkedEngine = "";
+  if (useButton) useButton.classList.add("hidden");
+  if (!path) {
+    if (errorEl) {
+      errorEl.textContent = "Enter a binary or install directory path first.";
+      errorEl.classList.remove("hidden");
+    }
+    return;
+  }
+  state.engines.busy = true;
+  renderEngines();
+  try {
+    const result = await api("/api/engines/probe", {
+      method: "POST",
+      json: { engine: engineId, path, confirmed: true },
+    });
+    state.engines.probeResult = result;
+    state.engines.checkedPath = path;
+    state.engines.checkedEngine = engineId;
+    if (statusEl) {
+      const parts = [
+        result.ok ? "Probe passed" : "Probe needs review",
+        result.version ? `version ${result.version}` : "",
+        result.backend ? `backend ${result.backend}` : "",
+        result.contract_compatible === false ? "contract incompatible" : "",
+      ].filter(Boolean);
+      statusEl.textContent = parts.join(" · ");
+    }
+    if (useButton) useButton.classList.remove("hidden");
+    const errors = Array.isArray(result.errors) ? result.errors : [];
+    if (errors.length && errorEl) {
+      errorEl.textContent = errors.map((item) => item.message || item.code).join("; ");
+      errorEl.classList.remove("hidden");
+    }
+  } catch (error) {
+    state.engines.error = "";
+    if (errorEl) {
+      errorEl.textContent = error.message || "The engine probe failed.";
+      errorEl.classList.remove("hidden");
+    }
+  } finally {
+    state.engines.busy = false;
+    renderEngines();
+  }
+}
+
+async function useCheckedEnginePath() {
+  const engineId = state.engines.checkedEngine;
+  const path = state.engines.checkedPath;
+  if (!engineId || !path) return;
+  state.engines.busy = true;
+  renderEngines();
+  try {
+    const result = state.engines.probeResult || {};
+    await api("/api/settings", {
+      method: "PUT",
+      json: {
+        engine: engineId,
+        engine_path: path,
+        ...(result.backend ? { engine_backend: result.backend } : {}),
+      },
+    });
+    const useButton = $("#btn-engine-use");
+    if (useButton) useButton.classList.add("hidden");
+    state.engines.busy = false;
+    await loadEngines();
+    await loadProfiles();
+    await checkHealth();
+    toast(`${engineChoiceLabel(engineId)} will use the checked path.`, "ok");
+  } catch (error) {
+    state.engines.busy = false;
+    const errorEl = $("#engine-probe-error");
+    if (errorEl) {
+      errorEl.textContent = error.message;
+      errorEl.classList.remove("hidden");
+    }
+    renderEngines();
   }
 }
 
@@ -3554,6 +3885,30 @@ function profileDraftSignature(profile) {
   return JSON.stringify(rest);
 }
 
+function profileSupportsEngine(profile, engineId) {
+  if (!profile) return false;
+  if (profile.supported === true || profile.supported === false) {
+    return profile.supported !== false;
+  }
+  if (Array.isArray(profile.engines)) return profile.engines.includes(engineId);
+  return true;
+}
+
+function renderEngineProfileNote() {
+  const note = $("#engine-profile-note");
+  if (!note) return;
+  const hidden = state.hiddenEngineProfiles || [];
+  if (!hidden.length || activeEngineId() !== "stable_diffusion_cpp") {
+    note.textContent = "";
+    note.classList.add("hidden");
+    return;
+  }
+  const names = hidden.slice(0, 4).map((profile) => profile.name || profile.id);
+  const more = hidden.length > names.length ? ` and ${hidden.length - names.length} more` : "";
+  note.textContent = `${names.join(", ")}${more} require${hidden.length === 1 ? "s" : ""} ComfyUI. Switch Local engine in Settings → Models to use ${hidden.length === 1 ? "it" : "them"}.`;
+  note.classList.remove("hidden");
+}
+
 async function loadProfiles() {
   // Fetch both scopes so the unified profile picker can show local models
   // first and the paid sections beneath them.
@@ -3561,8 +3916,15 @@ async function loadProfiles() {
     api("/api/profiles?mode=local"),
     api("/api/profiles?mode=paid"),
   ]);
+  const localEngine = local.engine || state.engine || "comfyui";
+  state.engine = localEngine;
+  const localProfiles = local.profiles || [];
+  const hiddenLocal = localProfiles.filter(
+    (profile) => !profileSupportsEngine(profile, localEngine),
+  );
+  state.hiddenEngineProfiles = hiddenLocal;
   state.profileCache = {
-    local: local.profiles || [],
+    local: localProfiles.filter((profile) => profileSupportsEngine(profile, localEngine)),
     paid: paid.profiles || [],
   };
   const merged = new Map();
@@ -3580,10 +3942,13 @@ async function loadProfiles() {
   $("#btn-generate").disabled = false;
   if (!state.profiles.length) {
     const opt = document.createElement("option");
-    opt.textContent = "No profiles found";
+    opt.textContent = hiddenLocal.length
+      ? "No profiles for this engine"
+      : "No profiles found";
     select.appendChild(opt);
     $("#btn-generate").disabled = true;
     renderProfileFields();
+    renderEngineProfileNote();
     populateTelegramProfiles();
     return;
   }
@@ -3628,6 +3993,7 @@ async function loadProfiles() {
   } else {
     renderProfileFields();
   }
+  renderEngineProfileNote();
   populateTelegramProfiles();
 }
 
@@ -3655,7 +4021,13 @@ function renderProfileWarnings(profile) {
     ? profile.missing_models.filter(Boolean)
     : [];
   const warnings = [];
-  if (!profile.available && !missingModels.length) warnings.push("Missing models: ");
+  if (profile.supported === false && profile.requires_comfyui) {
+    warnings.push(
+      "This profile requires ComfyUI. Switch Local engine in Settings → Models.",
+    );
+  } else if (!profile.available && !missingModels.length) {
+    warnings.push("Missing models: ");
+  }
   if (profile.requires_input && !state.uploads.length) {
     warnings.push(
       Number(profile.max_inputs) > 1
@@ -3669,7 +4041,8 @@ function renderProfileWarnings(profile) {
     );
   }
   if (!warningsEl) return;
-  if (missingModels.length) {
+  renderEngineProfileNote();
+  if (missingModels.length && profile.supported !== false) {
     renderMissingModelWarning(warningsEl, profile, missingModels, warnings);
   } else {
     warningsEl.textContent = warnings.join(" ");
@@ -6107,10 +6480,15 @@ async function checkHealth() {
     state.kiyoraOffline = 0;
     if (!state.kiyoraStopping) hideKiyoraStopped();
     state.stack = data.stack || null;
+    state.engine = data.engine || state.engine || "comfyui";
     state.queue = data.queue || {};
     state.queueModes = data.queue_modes || {};
-    state.services = { comfy: data.comfy || {}, llm: data.llm || {} };
-    renderService("comfy", state.services.comfy);
+    state.services = {
+      comfy: data.comfy || {},
+      stable_diffusion_cpp: data.stable_diffusion_cpp || {},
+      llm: data.llm || {},
+    };
+    renderService("comfy", activeEngineService());
     renderService("llm", state.services.llm);
   } catch (error) {
     healthy = false;
@@ -6131,9 +6509,10 @@ async function checkHealth() {
     state.queueModes = {};
     state.services = {
       comfy: { state: "error", detail: error.message },
+      stable_diffusion_cpp: { state: "error", detail: error.message },
       llm: { state: "error", detail: error.message },
     };
-    renderService("comfy", state.services.comfy);
+    renderService("comfy", activeEngineService());
     renderService("llm", state.services.llm);
   }
   renderStack();
@@ -6152,12 +6531,35 @@ function serviceState(info) {
   return info && info.ok ? "running" : "stopped";
 }
 
+function activeEngineId() {
+  return state.engine === "stable_diffusion_cpp" ? "stable_diffusion_cpp" : "comfyui";
+}
+
+function activeEngineKey() {
+  return activeEngineId() === "stable_diffusion_cpp" ? "stable_diffusion_cpp" : "comfy";
+}
+
+function activeEngineName() {
+  if (activeEngineId() === "stable_diffusion_cpp") return "stable-diffusion.cpp";
+  return "ComfyUI";
+}
+
+function activeEngineService() {
+  return (state.services && state.services[activeEngineKey()]) || {};
+}
+
+function serviceLabel(name) {
+  if (name === "llm") return "LLM";
+  if (name === "stable_diffusion_cpp") return "stable-diffusion.cpp";
+  return activeEngineName();
+}
+
 function renderService(name, info) {
   const button = $("#" + name + "-svc");
   const label = $("#" + name + "-label");
   if (!button || !label) return;
   const st = serviceState(info);
-  const base = name === "comfy" ? "ComfyUI" : "LLM";
+  const base = name === "comfy" ? activeEngineName() : serviceLabel(name);
   button.classList.toggle("on", st === "running");
   button.classList.toggle("starting", st === "starting");
   button.classList.toggle("error", st === "error");
@@ -6173,9 +6575,9 @@ function renderKiyoraStatus() {
   for (const className of ["ready", "starting", "partial", "offline", "error", "generating"]) {
     pill.classList.remove(className);
   }
-  const comfy = serviceState(state.services && state.services.comfy);
+  const engineState = serviceState(activeEngineService());
   const llm = serviceState(state.services && state.services.llm);
-  const states = [comfy, llm];
+  const states = [engineState, llm];
   const queued = Number((state.queue && state.queue.queued) || 0);
   const running = Number((state.queue && state.queue.running) || 0);
   const active = Math.max(
@@ -6327,9 +6729,10 @@ function renderStack() {
   const toggle = $("#stack-toggle");
   const label = $("#stack-label");
   if (!toggle) return;
-  const comfy = serviceState(state.services && state.services.comfy);
+  const engineName = activeEngineName();
+  const engineState = serviceState(activeEngineService());
   const llm = serviceState(state.services && state.services.llm);
-  const states = [comfy, llm];
+  const states = [engineState, llm];
   const anyOn = states.some((s) => s === "running" || s === "starting");
   const anyStarting = states.some((s) => s === "starting");
   const ready = states.every((s) => s === "running");
@@ -6344,12 +6747,13 @@ function renderStack() {
         ? "Partially on"
         : "Stack off";
   toggle.title =
-    `ComfyUI: ${comfy} · LLM: ${llm}` +
+    `${engineName}: ${engineState} · LLM: ${llm}` +
     (anyOn ? " · click to stop both" : " · click to start both");
   const detail = $("#settings-service-status");
-  if (detail) detail.textContent = `ComfyUI: ${comfy} · LLM: ${llm}`;
+  if (detail) detail.textContent = `${engineName}: ${engineState} · LLM: ${llm}`;
   const freeBtn = $("#btn-free-memory");
-  if (freeBtn) freeBtn.disabled = comfy !== "running";
+  if (freeBtn) freeBtn.disabled = engineState !== "running";
+  renderService("comfy", activeEngineService());
   renderKiyoraStatus();
 }
 
@@ -6365,16 +6769,16 @@ async function pollStack(action, serviceName = null) {
     if (serviceName) {
       const svc = serviceState(state.services && state.services[serviceName]);
       if (action === "start" && svc === "running") {
-        toast((serviceName === "comfy" ? "ComfyUI" : "LLM") + " is ready.", "ok");
+        toast(serviceLabel(serviceName) + " is ready.", "ok");
         return;
       }
       if (action === "stop" && svc === "stopped") {
-        toast((serviceName === "comfy" ? "ComfyUI" : "LLM") + " stopped.", "ok");
+        toast(serviceLabel(serviceName) + " stopped.", "ok");
         return;
       }
     } else {
       if (action === "start" && stack.ready) {
-        toast("Stack ready — ComfyUI and the LLM are up.", "ok");
+        toast(`Stack ready — ${activeEngineName()} and the LLM are up.`, "ok");
         return;
       }
       if (action === "stop" && !stack.on) {
@@ -6413,7 +6817,11 @@ async function toggleStack() {
   $("#stack-label").textContent = action === "start" ? "Starting…" : "Stopping…";
   try {
     await stackRequest({ action });
-    toast(action === "start" ? "Starting ComfyUI and the LLM in parallel…" : "Stopping services…");
+    toast(
+      action === "start"
+        ? `Starting ${activeEngineName()} and the LLM in parallel…`
+        : "Stopping services…",
+    );
     await pollStack(action);
   } catch (error) {
     if (error.message !== "cancelled") {
@@ -6431,7 +6839,7 @@ async function toggleService(name) {
   const action = running ? "stop" : "start";
   try {
     await stackRequest({ action, service: name });
-    toast((name === "comfy" ? "ComfyUI" : "LLM") + ": " + action + "ing…");
+    toast(serviceLabel(name) + ": " + action + "ing…");
     await pollStack(action, name);
   } catch (error) {
     if (error.message !== "cancelled") {
@@ -6453,6 +6861,14 @@ async function freeMemory() {
       toast("Queued — ComfyUI unloads cached models when its current queue drains.", "ok");
       return;
     }
+    if (result.engine === "stable_diffusion_cpp") {
+      toast(
+        result.message || result.reason
+          || "stable-diffusion.cpp has no free endpoint; owned servers use TTL or restart.",
+        result.ok ? "ok" : "warn",
+      );
+      return;
+    }
     const bits = [];
     const vram = Number(result.vram_freed_mb);
     const ram = Number(result.ram_freed_mb);
@@ -6469,7 +6885,7 @@ async function freeMemory() {
   } finally {
     if (button) {
       button.textContent = label || "Free memory";
-      button.disabled = serviceState(state.services && state.services.comfy) !== "running";
+      button.disabled = serviceState(activeEngineService()) !== "running";
     }
     await checkHealth();
   }
@@ -8222,6 +8638,7 @@ function setSettingsTab(name, { focus = false, scrollTo = null } = {}) {
   }
   if (target === "models") {
     loadModels();
+    loadEngines();
     refreshCustomModels({ profiles: true });
   }
   if (target === "paid") {
@@ -9609,12 +10026,13 @@ function chatContextSuggestions() {
   const failure = jobItems.find((item) => item.kind === "job_failed");
   const rerun = jobItems.find((item) => item.kind === "rerun_streak");
   if (failure) suggestions.push(failure);
-  const comfy = state.services && state.services.comfy;
+  const engineName = activeEngineName();
+  const engine = activeEngineService();
   const llm = state.services && state.services.llm;
-  if (comfy && serviceState(comfy) !== "running") {
+  if (engine && serviceState(engine) !== "running") {
     suggestions.push({
-      label: "Fix ComfyUI",
-      q: "ComfyUI is not ready. Check the stack and tell me how to start or repair it.",
+      label: "Fix " + engineName,
+      q: `${engineName} is not ready. Check the stack and tell me how to start or repair it.`,
     });
   }
   if (llm && serviceState(llm) !== "running") {
@@ -10795,7 +11213,7 @@ function bind() {
   $("#btn-free-memory").addEventListener("click", freeMemory);
   $("#btn-restart-kiyora").addEventListener("click", restartKiyora);
   $("#btn-stop-kiyora").addEventListener("click", stopKiyora);
-  $("#comfy-svc").addEventListener("click", () => toggleService("comfy"));
+  $("#comfy-svc").addEventListener("click", () => toggleService(activeEngineKey()));
   $("#llm-svc").addEventListener("click", () => toggleService("llm"));
   $("#profile").addEventListener("change", async () => {
     localStorage.setItem(PROFILE_STORAGE, $("#profile").value);
@@ -10946,6 +11364,9 @@ function bind() {
     "click",
     () => refreshCustomModels({ profiles: true, rescan: true }),
   );
+  $("#btn-engine-refresh")?.addEventListener("click", loadEngines);
+  $("#btn-engine-check")?.addEventListener("click", probeEnginePath);
+  $("#btn-engine-use")?.addEventListener("click", useCheckedEnginePath);
   $("#btn-models-detect").addEventListener("click", detectModelSources);
   $("#btn-models-source-manual").addEventListener(
     "click",

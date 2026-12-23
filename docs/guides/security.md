@@ -16,6 +16,13 @@ How Kiyora is meant to be exposed, and the content rating policy.
   `KIYORA_WEBHOOK_SECRET`).
 - `/api/intake` and `/api/uploads` validate file type and size, and uploaded
   filenames cannot escape the input directory.
+- Automatic local-engine discovery only reads files. Executing a selected
+  install through `POST /api/engines/probe` requires `confirmed: true`, rejects
+  cross-origin requests, and is refused on non-loopback binds until
+  `KIYORA_UI_TOKEN` is set; it is not exposed to Kira or MCP. Kiyora-managed
+  stable-diffusion.cpp starts bind loopback and use a private API key file.
+  Adopted engine trees are never modified or stopped unless Kiyora owns the
+  process. See [local-engines.md](../reference/local-engines.md).
 
 ### Content rating policy
 

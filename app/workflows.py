@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import json
 import random
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,24 @@ from .loras import apply_to_workflow
 
 class WorkflowError(ValueError):
     pass
+
+
+_ENGINE_CONTEXT: ContextVar[str] = ContextVar("kiyora_workflow_engine", default="comfyui")
+SUPPORTED_ENGINES = ("comfyui", "stable_diffusion_cpp")
+
+
+@contextmanager
+def engine_context(engine_id: str | None):
+    selected = str(engine_id or "comfyui").strip().lower()
+    token = _ENGINE_CONTEXT.set(selected if selected in SUPPORTED_ENGINES else "comfyui")
+    try:
+        yield
+    finally:
+        _ENGINE_CONTEXT.reset(token)
+
+
+def current_engine() -> str:
+    return _ENGINE_CONTEXT.get()
 
 
 def _category(manifest: dict[str, Any], utility: str | None, kind: str) -> str:
@@ -67,12 +87,50 @@ class Profile:
     rating: str = "public"
     origin: str = "core"
     runtime: dict[str, Any] = field(default_factory=dict)
+    sdcpp: dict[str, Any] = field(default_factory=dict)
+    declared_engines: tuple[str, ...] = field(default_factory=tuple)
 
-    def missing_models(self) -> list[str]:
-        return model_sources.missing_for_requirements(self.requires_models)
+    def supported_engines(self) -> list[str]:
+        if self.declared_engines:
+            return list(self.declared_engines)
+        engines = ["comfyui"]
+        if self.sdcpp or self.utility == "remove_bg":
+            engines.append("stable_diffusion_cpp")
+        return engines
 
-    def available(self) -> bool:
-        return self.enabled and not self.missing_models()
+    def supports_engine(self, engine_id: str | None = None) -> bool:
+        engine = str(engine_id or current_engine()).strip().lower()
+        return engine in self.supported_engines()
+
+    def requirements_for_engine(self, engine_id: str | None = None) -> list[str]:
+        engine = str(engine_id or current_engine()).strip().lower()
+        if engine == "stable_diffusion_cpp" and self.sdcpp:
+            sidecar_requirements = self.sdcpp.get("requires_models")
+            if isinstance(sidecar_requirements, list):
+                return [str(item) for item in sidecar_requirements]
+        return list(self.requires_models)
+
+    def missing_models(
+        self,
+        engine_id: str | None = None,
+        *,
+        evidence=None,
+    ) -> list[str]:
+        engine = str(engine_id or current_engine()).strip().lower()
+        if not self.supports_engine(engine):
+            return []
+        requirements = self.requirements_for_engine(engine)
+        if not requirements:
+            return []
+        return model_sources.missing_for_requirements(
+            requirements,
+            evidence=evidence,
+        )
+
+    def available(self, engine_id: str | None = None) -> bool:
+        engine = str(engine_id or current_engine()).strip().lower()
+        missing = self.missing_models(engine) if engine_id is not None else self.missing_models()
+        return self.enabled and self.supports_engine(engine) and not missing
 
     def input_kind(self) -> str | None:
         """The media kind a profile consumes, single or multi reference."""
@@ -99,7 +157,21 @@ class Profile:
         """Declared fields are the only caller-selectable profile parameters."""
         return list(self.fields)
 
-    def public(self) -> dict[str, Any]:
+    def public(self, engine_id: str | None = None) -> dict[str, Any]:
+        engine = str(engine_id or current_engine()).strip().lower()
+        engines = self.supported_engines()
+        availability: dict[str, Any] = {}
+        for candidate in engines:
+            with engine_context(candidate):
+                availability[candidate] = {
+                    "supported": True,
+                    "available": self.available(),
+                    "missing_models": self.missing_models(),
+                    "requires_models": self.requirements_for_engine(candidate),
+                }
+        with engine_context(engine):
+            active_available = self.available()
+            active_missing = self.missing_models()
         return {
             "id": self.id,
             "name": self.name,
@@ -110,9 +182,16 @@ class Profile:
             "max_inputs": self.max_inputs(),
             "supports_loras": bool(self.lora_base),
             "presets": preset_engine.options_for(self),
-            "available": self.available(),
+            "available": active_available,
             "enabled": self.enabled,
-            "missing_models": self.missing_models(),
+            "missing_models": active_missing,
+            "engines": engines,
+            "supported": self.supports_engine(engine),
+            "supports_engine": self.supports_engine(engine),
+            "requires_comfyui": not self.supports_engine("stable_diffusion_cpp")
+            and self.utility != "remove_bg",
+            "engine": engine,
+            "engine_availability": availability,
             "notes": self.notes,
             "utility": self.utility,
             "prompt_optional": self.prompt_optional,
@@ -155,12 +234,17 @@ class ProfileRegistry:
                     workflow = {}
                 else:
                     raise WorkflowError(f"Missing workflow.json for {manifest_path.parent.name}")
+                sidecar_path = manifest_path.parent / "stable_diffusion_cpp.json"
+                sidecar: dict[str, Any] = {}
+                if sidecar_path.exists():
+                    loaded_sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+                    if not isinstance(loaded_sidecar, dict):
+                        raise WorkflowError(f"{sidecar_path.name} must be a JSON object")
+                    sidecar = loaded_sidecar
                 profile_id = manifest.get("id") or manifest_path.parent.name
                 fields = manifest.get("fields", [])
                 defaults = {
-                    field["key"]: field.get("default")
-                    for field in fields
-                    if "key" in field
+                    field["key"]: field.get("default") for field in fields if "key" in field
                 }
                 defaults.update(manifest.get("defaults", {}))
                 kind = manifest.get("kind", "image")
@@ -198,19 +282,11 @@ class ProfileRegistry:
                         bool(manifest.get("enabled", True))
                         and policy.allows(
                             str(manifest.get("rating") or "public"),
-                            (
-                                "overlay"
-                                if manifest_path.resolve() in overlay_manifests
-                                else "core"
-                            ),
+                            ("overlay" if manifest_path.resolve() in overlay_manifests else "core"),
                         )
                     ),
                     rating=str(manifest.get("rating") or "public"),
-                    origin=(
-                        "overlay"
-                        if manifest_path.resolve() in overlay_manifests
-                        else "core"
-                    ),
+                    origin=("overlay" if manifest_path.resolve() in overlay_manifests else "core"),
                     notes=manifest.get("notes", ""),
                     order=int(manifest.get("order", 100)),
                     path=manifest_path.parent,
@@ -219,16 +295,25 @@ class ProfileRegistry:
                     tier=tier,
                     modes=modes,
                     default_backend=(str(manifest.get("default_backend")).strip() or None)
-                    if manifest.get("default_backend") else None,
+                    if manifest.get("default_backend")
+                    else None,
                     estimate_usd=float(manifest["estimate_usd"])
-                    if manifest.get("estimate_usd") is not None else None,
+                    if manifest.get("estimate_usd") is not None
+                    else None,
                     max_usd=float(manifest["max_usd"])
-                    if manifest.get("max_usd") is not None else None,
+                    if manifest.get("max_usd") is not None
+                    else None,
                     nsfw_allowed=bool(manifest.get("nsfw_allowed", True)),
                     runtime=(
                         dict(manifest["runtime"])
                         if isinstance(manifest.get("runtime"), dict)
                         else {}
+                    ),
+                    sdcpp=sidecar,
+                    declared_engines=tuple(
+                        str(item).strip().lower()
+                        for item in (manifest.get("engines") or [])
+                        if str(item).strip().lower() in SUPPORTED_ENGINES
                     ),
                 )
             except Exception as exc:
@@ -260,31 +345,44 @@ class ProfileRegistry:
             )
         except rating_policy.RatingPolicyError as exc:
             raise WorkflowError(str(exc)) from exc
+        engine = current_engine()
+        if not profile.supports_engine(engine):
+            raise WorkflowError(
+                f"Profile {profile_id} requires ComfyUI and is not available on {engine}."
+            )
         if check_models:
-            missing = profile.missing_models()
+            missing = profile.missing_models(engine)
             if missing:
                 raise WorkflowError(
                     f"Profile {profile_id} is missing model files: {', '.join(missing)}"
                 )
         return profile
 
-    def public_list(self, mode: str | None = None) -> list[dict[str, Any]]:
+    def public_list(
+        self,
+        mode: str | None = None,
+        *,
+        engine_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        engine = str(engine_id or current_engine()).strip().lower()
         items = list(self.profiles.values())
         if mode:
             items = [profile for profile in items if mode in profile.modes]
         if mode == "paid":
             # Cheapest (usually fastest) first inside each picker group; the UI
             # keeps this order when it buckets profiles by category.
-            items.sort(key=lambda p: (
-                p.estimate_usd if p.estimate_usd is not None else float("inf"),
-                p.order,
-                p.name,
-            ))
+            items.sort(
+                key=lambda p: (
+                    p.estimate_usd if p.estimate_usd is not None else float("inf"),
+                    p.order,
+                    p.name,
+                )
+            )
         else:
             items.sort(key=lambda p: (p.order, p.name))
         policy = rating_policy.current()
         return [
-            profile.public()
+            profile.public(engine)
             for profile in items
             if profile.enabled and policy.allows(profile.rating, profile.origin)
         ]
@@ -401,10 +499,7 @@ def build_workflow(
             node = workflow[node_id]
             node.setdefault("inputs", {})[item["input"]] = number
 
-    filenames = (
-        [input_filename] if isinstance(input_filename, str)
-        else list(input_filename or [])
-    )
+    filenames = [input_filename] if isinstance(input_filename, str) else list(input_filename or [])
     if profile.inputs:
         spec = profile.inputs
         kind = str(spec.get("kind") or "input")
@@ -413,9 +508,7 @@ def build_workflow(
             if bool(spec.get("required", True)):
                 raise WorkflowError(f"Profile {profile.id} requires an uploaded {kind}")
         elif len(filenames) > maximum:
-            raise WorkflowError(
-                f"Profile {profile.id} accepts up to {maximum} {kind} inputs"
-            )
+            raise WorkflowError(f"Profile {profile.id} accepts up to {maximum} {kind} inputs")
         else:
             target = str(spec["node"])
             pattern = str(spec["pattern"])
@@ -427,9 +520,7 @@ def build_workflow(
                     f"Profile {profile.id} wires references to missing node {target}"
                 )
             if "{n}" not in pattern:
-                raise WorkflowError(
-                    f"Profile {profile.id} has an invalid reference pattern"
-                )
+                raise WorkflowError(f"Profile {profile.id} has an invalid reference pattern")
             for index, filename in enumerate(filenames):
                 loader_id = str(base + index)
                 loader = copy.deepcopy(template)
@@ -438,11 +529,14 @@ def build_workflow(
                 workflow[loader_id] = loader
                 key = pattern.replace("{n}", str(index + offset))
                 workflow.setdefault(target, {}).setdefault("inputs", {})[key] = [
-                    loader_id, 0,
+                    loader_id,
+                    0,
                 ]
     elif profile.input:
         if not filenames:
-            raise WorkflowError(f"Profile {profile.id} requires an input {profile.input.get('kind')}")
+            raise WorkflowError(
+                f"Profile {profile.id} requires an input {profile.input.get('kind')}"
+            )
         node_id, input_name = profile.input["node"], profile.input["input"]
         workflow[str(node_id)]["inputs"][input_name] = filenames[0]
 

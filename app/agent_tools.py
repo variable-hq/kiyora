@@ -111,6 +111,8 @@ def slim_profile(profile: dict[str, Any]) -> dict[str, Any]:
         "description": profile.get("description"),
         "kind": profile.get("kind"),
         "available": bool(profile.get("available")) and bool(profile.get("enabled", True)),
+        "engines": list(profile.get("engines") or []),
+        "requires_comfyui": bool(profile.get("requires_comfyui")),
         "requires_input": profile.get("requires_input"),
         "max_inputs": profile.get("max_inputs"),
         "supports_loras": profile.get("supports_loras"),
@@ -412,7 +414,13 @@ async def kiyora_status(api: AgentAPI) -> dict[str, Any]:
     return {
         "app": health.get("app"),
         "version": health.get("version"),
+        "engine": health.get("engine"),
+        "engines": health.get("engines") or {},
         "comfy": {k: (health.get("comfy") or {}).get(k) for k in ("state", "ok")},
+        "stable_diffusion_cpp": {
+            k: (health.get("stable_diffusion_cpp") or {}).get(k)
+            for k in ("state", "ok", "contract", "capabilities")
+        },
         "llm": {k: (health.get("llm") or {}).get(k) for k in ("state", "ok")},
         "queued": queue.get("queued"),
         "running": queue.get("running"),

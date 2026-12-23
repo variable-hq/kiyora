@@ -54,7 +54,10 @@ from . import (
     config,
     db,
     editor_inpaint,
+    engine_discovery,
+    engine_setup,
     exports,
+    hardware,
     media,
     model_inventory,
     model_sources,
@@ -98,6 +101,8 @@ from .assistant_providers import (
 from .backends import Backend, BackendRegistry
 from .comfy import ComfyError
 from .editor_contract import EditorContractError
+from .engines import stable_diffusion_cpp as sdcpp_engine
+from .engines import stable_diffusion_cpp_runtime as sdcpp_runtime
 from .jobs import JobManager, snapshot, validate_request
 from .logging_setup import event, log, save_error_artifact
 from .loras import LoraRegistry
@@ -111,6 +116,7 @@ from .schemas import (
     ChatCancelRequest,
     ChatCompactRequest,
     ChatRequest,
+    EngineProbeRequest,
     JobCreate,
     ModelOperationRequest,
     ModelSetupRequest,
@@ -128,7 +134,7 @@ from .workflow_import import (
     import_workflow,
     overlay_candidate,
 )
-from .workflows import ProfileRegistry, WorkflowError
+from .workflows import ProfileRegistry, WorkflowError, engine_context
 
 # Changes every time this process starts; the chat drawer uses it to discard a
 # stale transcript instead of continuing the previous run's session.
@@ -1516,6 +1522,8 @@ def paths_public() -> dict[str, str]:
         "models_dir": str(config.MODELS_DIR),
         "comfy_input_dir": str(config.COMFY_INPUT_DIR),
         "comfy_url": config.COMFY_URL,
+        "sdcpp_url": config.SDCPP_URL,
+        "sdcpp_runtime_root": str(sdcpp_runtime.runtime_root()),
         "llm_url": config.LLM_URL,
         "backends_file": str(config.BACKENDS_FILE),
     }
@@ -1550,6 +1558,9 @@ def settings_public() -> dict:
         "paid": _paid_public(),
         "paths": paths_public(),
         "backends": backends.public_list(),
+        "engine": engine_setup.active_engine(settings),
+        "engine_config_override": engine_setup.config_engine_override(),
+        "engine_paths": engine_setup.stored_adopted_paths(settings),
         "counts": api["counts"],
     }
 
@@ -1703,12 +1714,13 @@ async def _make_runtime_job(data: JobCreate) -> dict:
             (item for item in backends.backends.values() if item.is_local),
             backend,
         )
+    engine_id = _resolve_job_engine(profile, backend, data.engine)
     evidence = (
-        await model_sources.get_renderer_evidence(backend)
+        await _engine_renderer_evidence(engine_id, backend=backend)
         if backend.check_models
         else None
     )
-    with model_sources.renderer_context(evidence):
+    with engine_context(engine_id), model_sources.renderer_context(evidence):
         return _make_job(data)
 
 
@@ -2039,6 +2051,40 @@ def _resolve_job_backend(profile, explicit: str | None) -> Backend:
         return remote
 
 
+def _resolve_job_engine(profile, backend, explicit: str | None) -> str:
+    requested = str(explicit or "").strip().lower()
+    if requested and requested not in engine_setup.ENGINE_IDS:
+        raise WorkflowError(f"Unknown engine: {requested}")
+    if requested == engine_setup.STABLE_DIFFUSION_CPP:
+        if not backend.is_local:
+            raise WorkflowError(
+                "stable-diffusion.cpp is local-only; Paid remote backends require ComfyUI."
+            )
+        if profile.tier == "paid":
+            raise WorkflowError(
+                f"Profile {profile.id} is a Paid profile and requires ComfyUI."
+            )
+        if not profile.supports_engine(engine_setup.STABLE_DIFFUSION_CPP):
+            raise WorkflowError(
+                f"Profile {profile.id} requires ComfyUI and is not available on "
+                "stable_diffusion_cpp."
+            )
+        return engine_setup.STABLE_DIFFUSION_CPP
+    if requested:
+        return requested
+    active = engine_setup.active_engine()
+    if active != engine_setup.STABLE_DIFFUSION_CPP:
+        return engine_setup.COMFYUI
+    if not backend.is_local or profile.tier == "paid":
+        return engine_setup.COMFYUI
+    if not profile.supports_engine(engine_setup.STABLE_DIFFUSION_CPP):
+        raise WorkflowError(
+            f"Profile {profile.id} requires ComfyUI and is not available on "
+            "stable_diffusion_cpp."
+        )
+    return engine_setup.STABLE_DIFFUSION_CPP
+
+
 def _make_job(data: JobCreate) -> dict:
     profile = registry.get(data.profile, check_models=False)
     _require_agent_scope(profile)
@@ -2048,6 +2094,7 @@ def _make_job(data: JobCreate) -> dict:
             (item for item in backends.backends.values() if item.is_local), backend
         )
     _require_agent_scope(profile, backend)
+    engine_id = _resolve_job_engine(profile, backend, data.engine)
     if profile.tier == "paid" and backend.is_local:
         raise WorkflowError(
             f"Profile {profile.id} is a Paid profile; choose a paid backend."
@@ -2058,7 +2105,8 @@ def _make_job(data: JobCreate) -> dict:
             "or add 'paid' to its modes."
         )
     if backend.check_models:
-        missing = profile.missing_models()
+        with engine_context(engine_id):
+            missing = profile.missing_models()
         if missing:
             raise WorkflowError(
                 f"Profile {profile.id} is missing model files: {', '.join(missing)}"
@@ -2209,6 +2257,7 @@ def _make_job(data: JobCreate) -> dict:
         "profile": data.profile,
         "title": titles.decorate(titles.fallback_title(prompt), data.source),
         "backend": backend.id,
+        "engine": engine_id,
         "mode": mode,
         "prompt": prompt.strip(),
         "negative": data.negative,
@@ -2262,7 +2311,7 @@ def _make_job(data: JobCreate) -> dict:
         except RuntimeError:
             pass
     event("job_queued", job_id=job_id, profile=data.profile,
-          source=data.source, backend=backend.id, mode=mode,
+          source=data.source, backend=backend.id, engine=engine_id, mode=mode,
           tier=backend.tier, billed=billed_run, estimate_usd=estimate,
           loras=[item["id"] for item in selected],
           triggers=injected)
@@ -2303,11 +2352,32 @@ async def health():
             comfy_status["state"] = "error"
     llm_status: dict = dict(stack_state["services"]["llm"])
     llm_status["ok"] = llm_status.get("state") == "running"
+    active_engine = engine_setup.active_engine()
+    sdcpp_status = dict(
+        stack_state["services"].get("stable_diffusion_cpp") or {}
+    )
+    sdcpp_status["ok"] = sdcpp_status.get("state") == "running"
+    if active_engine == engine_setup.STABLE_DIFFUSION_CPP:
+        try:
+            health_info = await sdcpp_engine.StableDiffusionCppAdapter().health_status()
+            sdcpp_status.update(health_info)
+        except Exception as exc:
+            sdcpp_status.update({"ok": False, "error": str(exc)})
     return {
         "app": config.APP_NAME,
         "version": config.VERSION,
         "boot_id": BOOT_ID,
+        "engine": active_engine,
+        "engines": {
+            "active": active_engine,
+            "comfyui": {"ok": comfy_status.get("ok"), "state": comfy_status.get("state")},
+            "stable_diffusion_cpp": {
+                "ok": sdcpp_status.get("ok"),
+                "state": sdcpp_status.get("state"),
+            },
+        },
         "comfy": comfy_status,
+        "stable_diffusion_cpp": sdcpp_status,
         "llm": llm_status,
         "stack": {"on": stack_state["on"], "ready": stack_state["ready"]},
         "queue": db.metrics_summary()["counts"],
@@ -2329,6 +2399,160 @@ def _paid_scope_backends() -> list[str]:
             and policy.allows(backend.rating, backend.origin)
         )
     ]
+
+
+def _origin_is_cross(request: Request) -> bool:
+    header = request.headers.get("origin") or request.headers.get("referer")
+    if not header:
+        return False
+    try:
+        parsed = urlsplit(header)
+    except ValueError:
+        return True
+    if not parsed.scheme or not parsed.hostname:
+        return True
+    request_host = (request.url.hostname or "").lower().rstrip(".")
+    origin_host = parsed.hostname.lower().rstrip(".")
+    if origin_host != request_host:
+        return True
+    try:
+        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        request_port = request.url.port or (
+            443 if request.url.scheme == "https" else 80
+        )
+    except ValueError:
+        return True
+    return parsed.scheme != request.url.scheme or origin_port != request_port
+
+
+def _engine_probe_access_error(request: Request) -> HTTPException | None:
+    if _origin_is_cross(request):
+        return HTTPException(
+            403,
+            {
+                "code": "CROSS_ORIGIN_REJECTED",
+                "message": "Cross-origin engine probes are not allowed.",
+            },
+        )
+    if not _loopback_host(config.HOST) and not config.UI_TOKEN:
+        return HTTPException(
+            403,
+            {
+                "code": "ENGINE_PROBE_REQUIRES_TOKEN",
+                "message": (
+                    "Engine probing is refused on non-loopback binds until "
+                    "KIYORA_UI_TOKEN is configured."
+                ),
+            },
+        )
+    return None
+
+
+async def _engine_plan_payload() -> dict[str, Any]:
+    facts = await asyncio.to_thread(
+        hardware.probe_hardware,
+        models_root=config.MODELS_DIR,
+        staging_root=config.STATE_DIR,
+    )
+    settings = db.all_settings()
+    adopted_paths = engine_setup.stored_adopted_paths(settings)
+    adopted_backends = engine_setup.stored_adopted_backends(settings)
+    plan = engine_setup.engine_plan(
+        facts,
+        adopted_paths=adopted_paths,
+        adopted_backends=adopted_backends,
+    )
+    discovery = await asyncio.to_thread(engine_discovery.discover_engines)
+    stack_state = await stack_manager.all_status()
+    sdcpp_state = sdcpp_runtime.status(
+        facts,
+        settings=settings,
+        adopted_path=adopted_paths.get(engine_setup.STABLE_DIFFUSION_CPP),
+        adopted_backend=adopted_backends.get(engine_setup.STABLE_DIFFUSION_CPP),
+    )
+    comfy_service = (stack_state.get("services") or {}).get("comfy") or {}
+    sdcpp_service = (
+        (stack_state.get("services") or {}).get("stable_diffusion_cpp") or {}
+    )
+    engines = {}
+    for engine_id, evaluation in plan["engines"].items():
+        engine_info = dict(evaluation)
+        engine_info["requirements"] = engine_setup.requirements_table(
+            engine_id,
+            facts,
+        )
+        engine_info["discovery"] = (discovery.get("engines") or {}).get(
+            engine_id
+        )
+        engine_info["adopted_path"] = adopted_paths.get(engine_id)
+        if engine_id == engine_setup.STABLE_DIFFUSION_CPP:
+            engine_info["runtime"] = sdcpp_state
+            engine_info["service"] = sdcpp_service
+        else:
+            engine_info["service"] = comfy_service
+        engines[engine_id] = engine_info
+    return {
+        **plan,
+        "hardware": facts,
+        "engines": engines,
+        "discovery": discovery,
+        "sdcpp_runtime": sdcpp_state,
+    }
+
+
+@app.get("/api/engines")
+async def get_engines():
+    return await _engine_plan_payload()
+
+
+@app.post("/api/engines/probe")
+async def probe_engine(request: Request, data: EngineProbeRequest):
+    access_error = _engine_probe_access_error(request)
+    if access_error is not None:
+        raise access_error
+    if data.confirmed is not True:
+        raise HTTPException(
+            409,
+            {
+                "code": "CONFIRMATION_REQUIRED",
+                "message": "Confirm before running an engine probe.",
+            },
+        )
+    try:
+        result = await asyncio.to_thread(
+            engine_discovery.probe_engine,
+            data.engine,
+            data.path,
+            confirmed=data.confirmed is True,
+            timeout=data.timeout,
+            slow_mount_confirmed=data.slow_mount_confirmed,
+        )
+    except engine_discovery.DiscoveryError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": exc.message},
+        ) from exc
+    if result.get("ok") is True:
+        engine_key = str(result.get("engine") or data.engine)
+        with suppress(Exception):
+            db.set_settings({
+                f"engine_probe_verified_{engine_key}": "1",
+                "engine_probe_path": str(result.get("path") or ""),
+                f"engine_probe_version_{engine_key}": str(result.get("version") or ""),
+                f"engine_probe_sha256_{engine_key}": str(result.get("sha256") or ""),
+                f"engine_probe_contract_{engine_key}": str(
+                    result.get("api_contract") or ""
+                ),
+                f"engine_probe_backend_{engine_key}": str(result.get("backend") or ""),
+            })
+    event(
+        "engine_probe_api",
+        engine=data.engine,
+        ok=result.get("ok"),
+        path=result.get("path"),
+        contract_compatible=result.get("contract_compatible"),
+    )
+    return result
 
 
 @app.get("/api/modes")
@@ -2964,13 +3188,73 @@ def _requested_backend(backend_id: str | None) -> Backend:
         raise HTTPException(404, str(exc.args[0])) from exc
 
 
-async def _renderer_evidence(backend: Backend, *, fresh: bool = False):
+def _requested_engine(engine_id: str | None) -> str:
+    value = str(engine_id or "").strip().lower()
+    if not value:
+        return engine_setup.active_engine()
+    if value not in engine_setup.ENGINE_IDS:
+        raise HTTPException(400, f"unknown engine: {value}")
+    return value
+
+
+async def _renderer_evidence(
+    backend: Backend,
+    *,
+    fresh: bool = False,
+    engine_id: str | None = None,
+):
+    selected = str(engine_id or "").strip().lower() or None
+    if selected == engine_setup.STABLE_DIFFUSION_CPP:
+        return await sdcpp_engine.renderer_evidence(
+            settings=db.all_settings(),
+            fresh=fresh,
+        )
     if not model_sources.has_extra_sources():
         return None
     return await model_sources.get_renderer_evidence(backend, fresh=fresh)
 
 
+async def _engine_renderer_evidence(
+    engine_id: str | None = None,
+    *,
+    backend: Backend | None = None,
+    fresh: bool = False,
+    require_sources: bool = True,
+):
+    engine = _requested_engine(engine_id)
+    if engine == engine_setup.STABLE_DIFFUSION_CPP:
+        return await sdcpp_engine.renderer_evidence(
+            settings=db.all_settings(),
+            fresh=fresh,
+            require_sources=require_sources,
+        )
+    if require_sources and not model_sources.has_extra_sources():
+        return None
+    target = backend or _local_renderer_backend()
+    return await model_sources.get_renderer_evidence(target, fresh=fresh)
+
+
 def _renderer_evidence_sync():
+    active = engine_setup.active_engine()
+    if active == engine_setup.STABLE_DIFFUSION_CPP:
+        current = model_sources.current_renderer_evidence()
+        if current is not None:
+            return current
+        if not model_sources.has_extra_sources():
+            return None
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                return asyncio.run(
+                    sdcpp_engine.renderer_evidence(settings=db.all_settings())
+                )
+            except Exception as exc:
+                log.warning(
+                    "chat_renderer_evidence_failed error=%s",
+                    exc.__class__.__name__,
+                )
+        return None
     if not model_sources.has_extra_sources():
         return None
     current = model_sources.current_renderer_evidence()
@@ -3011,7 +3295,13 @@ def _scannable_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _profile_missing_map(profiles: list, evidence) -> dict[str, list[str]]:
+def _profile_missing_map(
+    profiles: list,
+    evidence,
+    *,
+    engine_id: str | None = None,
+) -> dict[str, list[str]]:
+    engine = _requested_engine(engine_id)
     result: dict[str, list[str]] = {}
     for profile in profiles:
         profile_id = getattr(profile, "id", None) or (
@@ -3020,9 +3310,21 @@ def _profile_missing_map(profiles: list, evidence) -> dict[str, list[str]]:
         if not profile_id:
             continue
         if isinstance(profile, dict):
-            requires = profile.get("requires_models") or ()
+            availability = (profile.get("engine_availability") or {}).get(engine)
+            requires = (
+                availability.get("requires_models")
+                if isinstance(availability, dict)
+                else None
+            )
+            if requires is None:
+                requires = profile.get("requires_models") or ()
         else:
-            requires = getattr(profile, "requires_models", ()) or ()
+            requires_fn = getattr(profile, "requirements_for_engine", None)
+            requires = (
+                requires_fn(engine)
+                if callable(requires_fn)
+                else getattr(profile, "requires_models", ())
+            ) or ()
         result[str(profile_id)] = model_sources.missing_for_requirements(
             [str(item) for item in requires],
             evidence=evidence,
@@ -3061,14 +3363,19 @@ def _chat_models_block(max_files: int, *, evidence=None) -> dict:
     """Build the bounded models block for Kira's chat snapshots."""
     if evidence is None:
         evidence = _renderer_evidence_sync()
+    active = engine_setup.active_engine()
     try:
-        with model_sources.renderer_context(evidence):
+        with engine_context(active), model_sources.renderer_context(evidence):
             profiles = _inventory_profiles()
             inventory = model_inventory.build_inventory(
                 profiles=profiles,
                 models_root=config.MODELS_DIR,
                 extra_sources=_chat_extra_sources(evidence),
-                profile_missing=_profile_missing_map(profiles, evidence),
+                profile_missing=_profile_missing_map(
+                    profiles,
+                    evidence,
+                    engine_id=active,
+                ),
                 operations=_recent_model_operations(),
                 max_files=max_files,
             )
@@ -3082,8 +3389,20 @@ def _chat_models_block(max_files: int, *, evidence=None) -> dict:
 
 
 def _chat_catalog_payload(evidence) -> dict[str, Any]:
+    active = engine_setup.active_engine()
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "engine": active,
+        "engines": {
+            engine_id: {
+                "id": engine_id,
+                "label": engine_setup.ENGINE_LABELS[engine_id],
+                "tooltip": engine_setup.ENGINE_TOOLTIPS[engine_id],
+                "active": engine_id == active,
+                "selected": engine_id == active,
+            }
+            for engine_id in engine_setup.ENGINE_IDS
+        },
         "profiles": registry.public_list(),
         "models": _chat_models_block(
             model_inventory.CHAT_CATALOG_MAX_FILES,
@@ -3126,7 +3445,8 @@ def _write_chat_catalog(evidence=None) -> Path:
     """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
     if evidence is None:
         evidence = _renderer_evidence_sync()
-    with model_sources.renderer_context(evidence):
+    active = engine_setup.active_engine()
+    with engine_context(active), model_sources.renderer_context(evidence):
         payload = _chat_catalog_payload(evidence)
     path = config.CHAT_DIR / "catalog.json"
     temp_path: Path | None = None
@@ -3230,9 +3550,28 @@ async def _diagnostics(stack_state: dict) -> dict:
         for job in db.list_jobs(limit=50, status="failed")
         if _job_allowed(job)
     ][:3]
+    active = engine_setup.active_engine()
+    services = stack_state.get("services") or {}
     return {
         "system": system,
         "models": model_info,
+        "engine": active,
+        "engines": {
+            engine_id: {
+                "id": engine_id,
+                "label": engine_setup.ENGINE_LABELS[engine_id],
+                "tooltip": engine_setup.ENGINE_TOOLTIPS[engine_id],
+                "active": engine_id == active,
+                "service": services.get(
+                    "stable_diffusion_cpp"
+                    if engine_id == engine_setup.STABLE_DIFFUSION_CPP
+                    else "comfy"
+                )
+                or {},
+                "requirements": engine_setup.requirements_table(engine_id),
+            }
+            for engine_id in engine_setup.ENGINE_IDS
+        },
         "comfy": comfy,
         "last_error": _last_error(),
         "last_failed_job": [
@@ -3431,16 +3770,19 @@ def _assistant_browser_state(ui: dict | None) -> dict:
 
 
 async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
-    evidence = await _renderer_evidence(_local_renderer_backend())
+    active = engine_setup.active_engine()
+    evidence = await _engine_renderer_evidence(active)
     await asyncio.to_thread(_write_chat_catalog, evidence)
     stack_state = await stack_manager.all_status()
-    with model_sources.renderer_context(evidence):
+    with engine_context(active), model_sources.renderer_context(evidence):
         profiles = [
             {
                 "id": profile["id"],
                 "name": profile.get("name"),
                 "kind": profile.get("kind"),
                 "available": profile.get("available"),
+                "supported": profile.get("supported"),
+                "engines": profile.get("engines") or [],
                 "missing_models": profile.get("missing_models") or [],
             }
             for profile in registry.public_list()
@@ -3469,6 +3811,17 @@ async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
     overlay_opt_in = rating_policy.current().overlay_opt_in
     return {
         "app": {"name": config.APP_NAME, "version": config.VERSION},
+        "engine": active,
+        "engines": {
+            engine_id: {
+                "id": engine_id,
+                "label": engine_setup.ENGINE_LABELS[engine_id],
+                "tooltip": engine_setup.ENGINE_TOOLTIPS[engine_id],
+                "active": engine_id == active,
+                "selected": engine_id == active,
+            }
+            for engine_id in engine_setup.ENGINE_IDS
+        },
         "services": stack_state["services"],
         "stack": {"on": stack_state["on"], "ready": stack_state["ready"]},
         "profiles": profiles,
@@ -3865,7 +4218,11 @@ async def probe_backend(backend_id: str):
 
 
 @app.get("/api/profiles")
-async def profiles(mode: str | None = None, backend: str | None = None):
+async def profiles(
+    mode: str | None = None,
+    backend: str | None = None,
+    engine: str | None = None,
+):
     refresh = getattr(model_setup, "refresh_profile_gate", None)
     if refresh is not None:
         try:
@@ -3877,18 +4234,32 @@ async def profiles(mode: str | None = None, backend: str | None = None):
                 message=exc.message[:300],
             )
     resolved_backend = _requested_backend(backend)
-    evidence = await _renderer_evidence(resolved_backend)
-    with model_sources.renderer_context(evidence):
-        items = _profiles_public(mode)
-    payload: dict[str, Any] = {"profiles": items}
+    if engine is None and (backend is not None or mode == "paid"):
+        # ComfyUI backends (including Paid/remote) keep the historical scope.
+        selected_engine = engine_setup.COMFYUI
+    else:
+        selected_engine = _requested_engine(engine)
+    evidence = await _renderer_evidence(
+        resolved_backend,
+        engine_id=selected_engine,
+    )
+    with engine_context(selected_engine), model_sources.renderer_context(evidence):
+        items = _profiles_public(mode, engine_id=selected_engine)
+    payload: dict[str, Any] = {"profiles": items, "engine": selected_engine}
     if evidence is not None:
         payload["renderer"] = evidence.as_dict()
     return payload
 
 
-def _profiles_public(mode: str | None = None) -> list[dict]:
+def _profiles_public(
+    mode: str | None = None,
+    *,
+    engine_id: str | None = None,
+) -> list[dict]:
     scope = _mode_scope(mode)
-    public = registry.public_list(mode=scope)
+    selected = _requested_engine(engine_id)
+    with engine_context(selected):
+        public = registry.public_list(mode=scope, engine_id=selected)
     result: list[dict] = []
     for item in public:
         profile = registry.profiles.get(str(item.get("id") or ""))
@@ -3934,10 +4305,14 @@ async def reload_profiles(mode: str | None = None):
                 message=exc.message[:300],
             )
     await asyncio.to_thread(_write_chat_catalog)
-    evidence = await _renderer_evidence(_local_renderer_backend())
-    with model_sources.renderer_context(evidence):
-        items = _profiles_public(mode)
-    payload: dict[str, Any] = {"profiles": items}
+    active = engine_setup.active_engine()
+    evidence = await _renderer_evidence(
+        _local_renderer_backend(),
+        engine_id=active,
+    )
+    with engine_context(active), model_sources.renderer_context(evidence):
+        items = _profiles_public(mode, engine_id=active)
+    payload: dict[str, Any] = {"profiles": items, "engine": active}
     if evidence is not None:
         payload["renderer"] = evidence.as_dict()
     return payload
@@ -3962,7 +4337,13 @@ async def _preflight_editor_job(data: JobCreate) -> None:
         editor = data.editor or editor_inpaint.editor_from_params(data.params)
         if editor is None:
             raise WorkflowError("Masked inpaint requires an editor request")
-        profile = registry.get(data.profile, check_models=False)
+        if str(data.engine or "").strip().lower() == engine_setup.STABLE_DIFFUSION_CPP:
+            raise WorkflowError(
+                "Profile sdxl_inpaint requires ComfyUI and is not available on "
+                "stable_diffusion_cpp."
+            )
+        with engine_context(engine_setup.COMFYUI):
+            profile = registry.get(data.profile, check_models=False)
         backend = _resolve_job_backend(profile, data.backend)
         if not backend.is_local:
             raise WorkflowError("Profile sdxl_inpaint is local-only")
@@ -3972,7 +4353,9 @@ async def _preflight_editor_job(data: JobCreate) -> None:
                 if model_sources.has_extra_sources()
                 else None
             )
-            with model_sources.renderer_context(evidence):
+            with engine_context(engine_setup.COMFYUI), model_sources.renderer_context(
+                evidence
+            ):
                 missing = profile.missing_models()
             if missing:
                 raise WorkflowError(
@@ -4590,6 +4973,7 @@ async def retry_job(job_id: str, payload: dict | None = None):
         parent_id=parent_id,
         rerun_streak=int(job.get("rerun_streak") or 0) + 1,
         backend=job.get("backend"),
+        engine=job.get("engine") or engine_setup.COMFYUI,
         session=job.get("session"),
         callback_url=job.get("callback_url"),
         lora_mode=job.get("params", {}).get("lora_mode", "off"),
@@ -4636,6 +5020,7 @@ async def upscale_output(job_id: str, payload: dict | None = None):
         prompt=f"upscale {factor}x of {job_id[:8]}",
         params={"upscale_model": model},
         input_id=upload["id"],
+        engine=engine_setup.COMFYUI,
         source="post",
     ))
 
@@ -4696,12 +5081,18 @@ async def revise_output(job_id: str, payload: dict | None = None):
 
     async with _agent_admission():
         upload = _register_output_as_upload(job_id, source)
+        revise_engine = (
+            engine_setup.COMFYUI
+            if job.get("mode") == "paid"
+            else engine_setup.active_engine()
+        )
         return await _make_runtime_job(JobCreate(
             profile=selected.id,
             prompt=revision,
             input_id=upload["id"],
             inputs=[upload["id"], *reference_ids],
             parent_id=job_id,
+            engine=revise_engine,
             rerun_streak=int(job.get("rerun_streak") or 0) + 1,
             session=job.get("session"),
             notify_discord=bool(job.get("notify_discord")),
@@ -4890,23 +5281,37 @@ async def setup_plan():
 
 @app.post("/api/setup")
 async def setup_confirm(data: ModelSetupRequest):
+    kwargs: dict[str, Any] = {
+        "variant_ids": data.variant_ids,
+        "override_exceeds_specs": data.override_exceeds_specs,
+        "preview_token": data.preview_token,
+    }
+    if data.engine is not None:
+        kwargs["engine"] = data.engine
+    if data.engine_path is not None:
+        kwargs["engine_path"] = data.engine_path
+    if data.engine_backend is not None:
+        kwargs["engine_backend"] = data.engine_backend
     try:
-        return await model_setup.confirm(
-            variant_ids=data.variant_ids,
-            override_exceeds_specs=data.override_exceeds_specs,
-            preview_token=data.preview_token,
-        )
+        return await model_setup.confirm(**kwargs)
     except SetupModelError as exc:
         raise _setup_model_error(exc) from exc
 
 
 @app.post("/api/setup/preview")
 async def setup_preview(data: ModelSetupRequest):
+    kwargs: dict[str, Any] = {
+        "variant_ids": data.variant_ids,
+        "override_exceeds_specs": data.override_exceeds_specs,
+    }
+    if data.engine is not None:
+        kwargs["engine"] = data.engine
+    if data.engine_path is not None:
+        kwargs["engine_path"] = data.engine_path
+    if data.engine_backend is not None:
+        kwargs["engine_backend"] = data.engine_backend
     try:
-        return await model_setup.preview(
-            variant_ids=data.variant_ids,
-            override_exceeds_specs=data.override_exceeds_specs,
-        )
+        return await model_setup.preview(**kwargs)
     except SetupModelError as exc:
         raise _setup_model_error(exc) from exc
 
@@ -5157,11 +5562,47 @@ def _payload_dict(payload: Any, *, field: str = "request") -> dict[str, Any]:
     return payload
 
 
+async def _detection_renderer_evidence(
+    *,
+    engine_id: str | None = None,
+    backend: Backend | None = None,
+    fresh: bool = False,
+):
+    active = _requested_engine(engine_id)
+    if active == engine_setup.STABLE_DIFFUSION_CPP:
+        evidence = await sdcpp_engine.renderer_evidence(
+            settings=db.all_settings(),
+            fresh=fresh,
+            require_sources=False,
+        )
+        return evidence or model_sources.RendererEvidence(
+            backend_id=engine_setup.STABLE_DIFFUSION_CPP,
+            endpoint=config.SDCPP_URL,
+            state="ok",
+            folders={},
+            fetched_at=time.time(),
+        )
+    target = backend or _local_renderer_backend()
+    return await model_sources.fetch_renderer_evidence(target)
+
+
 @app.get("/api/models/sources")
-async def list_model_sources(backend: str | None = None):
+async def list_model_sources(
+    backend: str | None = None,
+    engine: str | None = None,
+):
     detection = await _detect_model_runtime()
     backend_obj = _requested_backend(backend) if backend else _local_renderer_backend()
-    evidence = await _renderer_evidence(backend_obj, fresh=False)
+    selected_engine = (
+        engine_setup.COMFYUI
+        if backend and engine is None
+        else _requested_engine(engine)
+    )
+    evidence = await _engine_renderer_evidence(
+        selected_engine,
+        backend=backend_obj,
+        fresh=False,
+    )
     sources_public = _source_public_list(evidence=evidence, detection=detection)
     latest = model_inventory.latest_inventory_scan()
     return {
@@ -5188,8 +5629,21 @@ async def detect_model_sources(payload: dict | None = None):
         raise HTTPException(
             400, {"code": "INVALID_BACKEND", "message": "backend must be a string."}
         )
+    engine_id = body.get("engine")
+    if engine_id is not None and not isinstance(engine_id, str):
+        raise HTTPException(
+            400, {"code": "INVALID_ENGINE", "message": "engine must be a string."}
+        )
     backend_obj = _requested_backend(backend_id) if backend_id else _local_renderer_backend()
-    evidence = await model_sources.fetch_renderer_evidence(backend_obj)
+    selected_engine = (
+        engine_setup.COMFYUI
+        if backend_id and not engine_id
+        else _requested_engine(engine_id)
+    )
+    evidence = await _detection_renderer_evidence(
+        engine_id=selected_engine,
+        backend=backend_obj,
+    )
     detection = await _detect_model_runtime()
     result = model_sources.detect_candidates(
         evidence,
@@ -5232,7 +5686,8 @@ async def add_model_source(payload: dict | None = None):
     except model_sources.SourceError as exc:
         raise _source_error_http(exc) from exc
     model_inventory.invalidate_inventory_scans()
-    evidence = await _renderer_evidence(_local_renderer_backend(), fresh=True)
+    active = engine_setup.active_engine()
+    evidence = await _engine_renderer_evidence(active, fresh=True)
     sources_public = _source_public_list(evidence=evidence, detection=detection)
     public = next(
         (item for item in sources_public if item["id"] == source.id),
@@ -5277,8 +5732,8 @@ async def rescan_model_source(source_id: str):
         )
     model_inventory.invalidate_inventory_scans()
     detection = await _detect_model_runtime()
-    backend_obj = _local_renderer_backend()
-    evidence = await _renderer_evidence(backend_obj, fresh=True)
+    active = engine_setup.active_engine()
+    evidence = await _engine_renderer_evidence(active, fresh=True)
     sources_public = _source_public_list(evidence=evidence, detection=detection)
     profiles = _inventory_profiles()
     scan = _start_model_inventory_scan(
@@ -5317,13 +5772,21 @@ async def models_inventory(
     cursor: str | None = None,
     backend: str | None = None,
     rescan: bool = False,
+    engine: str | None = None,
 ):
     """Read-only inventory of configured, reported and approved extra model folders."""
     detection = await _detect_model_runtime()
-    profiles = _inventory_profiles()
+    selected_engine = (
+        engine_setup.COMFYUI
+        if backend and engine is None
+        else _requested_engine(engine)
+    )
+    with engine_context(selected_engine):
+        profiles = _inventory_profiles()
     backend_obj = _requested_backend(backend) if backend else _local_renderer_backend()
-    evidence = await _renderer_evidence(
-        backend_obj,
+    evidence = await _engine_renderer_evidence(
+        selected_engine,
+        backend=backend_obj,
         fresh=bool(full and rescan),
     )
     sources_public = _source_public_list(evidence=evidence, detection=detection)
@@ -5598,6 +6061,34 @@ async def update_settings(data: SettingsUpdate):
         elif key == "prompt_enhance_engine":
             engine = str(value).strip().lower()
             db.set_setting(key, engine if engine in {"qwen3", "kira"} else "qwen3")
+        elif key == "engine":
+            selected = str(value).strip().lower()
+            if selected not in engine_setup.ENGINE_IDS:
+                raise HTTPException(
+                    422,
+                    f"engine must be one of {', '.join(engine_setup.ENGINE_IDS)}",
+                )
+            db.set_setting("engine", selected)
+        elif key == "engine_path":
+            target_engine = str(updates.get("engine") or "").strip().lower()
+            if target_engine not in engine_setup.ENGINE_IDS:
+                target_engine = engine_setup.active_engine(
+                    db.all_settings()
+                )
+            db.set_setting(
+                f"engine_path_{target_engine}",
+                str(value).strip()[:2000],
+            )
+        elif key == "engine_backend":
+            target_engine = str(updates.get("engine") or "").strip().lower()
+            if target_engine not in engine_setup.ENGINE_IDS:
+                target_engine = engine_setup.active_engine(
+                    db.all_settings()
+                )
+            db.set_setting(
+                f"engine_backend_{target_engine}",
+                str(value).strip().lower()[:32],
+            )
         elif key == "studio_notes":
             db.set_setting(key, str(value)[:4000])
         elif key in {"discord_webhook", "telegram_bot_token"} and not str(value).strip():
@@ -6409,18 +6900,22 @@ async def _studio_job(
     if (requested_profile is None or not requested_profile.strip()) and item.get("profile"):
         requested_profile = str(item["profile"])
     profile_id = _studio_profile_id(project, requested_profile, produce=produce)
+    studio_engine = engine_setup.active_engine()
     if model_sources.has_extra_sources():
         preliminary = registry.get(profile_id, check_models=False)
         backend = _resolve_job_backend(preliminary, None)
+        if not backend.is_local or preliminary.tier == "paid":
+            studio_engine = engine_setup.COMFYUI
         evidence = (
-            await model_sources.get_renderer_evidence(backend)
+            await _engine_renderer_evidence(studio_engine, backend=backend)
             if backend.check_models
             else None
         )
-        with model_sources.renderer_context(evidence):
+        with engine_context(studio_engine), model_sources.renderer_context(evidence):
             profile = registry.get(profile_id)
     else:
-        profile = registry.get(profile_id)
+        with engine_context(studio_engine):
+            profile = registry.get(profile_id)
     _studio_check_profile(project, profile)
     merged_item = {
         **item,
@@ -6479,6 +6974,7 @@ async def _studio_job(
         item_id=item["id"],
         recipe_id=item.get("recipe_id"),
         recipe_name=item.get("recipe_name"),
+        engine=studio_engine,
         source="studio-draft" if not produce else "studio",
     ))
     db.update_project_item(item["id"], status="queued")

@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import config, model_sources, setup_guidance, stack
+from . import config, db, engine_setup, model_sources, setup_guidance, stack
+from .engines import stable_diffusion_cpp_runtime as sdcpp_runtime
 from .model_catalog import load_catalog
 from .model_setup import ModelSetupCoordinator, SetupModelError
 
@@ -254,6 +255,29 @@ class SetupRepairService:
         )
         return {key: llm.get(key) for key in keys}
 
+    @staticmethod
+    def _engine_snapshot(setup_plan: dict[str, Any]) -> dict[str, Any]:
+        engines = setup_plan.get("engines")
+        engine_map = engines if isinstance(engines, dict) else {}
+        active = setup_plan.get("active_engine") or setup_plan.get("engine")
+        return {
+            "active": active,
+            "suggested": setup_plan.get("suggested_engine"),
+            "selected": setup_plan.get("selected_engine"),
+            "compatible": list(setup_plan.get("compatible_engines") or []),
+            "verdicts": {
+                engine_id: (evaluation or {}).get("verdict")
+                for engine_id, evaluation in engine_map.items()
+                if isinstance(evaluation, dict)
+            },
+            "paths": {
+                engine_id: (evaluation or {}).get("adopted_path")
+                for engine_id, evaluation in engine_map.items()
+                if isinstance(evaluation, dict)
+                and (evaluation or {}).get("adopted_path")
+            },
+        }
+
     @classmethod
     def _execution_snapshot(
         cls,
@@ -290,6 +314,7 @@ class SetupRepairService:
             ],
             "runtime": cls._runtime_snapshot(setup_plan.get("runtime")),
             "llm": cls._llm_snapshot(setup_plan.get("llm")),
+            "engine": cls._engine_snapshot(setup_plan),
         }
 
     @staticmethod
@@ -327,15 +352,127 @@ class SetupRepairService:
         llm_ready = bool(llm_mapping and llm_mapping.get("ready"))
         llm_action = llm_mapping.get("action") if llm_mapping else None
         plan_blocked = bool(setup_plan.get("blocked"))
+        active_engine = str(
+            setup_plan.get("active_engine")
+            or setup_plan.get("engine")
+            or engine_setup.active_engine()
+        ).strip().lower()
+        selected_engine = str(
+            setup_plan.get("selected_engine")
+            or setup_plan.get("suggested_engine")
+            or active_engine
+        ).strip().lower()
+        comfy_engine = selected_engine != engine_setup.STABLE_DIFFUSION_CPP
+        sdcpp_needs_setup = False
+        sdcpp_installed = False
+        if not comfy_engine:
+            hardware = (
+                setup_plan.get("hardware")
+                if isinstance(setup_plan.get("hardware"), dict)
+                else {}
+            )
+            try:
+                sdcpp_plan = sdcpp_runtime.run_plan(
+                    hardware,
+                    settings=db.all_settings(),
+                )
+            except Exception as exc:
+                sdcpp_plan = {
+                    "state": "blocked",
+                    "blocked": True,
+                    "ownership": "none",
+                    "reasons": [{
+                        "code": "sdcpp_runtime_status_failed",
+                        "blocking": True,
+                        "message": str(exc)[:300],
+                    }],
+                }
+            adopted_error = sdcpp_plan.get("adopted_error")
+            if isinstance(adopted_error, dict):
+                issues.append(self._issue(
+                    str(adopted_error.get("code") or "sdcpp_path_invalid"),
+                    str(
+                        adopted_error.get("message")
+                        or "The configured stable-diffusion.cpp path is invalid."
+                    ),
+                    remediation=(
+                        "Point to an existing sd-server binary or install "
+                        "directory, or clear the adopted path."
+                    ),
+                    severity="error",
+                    source="engine",
+                ))
+            ownership = str(sdcpp_plan.get("ownership") or "none")
+            managed_verified = bool(
+                (sdcpp_plan.get("managed") or {}).get("verified")
+            )
+            if ownership == "managed" and not managed_verified:
+                issues.append(self._issue(
+                    "sdcpp_runtime_stale",
+                    "The managed stable-diffusion.cpp installation is stale or incomplete.",
+                    remediation="Run setup to reinstall the pinned stable-diffusion.cpp runtime.",
+                    severity="error",
+                    source="engine",
+                ))
+            if sdcpp_plan.get("blocked"):
+                reasons = [
+                    reason for reason in (sdcpp_plan.get("reasons") or [])
+                    if isinstance(reason, dict)
+                ]
+                message = (
+                    "; ".join(
+                        str(reason.get("message") or reason.get("code"))
+                        for reason in reasons
+                    )
+                    or "stable-diffusion.cpp is blocked on this host."
+                )
+                issues.append(self._issue(
+                    "sdcpp_runtime_blocked",
+                    message,
+                    remediation=(
+                        "Review the stable-diffusion.cpp requirements in "
+                        "Settings → Models or point to an adopted install."
+                    ),
+                    severity="error",
+                    source="engine",
+                ))
+            else:
+                ready = (
+                    (ownership == "managed" and managed_verified)
+                    or (ownership == "adopted" and not adopted_error)
+                )
+                sdcpp_installed = ready
+                sdcpp_needs_setup = not ready
+                if not ready:
+                    issues.append(self._issue(
+                        "sdcpp_setup_needed",
+                        "The stable-diffusion.cpp runtime is not installed.",
+                        remediation=(
+                            "Run setup to install the pinned stable-diffusion.cpp runtime."
+                        ),
+                        source="engine",
+                    ))
+                elif ownership == "adopted":
+                    issues.append(self._issue(
+                        "sdcpp_adopted_path",
+                        "stable-diffusion.cpp uses an adopted install; verify its binary and API contract before relying on it.",
+                        remediation=(
+                            "Use Check in Settings → Models to record the adopted "
+                            "binary version, hash and /sdcpp/v1 compatibility."
+                        ),
+                        severity="warn",
+                        source="engine",
+                    ))
 
-        for reason in setup_guidance.runtime_blockers(setup_plan):
-            issues.append(self._issue(
-                str(reason.get("code") or "runtime_blocked"),
-                str(reason.get("message") or "The ComfyUI runtime is blocked."),
-                remediation=reason.get("remediation"),
-                severity="error",
-                source="runtime",
-            ))
+        if comfy_engine:
+            for reason in setup_guidance.runtime_blockers(setup_plan):
+                issues.append(self._issue(
+                    str(reason.get("code") or "runtime_blocked"),
+                    str(reason.get("message") or "The ComfyUI runtime is blocked."),
+                    remediation=reason.get("remediation"),
+                    severity="error",
+                    source="runtime",
+                ))
         for reason in setup_guidance.llm_blockers(setup_plan):
             issues.append(self._issue(
                 str(reason.get("code") or "llm_blocked"),
@@ -383,7 +520,8 @@ class SetupRepairService:
             ))
 
         runtime_needs_setup = (
-            not runtime_ready
+            comfy_engine
+            and not runtime_ready
             and not runtime_blocked
             and (
                 bool(runtime.get("install"))
@@ -395,10 +533,10 @@ class SetupRepairService:
             )
         )
         # Linux/WSL plans report "start"; Mac plans report an action.
-        runtime_starts = bool(runtime.get("start")) or runtime_action in {
-            "install_managed",
-            "start_managed",
-        }
+        runtime_starts = comfy_engine and (
+            bool(runtime.get("start"))
+            or runtime_action in {"install_managed", "start_managed"}
+        )
         if runtime_needs_setup:
             installing = (
                 bool(runtime.get("install"))
@@ -471,7 +609,11 @@ class SetupRepairService:
         can_run_setup = (
             not plan_blocked
             and bool(selected_variant_ids)
-            and (runtime_needs_setup or bool(missing_models))
+            and (
+                runtime_needs_setup
+                or sdcpp_needs_setup
+                or bool(missing_models)
+            )
         )
         if can_run_setup:
             steps: list[str] = []
@@ -489,6 +631,9 @@ class SetupRepairService:
                     else "managed runtime"
                 )
                 steps.append(f"Start ComfyUI ({source_label})")
+            if sdcpp_needs_setup:
+                steps.append("Install stable-diffusion.cpp runtime")
+                steps.append("Start stable-diffusion.cpp")
             for variant_id in selected_variant_ids:
                 found = self.catalog.variant(variant_id)
                 name = found[1].name if found is not None else variant_id
@@ -501,6 +646,7 @@ class SetupRepairService:
                 )
             repairing = (
                 runtime_ready
+                or sdcpp_installed
                 or llm_ready
                 or any(item["partial"] for item in missing_models)
             )
@@ -538,7 +684,7 @@ class SetupRepairService:
         comfy_state = str(
             (services.get("comfy") or {}).get("state") or "stopped"
         )
-        if comfy_state not in {"running", "starting"}:
+        if comfy_engine and comfy_state not in {"running", "starting"}:
             covered_by_setup = (
                 run_setup_starts_comfy
                 and any(action["id"] == "run_setup" for action in actions)
@@ -579,6 +725,38 @@ class SetupRepairService:
                     source="services",
                 ))
 
+        if not comfy_engine:
+            sdcpp_state = str(
+                (services.get("stable_diffusion_cpp") or {}).get("state")
+                or "stopped"
+            )
+            if sdcpp_state not in {"running", "starting"}:
+                covered_by_setup = (
+                    sdcpp_needs_setup
+                    and any(action["id"] == "run_setup" for action in actions)
+                )
+                if sdcpp_installed and not covered_by_setup:
+                    actions.append(self._action(
+                        "start_stable_diffusion_cpp",
+                        "Start stable-diffusion.cpp",
+                        "Starts the stable-diffusion.cpp service using its managed or adopted binary.",
+                        steps=["Start stable-diffusion.cpp"],
+                        kind="repair",
+                        command_hint="kiyora up",
+                        service="stable_diffusion_cpp",
+                    ))
+                if not covered_by_setup:
+                    issues.append(self._issue(
+                        "sdcpp_not_running",
+                        "stable-diffusion.cpp is not running.",
+                        remediation=(
+                            "Start stable-diffusion.cpp with `kiyora up`."
+                            if sdcpp_installed
+                            else "Run setup to install stable-diffusion.cpp."
+                        ),
+                        source="services",
+                    ))
+
         llm_state = str((services.get("llm") or {}).get("state") or "stopped")
         llm_command_configured = stack.SERVICES["llm"].command is not None
         if (
@@ -612,7 +790,7 @@ class SetupRepairService:
                 issue["fixable"] = bool(
                     {"run_setup", "start_comfy"} & action_ids
                 )
-            elif issue["code"] in {
+            elif issue["code"] == "sdcpp_setup_needed" or issue["code"] in {
                 "model_missing",
                 "model_incomplete",
             }:
@@ -629,6 +807,10 @@ class SetupRepairService:
                 ):
                     fixes.add("run_setup")
                 issue["fixable"] = bool(fixes & action_ids)
+            elif issue["code"] == "sdcpp_not_running":
+                issue["fixable"] = bool(
+                    {"run_setup", "start_stable_diffusion_cpp"} & action_ids
+                )
 
         has_repair = (
             any(action["kind"] == "repair" for action in actions)
@@ -658,6 +840,15 @@ class SetupRepairService:
             "summary": summary,
             "confirm_label": "Run repair" if label == "Repair" else "Run setup",
             "variant_ids": selected_variant_ids,
+            "engine": selected_engine,
+            "active_engine": active_engine,
+            "selected_engine": selected_engine,
+            "suggested_engine": setup_plan.get("suggested_engine"),
+            "engines": setup_plan.get("engines") or {},
+            "no_default_warning": (
+                setup_plan.get("no_default_warning")
+                or setup_plan.get("warning")
+            ),
             "issues": issues,
             "actions": actions,
         }
@@ -855,23 +1046,34 @@ class SetupRepairService:
             reviewed_ids = [
                 str(item) for item in plan.get("variant_ids") or []
             ]
-            preview = await self.model_setup.preview(
-                variant_ids=reviewed_ids or None,
-                override_exceeds_specs=False,
+            setup_engine = (
+                engine_setup.STABLE_DIFFUSION_CPP
+                if reviewed.get("engine") == engine_setup.STABLE_DIFFUSION_CPP
+                else None
             )
+            preview_kwargs: dict[str, Any] = {
+                "variant_ids": reviewed_ids or None,
+                "override_exceeds_specs": False,
+            }
+            if setup_engine is not None:
+                preview_kwargs["engine"] = setup_engine
+            preview = await self.model_setup.preview(**preview_kwargs)
             resolved = self._verify_preview_matches_reviewed(
                 preview,
                 reviewed,
                 reviewed_ids,
             )
             selected = resolved or reviewed_ids or None
-            result = await self.model_setup.confirm(
-                variant_ids=list(selected) if selected else None,
-                override_exceeds_specs=bool(
+            confirm_kwargs: dict[str, Any] = {
+                "variant_ids": list(selected) if selected else None,
+                "override_exceeds_specs": bool(
                     preview.get("override_exceeds_specs")
                 ),
-                preview_token=preview.get("token"),
-            )
+                "preview_token": preview.get("token"),
+            }
+            if setup_engine is not None:
+                confirm_kwargs["engine"] = setup_engine
+            result = await self.model_setup.confirm(**confirm_kwargs)
             operations: list[dict[str, Any]] = []
             for operation in result.get("operations") or []:
                 if (
@@ -907,6 +1109,33 @@ class SetupRepairService:
                 )
             if result.get("start"):
                 parts.append("ComfyUI running")
+            engine_runtime = result.get("engine_runtime")
+            if result.get("engine") == engine_setup.STABLE_DIFFUSION_CPP:
+                try:
+                    started = await self._start_service("stable_diffusion_cpp")
+                except Exception as exc:
+                    if isinstance(exc, SetupRepairError):
+                        error = exc
+                    else:
+                        error = SetupRepairError(
+                            "SERVICE_START_FAILED",
+                            getattr(exc, "message", None)
+                            or str(exc)
+                            or exc.__class__.__name__,
+                            status_code=409,
+                        )
+                    error.operations = list(operations)
+                    if error is exc:
+                        raise
+                    raise error from exc
+                parts.append(
+                    f"stable-diffusion.cpp start requested ({started['state']})"
+                )
+                if isinstance(engine_runtime, dict) and engine_runtime.get("action"):
+                    parts.append(
+                        "stable-diffusion.cpp runtime action "
+                        + str(engine_runtime["action"]).replace("_", " ")
+                    )
             model_operations = sum(
                 1 for item in operations if item["kind"] == "model"
             )
@@ -948,10 +1177,18 @@ class SetupRepairService:
                 else "Local Qwen is already ready."
             )
             return {"message": message, "operations": operations}
-        if action_id in {"start_comfy", "start_llm"}:
+        if action_id in {
+            "start_comfy",
+            "start_llm",
+            "start_stable_diffusion_cpp",
+        }:
+            default_service = {
+                "start_comfy": "comfy",
+                "start_llm": "llm",
+                "start_stable_diffusion_cpp": "stable_diffusion_cpp",
+            }[action_id]
             service_id = str(
-                action.get("service")
-                or ("comfy" if action_id == "start_comfy" else "llm")
+                action.get("service") or default_service
             )
             started = await self._start_service(service_id)
             return {

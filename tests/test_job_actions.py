@@ -98,6 +98,7 @@ def test_delete_can_keep_files(temp_db_for_api):
 def test_retry_with_revision_creates_new_job(temp_db_for_api, monkeypatch):
     from app import db
     from app.main import app, manager
+
     monkeypatch.setattr(manager, "wake", lambda: None)
 
     with TestClient(app) as client:
@@ -204,7 +205,9 @@ def test_revise_video_uses_vace(temp_db_for_api, monkeypatch):
     from app.main import app
 
     captured = {}
-    monkeypatch.setattr(main, "_make_job", lambda data: captured.update(data.model_dump()) or {"id": "new"})
+    monkeypatch.setattr(
+        main, "_make_job", lambda data: captured.update(data.model_dump()) or {"id": "new"}
+    )
     job_id = "w" * 32
     with TestClient(app) as client:
         _job(job_id, status="succeeded")
@@ -213,9 +216,7 @@ def test_revise_video_uses_vace(temp_db_for_api, monkeypatch):
         (job_dir / "clip.mp4").write_bytes(b"mp4")
         db.update_job(job_id, outputs=[f"{job_id}/clip.mp4"])
 
-        response = client.post(
-            f"/api/jobs/{job_id}/revise", json={"revision": "make it rain"}
-        )
+        response = client.post(f"/api/jobs/{job_id}/revise", json={"revision": "make it rain"})
         assert response.status_code == 200
         assert captured["profile"] == "vace_edit"
         assert captured["source"] == "revise-video"
@@ -230,7 +231,8 @@ def test_revise_paid_video_uses_paid_vace(temp_db_for_api, monkeypatch):
 
     captured = {}
     monkeypatch.setattr(
-        main, "_make_job",
+        main,
+        "_make_job",
         lambda data: captured.update(data.model_dump()) or {"id": "new"},
     )
     job_id = "x" * 32
@@ -241,9 +243,7 @@ def test_revise_paid_video_uses_paid_vace(temp_db_for_api, monkeypatch):
         (job_dir / "clip.mp4").write_bytes(b"mp4")
         db.update_job(job_id, outputs=[f"{job_id}/clip.mp4"])
 
-        response = client.post(
-            f"/api/jobs/{job_id}/revise", json={"revision": "make it rain"}
-        )
+        response = client.post(f"/api/jobs/{job_id}/revise", json={"revision": "make it rain"})
         assert response.status_code == 200
         assert captured["profile"] == "vace_edit_paid"
         assert captured["source"] == "revise-video"
@@ -272,16 +272,18 @@ def _upload(upload_id: str, name: str, kind: str = "image"):
 
     path = config.INPUT_DIR / name
     path.write_bytes(b"input")
-    return db.create_upload({
-        "id": upload_id,
-        "original_name": name,
-        "stored_name": name,
-        "path": str(path),
-        "mime": "image/png" if kind == "image" else "video/mp4",
-        "size": path.stat().st_size,
-        "kind": kind,
-        "created_at": db.now_iso(),
-    })
+    return db.create_upload(
+        {
+            "id": upload_id,
+            "original_name": name,
+            "stored_name": name,
+            "path": str(path),
+            "mime": "image/png" if kind == "image" else "video/mp4",
+            "size": path.stat().st_size,
+            "kind": kind,
+            "created_at": db.now_iso(),
+        }
+    )
 
 
 def test_revise_accepts_profile_and_references(temp_db_for_api, monkeypatch):
@@ -305,11 +307,14 @@ def test_revise_accepts_profile_and_references(temp_db_for_api, monkeypatch):
         db.update_job(job_id, outputs=[f"{job_id}/still.png"])
         second = _upload("2" * 32, "second.png")
 
-        response = client.post(f"/api/jobs/{job_id}/revise", json={
-            "revision": "combine all three",
-            "profile": "flux3_edit",
-            "reference_ids": [second["id"]],
-        })
+        response = client.post(
+            f"/api/jobs/{job_id}/revise",
+            json={
+                "revision": "combine all three",
+                "profile": "flux3_edit",
+                "reference_ids": [second["id"]],
+            },
+        )
         assert response.status_code == 200, response.text
 
     assert captured["profile"] == "flux3_edit"
@@ -337,11 +342,14 @@ def test_revise_rejects_references_over_the_profile_cap(temp_db_for_api, monkeyp
         db.update_job(job_id, outputs=[f"{job_id}/still.png"])
         refs = [_upload(letter * 32, f"{letter}.png") for letter in "abc"]
 
-        response = client.post(f"/api/jobs/{job_id}/revise", json={
-            "revision": "combine four",
-            "profile": "flux3_edit",
-            "reference_ids": [ref["id"] for ref in refs],
-        })
+        response = client.post(
+            f"/api/jobs/{job_id}/revise",
+            json={
+                "revision": "combine four",
+                "profile": "flux3_edit",
+                "reference_ids": [ref["id"] for ref in refs],
+            },
+        )
         assert response.status_code == 400
         assert "including the original result" in response.json()["detail"]
 
@@ -361,16 +369,24 @@ def test_revise_rejects_wrong_kind_and_profile(temp_db_for_api, monkeypatch):
         db.update_job(job_id, outputs=[f"{job_id}/still.png"])
         video = _upload("9" * 32, "clip.mp4", kind="video")
 
-        wrong_ref = client.post(f"/api/jobs/{job_id}/revise", json={
-            "revision": "x", "reference_ids": [video["id"]],
-        })
+        wrong_ref = client.post(
+            f"/api/jobs/{job_id}/revise",
+            json={
+                "revision": "x",
+                "reference_ids": [video["id"]],
+            },
+        )
         assert wrong_ref.status_code == 400
         assert "References must be image files" in wrong_ref.json()["detail"]
 
         for profile in ("sdxl_fast", "remove_bg", "wan_i2v"):
-            response = client.post(f"/api/jobs/{job_id}/revise", json={
-                "revision": "x", "profile": profile,
-            })
+            response = client.post(
+                f"/api/jobs/{job_id}/revise",
+                json={
+                    "revision": "x",
+                    "profile": profile,
+                },
+            )
             assert response.status_code == 400, profile
             assert "cannot revise" in response.json()["detail"]
 
@@ -390,9 +406,13 @@ def test_revise_video_takes_only_the_original(temp_db_for_api, monkeypatch):
         db.update_job(job_id, outputs=[f"{job_id}/clip.mp4"])
         ref = _upload("8" * 32, "extra.mp4", kind="video")
 
-        response = client.post(f"/api/jobs/{job_id}/revise", json={
-            "revision": "x", "reference_ids": [ref["id"]],
-        })
+        response = client.post(
+            f"/api/jobs/{job_id}/revise",
+            json={
+                "revision": "x",
+                "reference_ids": [ref["id"]],
+            },
+        )
         assert response.status_code == 400
         assert "including the original result" in response.json()["detail"]
 
@@ -402,9 +422,7 @@ def test_snapshot_reports_decode_stage(temp_db_for_api):
     from app.jobs import snapshot
 
     _job("w" * 32, status="running")
-    db.update_job(
-        "w" * 32, progress_value=20, progress_max=20, started_at=db.now_iso()
-    )
+    db.update_job("w" * 32, progress_value=20, progress_max=20, started_at=db.now_iso())
     assert snapshot(db.get_job("w" * 32))["post_sampling_ms"] is None
 
     started = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()
@@ -443,6 +461,7 @@ def test_recover_interrupted_reports_prompt_ids(temp_db_for_api):
             "id": "r" * 32,
             "profile": "sdxl_fast",
             "backend": "local",
+            "engine": "comfyui",
             "comfy_prompt_id": "pid-1",
         }
     ]
@@ -522,11 +541,15 @@ def test_startup_stops_orphaned_prompts(monkeypatch):
         lambda backend_id: FakeBackend(fake) if backend_id == "local" else None,
     )
     monkeypatch.setattr(main.backends, "default", lambda: FakeBackend(fake))
-    asyncio.run(main._stop_orphaned_prompts([
-        {"id": "a" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-run"},
-        {"id": "b" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-wait"},
-        {"id": "c" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-other-client"},
-    ]))
+    asyncio.run(
+        main._stop_orphaned_prompts(
+            [
+                {"id": "a" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-run"},
+                {"id": "b" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-wait"},
+                {"id": "c" * 32, "profile": "sdxl_fast", "comfy_prompt_id": "pid-other-client"},
+            ]
+        )
+    )
     assert fake.deleted == ["pid-wait"]
     assert fake.interrupted == 1
 
@@ -571,9 +594,7 @@ def test_cancel_interrupts_an_owned_running_prompt_without_global_interrupt(
             return self._client
 
     fake = FakeClient()
-    monkeypatch.setattr(
-        main.manager.backends, "resolve", lambda backend_id: FakeBackend(fake)
-    )
+    monkeypatch.setattr(main.manager.backends, "resolve", lambda backend_id: FakeBackend(fake))
     job = _job("c" * 32, status="running", comfy_prompt_id="pid-cancel")
 
     cancelled = asyncio.run(main.manager.cancel(job["id"]))
@@ -587,9 +608,7 @@ def test_cancel_interrupts_an_owned_running_prompt_without_global_interrupt(
     assert cancellation["running_interrupted"] is True
 
 
-def test_paid_remote_job_uploads_references_and_settles(
-    temp_db_for_api, tmp_path, monkeypatch
-):
+def test_paid_remote_job_uploads_references_and_settles(temp_db_for_api, tmp_path, monkeypatch):
     import asyncio
 
     from app import config, db
@@ -616,11 +635,13 @@ def test_paid_remote_job_uploads_references_and_settles(
                     "status": {"status_str": "success"},
                     "outputs": {
                         "70": {
-                            "images": [{
-                                "filename": "out.png",
-                                "subfolder": "",
-                                "type": "output",
-                            }]
+                            "images": [
+                                {
+                                    "filename": "out.png",
+                                    "subfolder": "",
+                                    "type": "output",
+                                }
+                            ]
                         }
                     },
                 }
@@ -675,18 +696,32 @@ def test_paid_remote_job_uploads_references_and_settles(
 
     source = tmp_path / "inputs" / "ref.png"
     source.write_bytes(b"ref")
-    upload = db.create_upload({
-        "id": "u-paid", "original_name": "ref.png", "stored_name": "ref.png",
-        "path": str(source), "mime": "image/png", "size": 3, "kind": "image",
-        "created_at": db.now_iso(),
-    })
+    upload = db.create_upload(
+        {
+            "id": "u-paid",
+            "original_name": "ref.png",
+            "stored_name": "ref.png",
+            "path": str(source),
+            "mime": "image/png",
+            "size": 3,
+            "kind": "image",
+            "created_at": db.now_iso(),
+        }
+    )
     job_id = "p" * 32
-    db.create_job({
-        "id": job_id, "profile": "wan_i2v_paid", "prompt": "the subject turns",
-        "status": "running", "backend": "fake-paid", "mode": "paid",
-        "inputs": [upload["id"]], "params": {},
-        "started_at": db.now_iso(),
-    })
+    db.create_job(
+        {
+            "id": job_id,
+            "profile": "wan_i2v_paid",
+            "prompt": "the subject turns",
+            "status": "running",
+            "backend": "fake-paid",
+            "mode": "paid",
+            "inputs": [upload["id"]],
+            "params": {},
+            "started_at": db.now_iso(),
+        }
+    )
     db.paid_insert(job_id, "fake-paid", "wan_i2v_paid", 0.6)
 
     asyncio.run(manager._run(db.get_job(job_id)))
@@ -739,12 +774,24 @@ def test_orphan_cleanup_routes_each_prompt_to_its_backend(monkeypatch):
     backends = {"local": FakeBackend(local), "paid-gpu": FakeBackend(paid)}
     monkeypatch.setattr(main.backends, "get", lambda backend_id: backends.get(backend_id))
 
-    asyncio.run(main._stop_orphaned_prompts([
-        {"id": "a", "profile": "sdxl_fast", "backend": "local",
-         "comfy_prompt_id": "pid-local"},
-        {"id": "b", "profile": "wan_t2v_paid", "backend": "paid-gpu",
-         "comfy_prompt_id": "pid-paid"},
-    ]))
+    asyncio.run(
+        main._stop_orphaned_prompts(
+            [
+                {
+                    "id": "a",
+                    "profile": "sdxl_fast",
+                    "backend": "local",
+                    "comfy_prompt_id": "pid-local",
+                },
+                {
+                    "id": "b",
+                    "profile": "wan_t2v_paid",
+                    "backend": "paid-gpu",
+                    "comfy_prompt_id": "pid-paid",
+                },
+            ]
+        )
+    )
 
     assert local.deleted == ["pid-local"]
     assert paid.deleted == ["pid-paid"]

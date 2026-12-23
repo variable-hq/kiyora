@@ -113,6 +113,7 @@
           <select id="profile"></select>
         </label>
         <div class="note warn hidden" id="profile-warnings" role="status"></div>
+        <p class="note hidden" id="engine-profile-note"></p>
         <p class="note hidden" id="profile-notes">
           <span id="profile-description"></span>
           <span id="profile-tip"></span>
@@ -856,6 +857,7 @@
       </div>
       <div class="modal-body">
         <p class="tiny muted" id="setup-repair-summary"></p>
+        <p class="tiny setup-repair-engine" id="setup-repair-engine"></p>
         <h3>Detected issues</h3>
         <div class="setup-repair-issues" id="setup-repair-issues"></div>
         <h3>What will run</h3>
@@ -909,9 +911,9 @@
               <span class="power-ring"><span class="power-core"></span></span>
               <span id="stack-label">Stack off</span>
             </button>
-            <button class="power" id="comfy-svc" type="button" title="ComfyUI">
+            <button class="power" id="comfy-svc" type="button" title="Active local engine">
               <span class="power-ring"><span class="power-core"></span></span>
-              <span id="comfy-label">ComfyUI</span>
+              <span id="comfy-label">Local engine</span>
             </button>
             <button class="power" id="llm-svc" type="button" title="Prompt LLM">
               <span class="power-ring"><span class="power-core"></span></span>
@@ -919,12 +921,13 @@
             </button>
           </div>
           <p class="tiny muted">
-            Each pill toggles one service; the first starts or stops ComfyUI and the
-            LLM together. The header shows the combined status. The local stack also
-            powers Enhance and the result-panel Upscale while Paid is selected.
+            Each pill toggles one service; the first starts or stops the active local
+            engine and the LLM together, and the middle pill names the active engine.
+            The header shows the combined status. The local stack also powers Enhance
+            and the result-panel Upscale while Paid is selected.
           </p>
           <div class="service-status-row">
-            <p class="tiny" id="settings-service-status">ComfyUI: — · LLM: —</p>
+            <p class="tiny" id="settings-service-status">Engine: — · LLM: —</p>
             <div class="service-status-actions">
               <button class="ghost small warn" id="btn-restart-kiyora" type="button"
                       title="Restart the Kiyora app on the same port">
@@ -1039,6 +1042,52 @@
         <section class="settings-panel hidden" id="settings-panel-models" role="tabpanel"
                  aria-labelledby="settings-tab-models" data-settings-panel="models">
         <h3>Models</h3>
+        <section class="engine-setup-card" id="engine-setup-card"
+                 aria-labelledby="engine-setup-title">
+          <div class="custom-models-head">
+            <div>
+              <h4 class="custom-models-title" id="engine-setup-title">Local engine</h4>
+              <p class="tiny muted">
+                ComfyUI runs every profile and workflow import. stable-diffusion.cpp
+                is a lightweight native option for lower-end and Mac machines with a
+                curated set of standard profiles.
+              </p>
+            </div>
+            <button class="ghost small" id="btn-engine-refresh" type="button">
+              Refresh engines
+            </button>
+          </div>
+          <p class="tiny muted" id="engine-suggested"></p>
+          <p class="settings-warning hidden" id="engine-no-default-warning" role="alert"></p>
+          <div class="engine-grid" id="engine-cards"></div>
+          <div class="engine-manual">
+            <h5>Point to an existing install</h5>
+            <p class="tiny muted">
+              Automatic detection only reads files. Check runs the selected binary
+              or install directory with a bounded loopback probe after your explicit request.
+            </p>
+            <label class="field">
+              <span class="micro">Engine</span>
+              <select id="engine-probe-select">
+                <option value="stable_diffusion_cpp">stable-diffusion.cpp</option>
+                <option value="comfyui">ComfyUI</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="micro">Binary or install directory</span>
+              <input id="engine-path" type="text"
+                     placeholder="~/stable-diffusion.cpp or ~/ComfyUI" autocomplete="off">
+            </label>
+            <div class="row wrap custom-models-actions">
+              <button class="ghost small" id="btn-engine-check" type="button">Check path</button>
+              <button class="ghost small hidden" id="btn-engine-use" type="button">
+                Use checked path
+              </button>
+            </div>
+            <p class="tiny muted" id="engine-probe-status" role="status"></p>
+            <div class="field-error hidden" id="engine-probe-error" role="alert"></div>
+          </div>
+        </section>
         <section class="custom-models-card" id="custom-models-card"
                  aria-labelledby="custom-models-title">
           <div class="custom-models-head">

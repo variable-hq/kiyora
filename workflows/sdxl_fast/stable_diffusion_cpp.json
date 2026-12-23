@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "mode": "img_gen",
+  "recipe": "sdxl-checkpoint",
+  "model_fields": {"checkpoint": "model"},
+  "requires_models": [
+    "checkpoints/sd_xl_base_1.0.safetensors",
+    "loras/sdxl_lightning_4step_lora.safetensors"
+  ],
+  "defaults": {
+    "model": {
+      "recipe": "sdxl-checkpoint",
+      "models": {
+        "model": "checkpoints/sd_xl_base_1.0.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "discrete",
+      "sample_method": "euler",
+      "guidance": {"txt_cfg": 1.0, "img_cfg": 7.0}
+    },
+    "lora": [
+      {"path": "loras/sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
+    ],
+    "output_format": "png",
+    "vae_tiling_params": {"enabled": true}
+  },
+  "params": {
+    "prompt": "prompt",
+    "negative": "negative_prompt",
+    "width": "width",
+    "height": "height",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg"
+  },
+  "supports_loras": true,
+  "features": ["lora", "img2img", "vae_tiling"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+}

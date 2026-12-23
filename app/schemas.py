@@ -17,6 +17,7 @@ class JobCreate(BaseModel):
     parent_id: str | None = None
     rerun_streak: int = Field(default=0, ge=0)
     backend: str | None = None
+    engine: str | None = None
     session: str | None = None
     presets: dict[str, str] = Field(default_factory=dict)
     callback_url: str | None = None
@@ -81,12 +82,26 @@ class SettingsUpdate(BaseModel):
     paid_confirm: bool | None = None
     paid_monthly_usd: float | None = None
     paid_job_cap_usd: float | None = None
+    engine: str | None = None
+    engine_path: str | None = Field(default=None, max_length=2000)
+    engine_backend: str | None = Field(default=None, max_length=32)
 
 
 class ModelSetupRequest(BaseModel):
     variant_ids: list[str] | None = None
     override_exceeds_specs: bool = False
     preview_token: str | None = None
+    engine: str | None = None
+    engine_path: str | None = Field(default=None, max_length=2000)
+    engine_backend: str | None = Field(default=None, max_length=32)
+
+
+class EngineProbeRequest(BaseModel):
+    engine: str = Field(min_length=1, max_length=32)
+    path: str = Field(min_length=1, max_length=2000)
+    confirmed: Any = False
+    timeout: float = Field(default=3.0, ge=0.2, le=15.0)
+    slow_mount_confirmed: bool = False
 
 
 class ModelOperationRequest(BaseModel):

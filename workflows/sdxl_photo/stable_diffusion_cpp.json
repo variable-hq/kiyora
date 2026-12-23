@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "mode": "img_gen",
+  "recipe": "sdxl-checkpoint",
+  "model_fields": {"checkpoint": "model"},
+  "requires_models": [
+    "checkpoints/juggernautXL_ragnarok.safetensors"
+  ],
+  "defaults": {
+    "model": {
+      "recipe": "sdxl-checkpoint",
+      "models": {
+        "model": "checkpoints/juggernautXL_ragnarok.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "discrete",
+      "sample_method": "euler",
+      "guidance": {"txt_cfg": 5.0, "img_cfg": 7.0}
+    },
+    "output_format": "png",
+    "vae_tiling_params": {"enabled": true}
+  },
+  "params": {
+    "prompt": "prompt",
+    "negative": "negative_prompt",
+    "width": "width",
+    "height": "height",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg"
+  },
+  "supports_loras": true,
+  "features": ["lora", "vae_tiling"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+}
