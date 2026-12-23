@@ -440,12 +440,12 @@ vm.runInContext(
     + fs.readFileSync(studioPath, "utf8")
     + `
 const t018RealRenderJob = renderJob;
+const t018RealRenderKiyoraStatus = renderKiyoraStatus;
 const t018RealUpdateResultNav = updateResultNav;
 renderJobDetails = () => {};
 ensureRevise = () => {};
 updateReviseButton = () => {};
 updateResultNav = () => {};
-renderKiyoraStatus = () => {};
 refreshResources = async () => {};
 loadHistory = async () => {};
 loadMetrics = async () => {};
@@ -456,6 +456,7 @@ renderJob = (job) => { globalThis.__watchedJob = job; state.currentJob = job; };
 globalThis.t018UiHarness = {
   state,
   realRenderJob: t018RealRenderJob,
+  realRenderKiyoraStatus: t018RealRenderKiyoraStatus,
   realUpdateResultNav: t018RealUpdateResultNav,
   renderResources,
   watchJob,
@@ -517,6 +518,28 @@ const jobBase = () => ({
 });
 
 async function main() {
+  for (const [engine, engineName] of [
+    ["comfyui", "ComfyUI"],
+    ["stable_diffusion_cpp", "stable-diffusion.cpp"],
+  ]) {
+    harness.state.engine = engine;
+    harness.state.currentJob = null;
+    harness.state.queue = { queued: 0, running: 0 };
+    harness.state.services = {
+      comfy: { state: engine === "comfyui" ? "error" : "stopped" },
+      stable_diffusion_cpp: {
+        state: engine === "stable_diffusion_cpp" ? "error" : "stopped",
+      },
+      llm: { state: "stopped" },
+    };
+    const pill = bySelector("#kiyora-status");
+    bySelector("#kiyora-dot");
+    bySelector("#kiyora-label");
+    harness.realRenderKiyoraStatus();
+    assert.equal(pill.title, `${engineName}: error · LLM: stopped`);
+    assert.equal(bySelector("#kiyora-label").textContent, "Error");
+  }
+
   bySelector("#metrics-resources");
   bySelector("#metrics-panel-resources");
   bySelector("#progress-resources");

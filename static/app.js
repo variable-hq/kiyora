@@ -6640,7 +6640,7 @@ function renderKiyoraStatus() {
   pill.classList.add(tone);
   if (dot) setStatusIcon(dot, tone);
   if (text) text.textContent = label;
-  pill.title = `ComfyUI: ${comfy} · LLM: ${llm}`;
+  pill.title = `${activeEngineName()}: ${engineState} · LLM: ${llm}`;
   renderCreateStatusBar();
 }
 
