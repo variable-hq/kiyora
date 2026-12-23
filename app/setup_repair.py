@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import config, setup_guidance, stack
+from . import config, model_sources, setup_guidance, stack
 from .model_catalog import load_catalog
 from .model_setup import ModelSetupCoordinator, SetupModelError
 
@@ -32,10 +32,12 @@ class SetupRepairService:
         model_setup: ModelSetupCoordinator,
         stack_manager: stack.StackManager,
         catalog=None,
+        registry=None,
     ) -> None:
         self.model_setup = model_setup
         self.stack_manager = stack_manager
         self.catalog = catalog or getattr(model_setup, "catalog", None) or load_catalog()
+        self.registry = registry
 
     def _models_root(self) -> Path:
         runtime_manager = getattr(self.model_setup, "runtime_manager", None)
@@ -98,6 +100,73 @@ class SetupRepairService:
                     "partial": present > 0,
                 })
         return missing
+
+    @staticmethod
+    def _plan_renderer_evidence(plan: dict[str, Any]):
+        runtime = plan.get("runtime")
+        if not isinstance(runtime, dict):
+            return None
+        folders = runtime.get("model_folders")
+        if not isinstance(folders, dict):
+            return None
+        state = runtime.get("folder_paths_state")
+        if state not in {None, "ok"}:
+            return None
+        normalized = {
+            str(category): tuple(
+                str(path) for path in (values or ()) if str(path)
+            )
+            for category, values in folders.items()
+            if isinstance(values, (list, tuple))
+        }
+        return model_sources.RendererEvidence(
+            backend_id="local",
+            endpoint=str(runtime.get("url") or ""),
+            state="ok",
+            folders=normalized,
+            fetched_at=0.0,
+        )
+
+    def _has_usable_local_profile(self, plan: dict[str, Any]) -> bool:
+        raw_profiles = getattr(self.registry, "profiles", None)
+        if isinstance(raw_profiles, dict):
+            profiles = list(raw_profiles.values())
+        elif isinstance(raw_profiles, (list, tuple)):
+            profiles = list(raw_profiles)
+        else:
+            profiles = []
+        if not profiles:
+            return False
+        evidence = self._plan_renderer_evidence(plan)
+        with model_sources.renderer_context(evidence):
+            for profile in profiles:
+                if isinstance(profile, dict):
+                    enabled = bool(profile.get("enabled", True))
+                    modes = profile.get("modes") or ["local"]
+                    tier = str(profile.get("tier") or "standard").lower()
+                    utility = profile.get("utility")
+                    missing = profile.get("missing_models") or []
+                else:
+                    enabled = bool(getattr(profile, "enabled", True))
+                    modes = getattr(profile, "modes", None) or ["local"]
+                    tier = str(getattr(profile, "tier", "standard") or "standard").lower()
+                    utility = getattr(profile, "utility", None)
+                    missing = getattr(profile, "missing_models", None)
+                if not enabled or utility or tier == "paid":
+                    continue
+                if "local" not in [
+                    str(mode).strip().lower() for mode in modes
+                ]:
+                    continue
+                if callable(missing):
+                    try:
+                        missing = missing()
+                    except Exception:
+                        continue
+                if missing:
+                    continue
+                return True
+        return False
 
     @staticmethod
     def _issue(
@@ -270,10 +339,19 @@ class SetupRepairService:
         setup_complete = runtime_ready and (
             llm_mapping is None or llm_ready
         )
-        # Starter-pack downloads are optional once the configured runtime and
-        # LLM are ready: existing custom models can be in use, and a missing
-        # recommended starter file must not keep the Repair wizard visible.
-        missing_models = [] if setup_complete else self._missing_models(setup_plan)
+        missing_models = self._missing_models(setup_plan)
+        if (
+            setup_complete
+            and missing_models
+            and any(not item["partial"] for item in missing_models)
+            and self._has_usable_local_profile(setup_plan)
+        ):
+            # A missing starter download is optional once setup can already
+            # generate with another Local profile. Incomplete or mismatched
+            # starter files still need the guided repair action.
+            missing_models = [
+                item for item in missing_models if item["partial"]
+            ]
         for item in missing_models:
             variant = item["variant"]
             partial = item["partial"]
