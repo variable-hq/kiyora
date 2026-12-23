@@ -474,6 +474,7 @@ class RuntimeDetection:
     filesystem_authority: Literal["verified_local", "unknown"]
     renderer_devices: tuple[dict[str, Any], ...] = ()
     detail: str | None = None
+    folder_paths_state: Literal["ok", "unavailable", "unsupported"] = "unavailable"
 
     def descriptor(self, runtime: ComfyRuntimeManager) -> RuntimeDescriptor:
         return RuntimeDescriptor(
@@ -502,6 +503,7 @@ class RuntimeDetection:
             "renderer_devices": list(self.renderer_devices),
             "filesystem_authority": self.filesystem_authority,
             "detail": self.detail,
+            "folder_paths_state": self.folder_paths_state,
         }
 
 
@@ -510,6 +512,17 @@ def _safe_resolve(path: Path) -> Path | None:
         return path.resolve()
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+_SLOW_MOUNT_PREFIXES = ("/mnt/c", "/mnt/d", "/mnt/e")
+
+
+def _is_slow_mount_path(value: str | Path) -> bool:
+    text = str(value).replace("\\", "/").lower()
+    return any(
+        text == prefix or text.startswith(prefix + "/")
+        for prefix in _SLOW_MOUNT_PREFIXES
+    )
 
 
 _STAT_ERRORS = (OSError, RuntimeError, ValueError)
@@ -622,6 +635,20 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
             usable=False,
             reason_code="path_unavailable",
         )
+    try:
+        from . import model_sources
+
+        overlaps_read_only = model_sources.path_overlaps_read_only_source(path)
+    except Exception:
+        overlaps_read_only = True
+    if overlaps_read_only:
+        return FolderCandidate(
+            path=str(path),
+            exists=_safe_exists(path),
+            writable=False,
+            usable=False,
+            reason_code="read_only_source",
+        )
     if not any(_contained(path, root) for root in authorized_roots):
         return FolderCandidate(
             path=str(path),
@@ -717,6 +744,8 @@ def resolve_model_folder(
         reason_code = "ready"
     elif not candidates:
         reason_code = "folder_not_reported"
+    elif any(candidate.reason_code == "read_only_source" for candidate in candidates):
+        reason_code = "read_only_source"
     elif any(candidate.reason_code == "not_writable" for candidate in candidates):
         reason_code = "not_writable"
     elif any(candidate.reason_code == "path_unavailable" for candidate in candidates):
@@ -1162,7 +1191,8 @@ class ComfyRuntimeManager:
         return payload
 
     @staticmethod
-    def _normalize_folders(payload: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+    def normalize_model_folders(payload: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+        """Normalize a folder-path payload without touching the local filesystem."""
         raw = payload.get("folder_paths", payload)
         if not isinstance(raw, dict):
             return {}
@@ -1206,13 +1236,23 @@ class ComfyRuntimeManager:
             detail = exc.__class__.__name__
 
         folders: dict[str, tuple[str, ...]] = {}
+        folder_paths_state: Literal["ok", "unavailable", "unsupported"] = "unavailable"
         if reachable:
             try:
-                folders = self._normalize_folders(
+                folders = self.normalize_model_folders(
                     await self._http_json("/internal/folder_paths")
+                )
+                folder_paths_state = "ok"
+            except httpx.HTTPStatusError as exc:
+                folders = {}
+                folder_paths_state = (
+                    "unsupported"
+                    if exc.response.status_code in {404, 405, 501}
+                    else "unavailable"
                 )
             except (httpx.HTTPError, ComfyRuntimeError, TimeoutError):
                 folders = {}
+                folder_paths_state = "unavailable"
 
         marker = self._runtime_marker()
         marker_is_current_endpoint = (
@@ -1238,6 +1278,8 @@ class ComfyRuntimeManager:
         ):
             valid_roots = []
             for value in roots:
+                if _is_slow_mount_path(value):
+                    continue
                 path = _native_reported_absolute(value) if isinstance(value, str) else None
                 if path is not None:
                     resolved = _safe_resolve(path)
@@ -1263,6 +1305,8 @@ class ComfyRuntimeManager:
                 for values in folders.values():
                     matched = False
                     for value in values:
+                        if _is_slow_mount_path(value):
+                            continue
                         path = _native_reported_absolute(value)
                         if path is None:
                             continue
@@ -1300,6 +1344,7 @@ class ComfyRuntimeManager:
             renderer_devices=renderer_devices,
             filesystem_authority=authority,
             detail=detail,
+            folder_paths_state=folder_paths_state,
         )
 
     async def adopt(

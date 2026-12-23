@@ -1,39 +1,76 @@
 # Custom models
 
-Bring your own model files without a terminal. Kiyora's custom-model
-onboarding is read-only: it shows where models belong, whether each profile has
-its required files, and what is missing. It never downloads weights, moves or
-links files, writes profiles, or runs a workflow for you.
+Bring your own model files without a terminal. Kiyora's model onboarding is
+read-only: it shows where models belong, discovers existing model folders outside
+Kiyora's own directory, reports whether each profile has its required files, and
+lists the complete model inventory after approval. It never moves, links or
+rewrites existing weights.
 
-Open **Settings → Models → Custom models** to see the resolved models root,
-ComfyUI-reported folders, warnings, missing profile requirements and a bounded
-list of the model files under the root. A model is available when every path in
-the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
+Open **Settings → Models → Custom models** to see the resolved writable models
+root, approved read-only model folders, ComfyUI-reported folders, warnings,
+missing profile requirements and the complete list of model files under approved
+sources.
 
 ## Key facts
 
+- **One writable root, extra read-only sources.** `KIYORA_MODELS_DIR` is the only
+  model destination for downloads, installs, verification and repair. Existing
+  folders elsewhere on the machine can be approved as read-only sources for
+  discovery, inventory and profile availability (also configurable with
+  `KIYORA_MODEL_PATHS` / `[models].paths`). Read-only sources are never write
+  targets, even when an adopted ComfyUI root overlaps them or through a symlink
+  alias.
+- **Auto-detect existing models.** **Find existing models** asks the active local
+  ComfyUI for its model folder paths (`/internal/folder_paths`) and checks a
+  small fixed list of common local install locations. Reported categories whose
+  folders do not exist, and non-model folders such as `custom_nodes` and
+  `datasets`, are ignored. Detected folders are shown as candidates with
+  category hints and are not recursively scanned until approved. A fresh Kiyora
+  instance with an empty primary models root uses the same machine/runtime
+  signals; it does not need another Kiyora's saved state.
+- **Manual fallback is always available.** **Add model folder manually** accepts
+  a `~` or absolute path, for a models root with standard subfolders or a single
+  category folder. Preview validates the path, category mapping and overlaps
+  without enumerating files. If auto-detect fails or finds nothing, the manual
+  form opens and focuses automatically. On slow Windows mounts
+  (`/mnt/c`, `/mnt/d`, `/mnt/e`), confirmation is required before any filesystem
+  probe.
+- **Renderer visibility and search order.** An extra source satisfies a profile
+  only when the active local ComfyUI renderer for that job reports the source's
+  category folder and the required file is the effective match in ComfyUI's
+  folder search order. Duplicate filenames are reported as shadowed. An earlier
+  unapproved folder blocks resolution only when it contains the requested file
+  or cannot be checked; missing files in earlier folders are skipped, and
+  unapproved folders that contain the file or cannot be checked are reported as
+  unresolved shadow risk. When ComfyUI is offline or does not expose folder
+  paths, existing primary-root checks keep working but extra sources do not
+  count as available. Remote renderers never trigger local filesystem
+  detection.
+- **Complete inventory listing.** Approved sources and the models root are
+  listed in full through bounded pages and a cancellable read-only scan; the
+  legacy 2000-file single-shot cap applies only to bounded chat/context
+  snapshots. A cancelled or incomplete scan is never presented as a full list.
+  **Rescan** starts a fresh scan; **Cancel scan** stops scheduling further work.
 - **Matching subfolders and exact filenames.** `checkpoints/foo.safetensors`
-  means the file must be at `<KIYORA_MODELS_DIR>/checkpoints/foo.safetensors`.
-  Folder and filename case matter. Nested subfolders are discovered by a bounded
-  recursive scan, and each distinct exact `requires_models` file under the
-  configured root is checked directly and prioritized within the inventory cap,
-  so a required nested checkpoint stays visible even when loose or duplicate
-  reported files fill the scan limit. Configured folders may use intentional
-  symlinks to external ext4 model storage; manifest paths must still be
-  relative and stay within the configured layout.
+  means the file must be at `<folder>/checkpoints/foo.safetensors` in a folder
+  visible to ComfyUI. Folder and filename case matter. Configured primary-root
+  folders may use intentional symlinks to external ext4 model storage; extra
+  source category symlinks escaping their source root are rejected.
 - **Reload after changing files.** Add or remove a file, then choose **Reload
   profiles** in the Custom models card or the missing-model warning. Availability
   and the inventory update without restarting Kiyora. `kiyora restart` also
   reloads them.
 - **Read-only inventory.** The card shows folders reported by ComfyUI for
-  context; a folder marked `reported · unverified` is shown by path only (status
-  unknown, not scanned) and is never a write target. Reported folders are only
-  inspected when their resolved path is inside an authorized local models root,
-  and symlinks inside a reported folder are only followed when their targets
-  resolve inside those roots; unresolved or outside targets are skipped with a
-  warning. Kiyora's own `.kiyora-downloads` and `.kiyora-trash` folders and
-  ComfyUI's `custom_nodes` and `datasets` are left out. Warnings such as `.part`
-  files, broken symlinks, search truncation or a slow `/mnt/c` mount are
+  context; a folder that is not an approved source and is marked
+  `reported · unverified` is shown by path only (status unknown, not scanned) and
+  is never a write target. Reported folders are only inspected when their
+  resolved path is inside an authorized local models root, and symlinks inside a
+  reported folder are only followed when their targets resolve inside those
+  roots; unresolved or outside targets are skipped with a warning. Approved
+  extra sources are always read-only and scanned only within their own folders.
+  Kiyora's own `.kiyora-downloads` and `.kiyora-trash` folders and ComfyUI's
+  `custom_nodes` and `datasets` are left out. Warnings such as `.part` files,
+  broken symlinks, slow mounts, shadowing or unreadable entries are
   informational.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
@@ -53,16 +90,24 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
 1. Open **Settings → Models → Custom models**. The resolved models root is shown
    at the top, with **Copy path**, **Open folder**, **Reload profiles** and
    **Read model guide** actions.
-2. Pick a profile in Create. If its files are missing, the composer shows a
+2. If models already exist elsewhere, choose **Find existing models**. Select
+   the folders you trust (for example a local ComfyUI `models` tree), choose
+   **Add selected**, and wait for the read-only scan to complete. Or choose
+   **Add model folder manually**, enter the path and optionally a single
+   category, preview it, and choose **Add source**.
+3. Pick a profile in Create. If its files are missing, the composer shows a
    **Missing models** warning listing the exact required filenames. Use **Copy
    required filenames**, **Open models folder**, **Reload profiles** or **Ask
-   Kira**.
-3. Put each required file in the matching subfolder under the models root, for
-   example `checkpoints/`, `diffusion_models/`, `text_encoders/`, `vae/` or
-   `loras/`. A file in the wrong folder or with a case difference appears under
-   **Near misses** with a suggestion.
-4. Choose **Reload profiles**. The missing-model warning disappears when the
-   profile becomes available.
+   Kira**. A source marked `not visible to ComfyUI` must first be added to
+   ComfyUI's `extra_model_paths.yaml` or folder configuration; an external or
+   adopted ComfyUI is never edited automatically.
+4. Put any missing required file in the matching subfolder under a visible
+   source (usually the models root), for example `checkpoints/`,
+   `diffusion_models/`, `text_encoders/`, `vae/` or `loras/`. A file in the
+   wrong folder or with a case difference appears under **Near misses** with a
+   suggestion.
+5. Choose **Reload profiles**. The missing-model warning disappears when the
+   profile becomes available on the selected renderer.
 
 The inventory and warning also refresh when you reopen **Settings → Models** or
 return focus to the Kiyora window, without resetting an unchanged Create draft
@@ -72,7 +117,7 @@ return focus to the Kiyora window, without resetting an unchanged Create draft
 
 A profile is two files under `workflows/<id>/`: `manifest.json` and an
 API-format `workflow.json`. No Python changes are needed. List every model the
-workflow uses in `requires_models`, relative to `KIYORA_MODELS_DIR`:
+workflow uses in `requires_models`, relative to a visible model source:
 
 ```json
 {
@@ -102,7 +147,7 @@ in [profiles.md](profiles.md).
    It creates no profile, download, job or executable workflow.
 4. If you want to keep the reviewed graph as a profile, add its
    `workflows/<id>/manifest.json` and `workflow.json` as in Path 2, place any
-   required model files under the models root, and reload profiles.
+   required model files under a visible source, and reload profiles.
 
 ## Downloading with Hugging Face (copyable example)
 
@@ -145,14 +190,22 @@ Kira chat, profiles or workflow files.
 ## Troubleshooting
 
 - **Profile stays unavailable after adding a file:** check the exact relative
-  path and filename from the warning, then choose **Reload profiles**. Open the
-  Custom models card and look under **Near misses** for a wrong folder, case
-  mismatch or close name.
+  path and filename from the warning, confirm the source is marked `visible to
+  ComfyUI` for the renderer, then choose **Reload profiles**. Open the Custom
+  models card and look under **Near misses**, and check whether another folder
+  earlier in ComfyUI's search order shadows the filename.
+- **Detected folder is not visible to ComfyUI:** add the folder to ComfyUI's
+  `extra_model_paths.yaml` or folder configuration, restart/reload ComfyUI, and
+  choose **Rescan** or reopen Settings. Kiyora never edits an external/adopted
+  ComfyUI configuration.
+- **Auto-detect finds nothing:** the manual form opens automatically; enter the
+  folder path and category there. Automatic discovery never crawls the home
+  directory or whole disks.
 - **`.part`, `.tmp`, `.download` or `.incomplete` warnings:** remove the
   unfinished download or finish it, then reload profiles.
-- **Models root missing or not writable:** check `KIYORA_MODELS_DIR` in `.env`
-  or `kiyora.toml` (see [configuration.md](configuration.md)). On WSL, confirm
-  the ext4 VHDX/model disk is mounted before starting Kiyora (see
+- **Models root missing or not writable:** check `KIYORA_MODELS_DIR` in
+  `kiyora.toml` or the environment (see [configuration.md](configuration.md)).
+  On WSL, confirm the ext4 VHDX/model disk is mounted before starting Kiyora (see
   [operations.md](operations.md)).
 - **Need Kira's help:** choose **Ask Kira** beside a warning, missing profile or
   failed operation. Kira can read the live model inventory through her typed

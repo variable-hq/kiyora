@@ -46,6 +46,7 @@ print(json.dumps({
     "output_dir": str(config.OUTPUT_DIR),
     "log_dir": str(config.LOG_DIR),
     "models_dir": str(config.MODELS_DIR),
+    "model_paths": [str(item) for item in config.MODEL_PATHS],
     "comfy_input_dir": str(config.COMFY_INPUT_DIR),
     "chat_dir": str(config.CHAT_DIR),
     "port": config.PORT,

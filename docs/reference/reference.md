@@ -24,7 +24,8 @@ runtime data lives and the main HTTP routes. `AGENTS.md` points here.
 | `upscale` | utility | **Upscale**; Real-ESRGAN 2×/4× |
 
 A profile becomes available when every path in `requires_models` exists under
-`KIYORA_MODELS_DIR`. Adding a profile requires only the two JSON files.
+`KIYORA_MODELS_DIR` or an approved read-only source visible to the active local
+ComfyUI renderer. Adding a profile requires only the two JSON files.
 
 **Local vs Paid.** The profile picker lists Local profiles first and Paid profiles
 beneath them; a Paid profile carries a gold coin chip and Generate shows its cost
