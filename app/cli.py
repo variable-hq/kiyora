@@ -1140,8 +1140,18 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                 override_exceeds_specs=args.override_exceeds_specs,
             )
         except SetupModelError as exc:
-            preview_only = args.plan and exc.code == "FIT_OVERRIDE_REQUIRED"
-            if not preview_only and exc.code not in {"RENDERER_BLOCKED", "MODEL_BLOCKED"}:
+            blocked_codes = {"RENDERER_BLOCKED", "MODEL_BLOCKED"}
+            if args.plan and exc.code == "FIT_OVERRIDE_REQUIRED":
+                # Validate the rest of the selection; this preview is not shown.
+                try:
+                    await coordinator.preview(
+                        variant_ids=args.variant or None,
+                        override_exceeds_specs=True,
+                    )
+                except SetupModelError as checked:
+                    if checked.code not in blocked_codes:
+                        raise
+            elif exc.code not in blocked_codes:
                 raise
             plan = await coordinator.plan()
             plan["requested_variant_ids"] = list(
