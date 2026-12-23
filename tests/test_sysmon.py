@@ -93,6 +93,12 @@ def test_memory_snapshot_on_macos(monkeypatch):
     assert sysmon.memory_snapshot()["total_mb"] == 0
 
 
+def test_command_output_is_not_localized(monkeypatch):
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+
+    assert sysmon._command_output("sh", "-c", "echo $LC_ALL") == "C\n"
+
+
 def test_system_endpoint(temp_db_for_api, monkeypatch):
     from fastapi.testclient import TestClient
 

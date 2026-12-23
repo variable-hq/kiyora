@@ -88,8 +88,12 @@ def nvidia_gpu_expected() -> bool:
 
 
 def _command_output(*command: str) -> str:
+    # The C locale keeps decimal separators parseable.
+    env = {**os.environ, "LC_ALL": "C"}
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=3)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=3, env=env
+        )
     except (OSError, subprocess.SubprocessError):
         return ""
     return result.stdout if result.returncode == 0 else ""

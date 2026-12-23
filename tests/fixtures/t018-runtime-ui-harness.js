@@ -80,7 +80,11 @@ class Element {
   removeAttribute(name) {
     delete this[name];
   }
-  remove() {}
+  remove() {
+    if (!this.parent) return;
+    this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = null;
+  }
   focus() {
     document.activeElement = this;
   }
@@ -533,7 +537,7 @@ async function main() {
   assert.equal(
     bySelector("#metrics-resources").children[0].children[1]
       .children[0].style.width,
-    undefined,
+    "",
   );
 
   harness.renderResources({
@@ -574,6 +578,18 @@ async function main() {
   );
   assert.equal(meters()[1]["aria-label"], "VRAM");
   assert.match(meters()[0]["aria-label"], /^GPU: 40% utilization/);
+
+  const gpuSample = (util_pct, temp_c, vram_used_mb = 8110) => ({
+    gpu: { name: "Fixture GPU", util_pct, vram_used_mb, vram_total_mb: 8192, temp_c },
+    ram: { used_mb: 4096, total_mb: 16384, used_pct: 25 },
+    sampled_at: Date.now() / 1000,
+  });
+  const vramTip = meters()[1].querySelector(".hover-tip");
+  vramTip.focus();
+  harness.renderResources(gpuSample(40, 60, 8150));
+  assert.equal(meters()[1].querySelector(".hover-tip"), vramTip);
+  assert.equal(document.activeElement, vramTip);
+  assert.match(vramTip["aria-label"], /8\.0 GB of 8\.0 GB/);
 
   harness.renderResources({
     gpu: null,

@@ -5585,7 +5585,6 @@ function resourceSampleAge(sampledAt) {
 function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
   const grid = $("#metrics-resources");
   if (!grid) return;
-  grid.innerHTML = "";
   const age = resourceSampleAge(sampledAt);
   const stale = age !== null
     && (unavailable || age * 1000 > RESOURCE_STALE_MS);
@@ -5663,36 +5662,58 @@ function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsen
     unavailableRow("RAM", "No readable host RAM sample");
   }
 
-  for (const row of rows) {
-    const wrap = document.createElement("div");
-    wrap.className = `resource ${row.state}${row.hot ? " hot" : ""}`;
-    wrap.setAttribute("role", "group");
-    // A warning icon already reads the sentence, so the group only names the meter.
-    wrap.setAttribute("aria-label", row.warning ? row.label : row.text);
-    if (!row.warning) wrap.title = row.text;
-    const head = document.createElement("div");
-    head.className = "resource-head";
-    const name = document.createElement("span");
-    name.textContent = row.label;
-    const valueWrap = document.createElement("span");
-    valueWrap.className = "resource-value";
-    if (row.head) {
-      const value = document.createElement("b");
-      value.textContent = row.head;
-      valueWrap.appendChild(value);
-    }
-    if (row.warning) valueWrap.appendChild(hoverTip("warn", row.warning));
-    head.append(name, valueWrap);
-    const track = document.createElement("div");
-    track.className = "resource-track";
-    const fill = document.createElement("div");
-    fill.className = "resource-fill" + (row.hot ? " warm" : "");
-    if (row.util !== null) fill.style.width = row.util + "%";
-    track.appendChild(fill);
-    wrap.append(head);
-    if (row.state !== "absent") wrap.append(track);
-    grid.appendChild(wrap);
+  // Update meters in place: rebuilding them would drop focus from a warning icon.
+  const labels = rows.map((row) => row.label).join();
+  if ([...grid.children].map((meter) => meter.dataset.meter).join() !== labels) {
+    grid.replaceChildren(...rows.map((row) => resourceMeter(row.label)));
   }
+  rows.forEach((row, index) => updateResourceMeter(grid.children[index], row));
+}
+
+function resourceMeter(label) {
+  const wrap = document.createElement("div");
+  wrap.dataset.meter = label;
+  wrap.setAttribute("role", "group");
+  const head = document.createElement("div");
+  head.className = "resource-head";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const valueWrap = document.createElement("span");
+  valueWrap.className = "resource-value";
+  valueWrap.appendChild(document.createElement("b"));
+  head.append(name, valueWrap);
+  const track = document.createElement("div");
+  track.className = "resource-track";
+  const fill = document.createElement("div");
+  fill.className = "resource-fill";
+  track.appendChild(fill);
+  wrap.append(head, track);
+  return wrap;
+}
+
+function updateResourceMeter(wrap, row) {
+  wrap.className = `resource ${row.state}${row.hot ? " hot" : ""}`;
+  // A warning icon already reads the sentence, so the group only names the meter.
+  wrap.setAttribute("aria-label", row.warning ? row.label : row.text);
+  if (row.warning) wrap.removeAttribute("title");
+  else wrap.setAttribute("title", row.text);
+  const valueWrap = wrap.querySelector(".resource-value");
+  const value = valueWrap.children[0];
+  value.textContent = row.head;
+  value.hidden = !row.head;
+  const tip = valueWrap.querySelector(".hover-tip");
+  if (!row.warning) {
+    tip?.remove();
+  } else if (tip) {
+    tip.dataset.tooltip = row.warning;
+    tip.setAttribute("aria-label", row.warning);
+  } else {
+    valueWrap.appendChild(hoverTip("warn", row.warning));
+  }
+  wrap.querySelector(".resource-track").hidden = row.state === "absent";
+  const fill = wrap.querySelector(".resource-fill");
+  fill.className = "resource-fill" + (row.hot ? " warm" : "");
+  fill.style.width = row.util === null ? "" : row.util + "%";
 }
 
 function renderResourceLine(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
