@@ -197,7 +197,7 @@
       </section>
     </aside>
 
-    <section class="stagecol result" aria-label="Result">
+    <section class="stagecol result" aria-label="Result" tabindex="0">
       <div class="monitor" id="monitor">
         <div class="mon-tl">
           <button class="badge status-chip" id="monitor-job-status" type="button" disabled>
@@ -207,6 +207,16 @@
           <span class="recipe-badge hidden" id="result-recipe-badge"></span>
         </div>
         <div class="mon-tr"><span class="chip sq neutral hidden" id="monitor-profile"></span></div>
+        <div class="compare-zoom result-zoom hidden" id="result-zoom" role="group" aria-label="Zoom and pan">
+          <button class="icon-btn" id="btn-result-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-minus"></use></svg>
+          </button>
+          <button class="ghost small compare-zoom-reset" id="btn-result-zoom-reset" type="button"
+                  title="Reset zoom and pan" aria-label="Reset zoom and pan">100%</button>
+          <button class="icon-btn" id="btn-result-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-plus"></use></svg>
+          </button>
+        </div>
 
         <div class="empty" id="result-empty">
           <div class="empty-art"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-image"></use></svg></div>
@@ -228,12 +238,12 @@
       <div class="transport" role="toolbar" aria-label="Result controls">
         <div class="grp">
           <button class="ib" id="btn-result-prev" type="button"
-                  title="Previous result (older)" aria-label="Previous result" disabled>
+                  title="Newer result (towards latest)" aria-label="Previous result" disabled>
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-prev"></use></svg>
           </button>
           <span class="count" id="result-count" aria-live="polite">0 / 0</span>
           <button class="ib" id="btn-result-next" type="button"
-                  title="Next result (newer)" aria-label="Next result" disabled>
+                  title="Older result (towards past)" aria-label="Next result" disabled>
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-next"></use></svg>
           </button>
         </div>

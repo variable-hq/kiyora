@@ -98,17 +98,11 @@
         <div class="output-actions">
           <a class="output-action" href="{{ card.files[0].download_url }}" download
              title="Download" aria-label="Download">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 4v10m0 0 4-4m-4 4-4-4M5 19h14"/>
-            </svg>
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-download"></use></svg>
           </a>
           <button class="output-action" type="button" data-folder="{{ card.id }}"
                   title="Open output folder" aria-label="Open output folder">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>
-            </svg>
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-folder"></use></svg>
           </button>
         </div>
         <div class="output-body">

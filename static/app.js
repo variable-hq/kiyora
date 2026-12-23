@@ -91,6 +91,7 @@ const state = {
   queue: {},
   queueModes: {},
   compare: { a: null, b: null, zoom: 1, panX: 0, panY: 0 },
+  resultView: { zoom: 1, panX: 0, panY: 0 },
   pendingCompareA: null,
   pendingCompareJobId: null,
   reviseRefs: [],
@@ -150,6 +151,10 @@ const PROFILE_STORAGE = "kiyora_profile";
 const MODE_STORAGE = "kiyora_mode";
 const GALLERY_HANDOFF_KEY = "kiyora_gallery_reference";
 const RESOURCE_STALE_MS = 10000;
+const RESULT_ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+const RESULT_BASE_ZOOM = 1;
+const RESULT_MIN_ZOOM = RESULT_ZOOM_LEVELS[0];
+const RESULT_MAX_ZOOM = RESULT_ZOOM_LEVELS[RESULT_ZOOM_LEVELS.length - 1];
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -4725,6 +4730,7 @@ function renderJobDetails(job) {
 function renderJob(job) {
   const previousId = state.currentJob && state.currentJob.id;
   state.currentJob = job;
+  if (previousId !== job.id) resultResetView();
   if (job.id === state.latestJobId) {
     state.latestJob = job;
     state.latestStatus = job.status;
@@ -4941,6 +4947,9 @@ function renderJob(job) {
     media.classList.add("hidden");
     actions.classList.remove("hidden");
   }
+  const hasMedia = Boolean(media.querySelector?.("img, video"));
+  $("#result-zoom")?.classList.toggle("hidden", !hasMedia);
+  resultApplyView();
 
   if (job.status === "failed" && job.error) {
     errorBox.classList.remove("hidden");
@@ -5039,11 +5048,11 @@ function updateResultNav() {
     ? jobs.findIndex((job) => job.id === state.currentJob.id)
     : -1;
   const known = index >= 0;
-  // History is newest first: older is +1, newer is -1.
-  prev.disabled = !known || index >= jobs.length - 1;
-  next.disabled = !known || index <= 0;
-  prev.title = prev.disabled ? "No older result in this view" : "Previous result (older)";
-  next.title = next.disabled ? "No newer result in this view" : "Next result (newer)";
+  // History is newest first: newest/latest is -1, older/past is +1.
+  prev.disabled = !known || index <= 0;
+  next.disabled = !known || index >= jobs.length - 1;
+  prev.title = prev.disabled ? "No newer result in this view" : "Newer result (towards latest)";
+  next.title = next.disabled ? "No older result in this view" : "Older result (towards past)";
   const count = $("#result-count");
   if (count) {
     const size = HISTORY_PAGE_SIZES.includes(Number(state.historyPageSize))
@@ -5054,6 +5063,145 @@ function updateResultNav() {
     count.textContent = `${shown} / ${state.historyTotal}`;
   }
   markHistorySelection();
+}
+
+function resultViewState() {
+  if (!state.resultView || typeof state.resultView !== "object") {
+    state.resultView = { zoom: RESULT_BASE_ZOOM, panX: 0, panY: 0 };
+  }
+  const view = state.resultView;
+  const zoom = Number(view.zoom);
+  if (!Number.isFinite(zoom) || zoom <= 0) {
+    view.zoom = RESULT_BASE_ZOOM;
+  } else {
+    view.zoom = Math.max(RESULT_MIN_ZOOM, Math.min(RESULT_MAX_ZOOM, zoom));
+  }
+  view.panX = Number(view.panX) || 0;
+  view.panY = Number(view.panY) || 0;
+  return view;
+}
+
+function resultClampPan() {
+  const view = resultViewState();
+  const surface = $("#result-media");
+  if (!surface) return;
+  if (view.zoom <= RESULT_BASE_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+    return;
+  }
+  const media = surface.querySelector?.("img, video");
+  const width = Number(media?.clientWidth || surface.clientWidth || 0);
+  const height = Number(media?.clientHeight || surface.clientHeight || 0);
+  const maxX = Math.max(0, (width * (view.zoom - 1)) / 2);
+  const maxY = Math.max(0, (height * (view.zoom - 1)) / 2);
+  view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
+  view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
+}
+
+function resultApplyView() {
+  const surface = $("#result-media");
+  if (!surface) return;
+  const view = resultViewState();
+  resultClampPan();
+  surface.style?.setProperty?.("--result-zoom", String(view.zoom));
+  surface.style?.setProperty?.("--result-pan-x", view.panX + "px");
+  surface.style?.setProperty?.("--result-pan-y", view.panY + "px");
+  const stage = $("#monitor");
+  if (stage) {
+    stage.classList.toggle("is-zoomed", view.zoom > RESULT_BASE_ZOOM);
+    if (view.zoom <= RESULT_BASE_ZOOM) stage.classList.remove("is-panning");
+  }
+  const zoomOut = $("#btn-result-zoom-out");
+  const zoomIn = $("#btn-result-zoom-in");
+  const reset = $("#btn-result-zoom-reset");
+  if (zoomOut) zoomOut.disabled = view.zoom <= RESULT_MIN_ZOOM;
+  if (zoomIn) zoomIn.disabled = view.zoom >= RESULT_MAX_ZOOM;
+  if (reset) {
+    reset.disabled =
+      Math.abs(view.zoom - RESULT_BASE_ZOOM) < 0.001 &&
+      view.panX === 0 &&
+      view.panY === 0;
+    reset.textContent = Math.round(view.zoom * 100) + "%";
+  }
+}
+
+function resultSetZoom(value) {
+  const view = resultViewState();
+  const next = Math.max(
+    RESULT_MIN_ZOOM,
+    Math.min(RESULT_MAX_ZOOM, Number(value) || RESULT_MIN_ZOOM),
+  );
+  view.zoom = next;
+  if (next <= RESULT_BASE_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+  }
+  resultApplyView();
+}
+
+function resultStepZoom(direction) {
+  const current = resultViewState().zoom;
+  const next = direction > 0
+    ? RESULT_ZOOM_LEVELS.find((level) => level > current + 0.001) ?? RESULT_MAX_ZOOM
+    : [...RESULT_ZOOM_LEVELS].reverse().find((level) => level < current - 0.001) ?? RESULT_MIN_ZOOM;
+  resultSetZoom(next);
+}
+
+function resultResetView() {
+  const view = resultViewState();
+  view.zoom = RESULT_BASE_ZOOM;
+  view.panX = 0;
+  view.panY = 0;
+  resultApplyView();
+}
+
+function bindResultView() {
+  const stage = $("#monitor");
+  const surface = $("#result-media");
+  if (!stage || !surface) return;
+  let dragging = null;
+  const start = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    const view = resultViewState();
+    if (view.zoom <= RESULT_BASE_ZOOM) return;
+    if (event.target?.closest?.("button, a, input, select, textarea, video")) return;
+    dragging = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    stage.setPointerCapture?.(event.pointerId);
+    stage.classList.add("is-panning");
+    event.preventDefault?.();
+  };
+  const move = (event) => {
+    if (!dragging) return;
+    const dx = event.clientX - dragging.x;
+    const dy = event.clientY - dragging.y;
+    dragging.x = event.clientX;
+    dragging.y = event.clientY;
+    const view = resultViewState();
+    view.panX += dx;
+    view.panY += dy;
+    resultApplyView();
+  };
+  const end = () => {
+    if (!dragging) return;
+    stage.classList.remove("is-panning");
+    dragging = null;
+  };
+  stage.addEventListener("pointerdown", start);
+  stage.addEventListener("pointermove", move);
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+  $("#btn-result-zoom-out")?.addEventListener("click", () => resultStepZoom(-1));
+  $("#btn-result-zoom-reset")?.addEventListener("click", resultResetView);
+  $("#btn-result-zoom-in")?.addEventListener("click", () => resultStepZoom(1));
+  window.addEventListener("resize", () => {
+    if (!$("#result-media")?.classList.contains("hidden")) resultApplyView();
+  });
+  resultApplyView();
 }
 
 function renderTransportMeta(job) {
@@ -5108,14 +5256,49 @@ function openHistoryJob(job, { scroll = false } = {}) {
   }
 }
 
-function navigateResult(chrono) {
-  // chrono: -1 older, +1 newer.
+function navigateResult(direction) {
+  // direction: +1 toward latest/newer, -1 toward past/older.
   const jobs = state.historyJobs || [];
   const index = state.currentJob
     ? jobs.findIndex((job) => job.id === state.currentJob.id)
     : -1;
-  const target = index >= 0 ? jobs[index - chrono] : null;
-  if (target) openHistoryJob(target);
+  const target = index >= 0 ? jobs[index - direction] : null;
+  if (!target) return false;
+  openHistoryJob(target);
+  return true;
+}
+
+function handleResultKeydown(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  const target = event.target;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
+  const direction = event.key === "ArrowLeft" ? 1 : -1;
+  if (navigateResult(direction)) event.preventDefault();
+}
+
+function handleHistoryKeydown(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const target = event.target;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
+  const jobs = state.historyJobs || [];
+  if (!jobs.length) return;
+  const index = state.currentJob
+    ? jobs.findIndex((job) => job.id === state.currentJob.id)
+    : -1;
+  const next = event.key === "ArrowDown"
+    ? (index < 0 ? 0 : Math.min(jobs.length - 1, index + 1))
+    : (index < 0 ? jobs.length - 1 : Math.max(0, index - 1));
+  if (next === index) return;
+  event.preventDefault();
+  const job = jobs[next];
+  openHistoryJob(job);
+  if (target?.closest?.("#history-list")) {
+    const row = $$("#history-list .history-item")
+      .find((entry) => entry.dataset.jobId === job.id);
+    row?.querySelector(".history-open")?.focus();
+  }
 }
 
 function setCreateTab(name, { focus = false } = {}) {
@@ -5251,6 +5434,18 @@ async function loadHistory(page = state.historyPage) {
           compareOffer(compareItemFromJob(job, job.outputs[0], 0));
         });
         actions.appendChild(compare);
+      }
+      if (job.outputs?.length) {
+        const first = job.outputs[0];
+        const download = document.createElement("a");
+        download.className = "history-action";
+        download.href = withToken(first.url + "?download=1");
+        download.download = first.download_name || first.path?.split("/").pop() || "";
+        download.appendChild(uiIcon("download"));
+        download.title = "Download result";
+        download.setAttribute("aria-label", download.title);
+        download.addEventListener("click", (event) => event.stopPropagation());
+        actions.appendChild(download);
       }
       const action = document.createElement("button");
       action.type = "button";
@@ -8337,6 +8532,8 @@ function resetResult() {
   $("#progress-wrap").classList.add("hidden");
   $("#result-media").innerHTML = "";
   $("#result-media").classList.add("hidden");
+  $("#result-zoom")?.classList.add("hidden");
+  resultResetView();
   $("#result-actions").classList.add("hidden");
   $("#result-error").classList.add("hidden");
   $("#result-error").textContent = "";
@@ -10395,13 +10592,16 @@ function bind() {
   $("#btn-open-folder").addEventListener("click", openResultFolder);
   $("#btn-revise-submit").addEventListener("click", reviseImage);
   $("#btn-describe-prompt").addEventListener("click", describeAsPrompt);
-  $("#btn-result-prev").addEventListener("click", () => navigateResult(-1));
-  $("#btn-result-next").addEventListener("click", () => navigateResult(1));
+  $("#btn-result-prev").addEventListener("click", () => navigateResult(1));
+  $("#btn-result-next").addEventListener("click", () => navigateResult(-1));
+  $(".stagecol.result")?.addEventListener("keydown", handleResultKeydown);
+  bindResultView();
   $("#btn-compare-parent").addEventListener("click", compareWithParent);
   $("#btn-compare-reference").addEventListener("click", compareWithReference);
   $("#btn-use-input").addEventListener("click", useAsInput);
   $("#btn-upscale-2").addEventListener("click", () => upscale(2));
   $("#btn-refresh").addEventListener("click", loadHistory);
+  $("#create-panel-history").addEventListener("keydown", handleHistoryKeydown);
   // In select mode a row click toggles the row instead of opening it.
   $("#history-list").addEventListener("click", (event) => {
     if (!state.historySelecting || event.target.closest(".history-check")) return;

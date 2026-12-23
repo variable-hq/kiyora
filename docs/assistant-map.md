@@ -139,9 +139,11 @@ and [kira.md](guides/kira.md).
   **Ask Kira** actions.
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
-  `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows) and the icon group
+  `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows: left toward latest, right toward past; Left/Right keys work on the focused Result view) and the icon group
   `#result-icon-group` with `#btn-download`, `#btn-open-folder`, `#btn-delete`
-  and `#btn-retry`, plus `#btn-use-input`, `#btn-upscale-2`,
+  and `#btn-retry`, the `#result-zoom` controls (`#btn-result-zoom-out`,
+  `#btn-result-zoom-reset`, `#btn-result-zoom-in`) and drag-to-pan on `#monitor`,
+  plus `#btn-use-input`, `#btn-upscale-2`,
   `#btn-compare-parent`, `#btn-compare-reference`, `#btn-cancel`,
   `#btn-describe-prompt`, `#btn-save-result-recipe`, `#btn-stop-decode`
   (under the output). The status bar `#create-status-bar` below it holds
@@ -158,13 +160,15 @@ and [kira.md](guides/kira.md).
 - Right pane, tabs `#create-tab-history`, `#create-tab-metrics` and
   `#create-tab-recipes` with panels `#create-panel-history`,
   `#create-panel-metrics` and `#create-panel-recipes`.
-  - History: `#history-list`, `#history-pager`, `#history-page`,
+  - History: **Up** / **Down** arrows browse results while focus is in
+    `#create-panel-history`; `#history-list`, `#history-pager`, `#history-page`,
     `#history-page-size` (5, 10, 15 or 20 per page), `#btn-history-first`,
     `#btn-history-prev`, `#btn-history-next`, `#btn-refresh`,
     `#btn-see-all` (in `#history-bar`, opens `/outputs`).
     `#btn-history-select` starts select mode (`#history-select-bar`,
     `#history-select-all`: `#btn-history-download`, `#btn-history-compare`,
-    `#btn-history-delete`, `#btn-history-select-done`).
+    `#btn-history-delete`, `#btn-history-select-done`). Row action icons
+    download, compare and delete/stop each job.
   - Metrics: `#job-status` (clickable last-run chip: status + age / progress;
     failed opens the error log), `#metrics-cards` (today + success rate, avg,
     queue, then P95 in Local or the settled spend in Paid) and

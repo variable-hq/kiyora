@@ -325,11 +325,11 @@
     const actions = document.createElement("div");
     actions.className = "output-actions";
     if (first) {
-      const download = actionLink(first.download_url, "external", "Download");
+      const download = actionLink(first.download_url, "download", "Download");
       download.download = "";
       actions.appendChild(download);
     }
-    const reveal = actionButton("external", "Open output folder");
+    const reveal = actionButton("folder", "Open output folder");
     reveal.dataset.open = item.id;
     actions.appendChild(reveal);
     const reuse = actionButton("image", "Use as Create reference");

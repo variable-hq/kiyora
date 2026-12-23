@@ -423,6 +423,7 @@ def test_result_panel_has_previous_and_next_navigation(temp_db_for_api):
     assert 'id="btn-result-next"' in html
     assert 'aria-label="Previous result"' in html
     assert 'aria-label="Next result"' in html
+    assert 'class="stagecol result" aria-label="Result" tabindex="0"' in html
 
 
 def test_panes_use_decoupled_columns(temp_db_for_api):
