@@ -267,7 +267,13 @@ class SetupRepairService:
                 source="llm",
             ))
 
-        missing_models = self._missing_models(setup_plan)
+        setup_complete = runtime_ready and (
+            llm_mapping is None or llm_ready
+        )
+        # Starter-pack downloads are optional once the configured runtime and
+        # LLM are ready: existing custom models can be in use, and a missing
+        # recommended starter file must not keep the Repair wizard visible.
+        missing_models = [] if setup_complete else self._missing_models(setup_plan)
         for item in missing_models:
             variant = item["variant"]
             partial = item["partial"]

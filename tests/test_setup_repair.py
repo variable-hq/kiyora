@@ -308,6 +308,38 @@ async def test_plan_recognizes_models_in_reported_external_folders(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_complete_setup_ignores_missing_optional_starter_model(tmp_path):
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "reasons": [],
+    }
+    llm = {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=runtime,
+            llm=llm,
+            recommended=["starter-image-sdxl-4step"],
+        ),
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is False
+    assert plan["issues"] == []
+    assert plan["actions"] == []
+
+
+@pytest.mark.asyncio
 async def test_plan_is_clear_when_setup_is_complete(tmp_path):
     runtime = {
         "ready": True,
@@ -589,11 +621,12 @@ async def test_runtime_only_plan_does_not_offer_run_setup(tmp_path):
 @pytest.mark.asyncio
 async def test_execute_rejects_preview_runtime_change_before_confirm(tmp_path):
     runtime = {
-        "ready": True,
+        "ready": False,
         "blocked": False,
-        "install": False,
-        "completion_ready": True,
-        "actions": [],
+        "install": True,
+        "state": "provisionable",
+        "action": "install_managed",
+        "actions": ["install_managed"],
         "reasons": [],
     }
     llm = {
@@ -604,12 +637,11 @@ async def test_execute_rejects_preview_runtime_change_before_confirm(tmp_path):
         "reasons": [],
     }
     changed_runtime = {
-        "ready": False,
+        "ready": True,
         "blocked": False,
-        "install": True,
-        "state": "provisionable",
-        "action": "install_managed",
-        "actions": ["install_managed"],
+        "install": False,
+        "completion_ready": True,
+        "actions": [],
         "reasons": [],
     }
     service, model_setup, _stack = _service(

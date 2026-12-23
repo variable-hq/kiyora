@@ -72,6 +72,10 @@ sources.
   `custom_nodes` and `datasets` are left out. Warnings such as `.part` files,
   broken symlinks, slow mounts, shadowing or unreadable entries are
   informational.
+- **Repair wizard stays out of the way.** Once the configured ComfyUI runtime
+  and Local Qwen are ready, a missing optional starter-pack download (such as
+  SDXL Lightning 4-step) is not treated as an active setup issue; use Settings →
+  Models only if you want to install it.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The
