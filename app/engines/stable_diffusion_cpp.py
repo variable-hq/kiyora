@@ -108,11 +108,12 @@ class StableDiffusionCppClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = (base_url or config.SDCPP_URL).rstrip("/")
+        self._timeout = float(timeout)
         key = api_key if api_key is not None else api_key_value()
         headers = {"X-Api-Key": key} if key else {}
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
-            timeout=timeout,
+            timeout=self._timeout,
             headers=headers,
             transport=transport,
         )
@@ -129,13 +130,23 @@ class StableDiffusionCppClient:
         timeout: float | None = None,
         allow_statuses: Sequence[int] = (),
     ) -> Any:
+        # Passing timeout=None to httpx disables timeouts entirely; use the
+        # client default unless a caller asks for a specific bound.
+        request_timeout = self._timeout if timeout is None else timeout
         try:
             response = await self._client.request(
                 method,
                 path,
                 json=json_payload,
-                timeout=timeout,
+                timeout=request_timeout,
             )
+        except httpx.ConnectError as exc:
+            error = EngineUnavailable(
+                f"stable-diffusion.cpp is not reachable at {self.base_url}.",
+                code="unavailable",
+            )
+            error.connect_failed = True
+            raise error from exc
         except httpx.TimeoutException as exc:
             raise EngineUnavailable(
                 "stable-diffusion.cpp did not respond in time.",
@@ -306,11 +317,18 @@ class StableDiffusionCppClient:
                 cancel_deadline = time.monotonic() + max(0.1, cancel_timeout)
                 with contextlib.suppress(EngineError):
                     await self.cancel(job_id, timeout=min(3.0, cancel_timeout))
+            poll_timeout = min(max(0.05, self._timeout), 3.0)
+            if cancel_deadline is not None:
+                poll_timeout = min(
+                    poll_timeout,
+                    max(0.05, cancel_deadline - time.monotonic()),
+                )
             status = await _job_with_retries(
                 self,
                 job_id,
                 attempts=max(1, int(poll_retries)),
                 retry_delay=poll,
+                timeout=poll_timeout,
             )
             if on_progress is not None:
                 with contextlib.suppress(Exception):
@@ -769,6 +787,7 @@ def build_sdcpp_request(
     capabilities: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Map a Kiyora profile/job to the pinned native request body."""
+    raw_sidecar = sidecar
     sidecar = _effective_sidecar(profile, sidecar)
     kind = str(sidecar.get("mode") or ("vid_gen" if profile.kind == "video" else "img_gen"))
     if kind not in {"img_gen", "vid_gen"}:
@@ -817,7 +836,28 @@ def build_sdcpp_request(
     if not isinstance(model_fields, Mapping):
         model_fields = {}
 
+    raw_model_fields = raw_sidecar.get("model_fields")
+    effective_model_fields = sidecar.get("model_fields") or {}
+    pinned_defaults: dict[str, str] = {}
+    if isinstance(raw_model_fields, Mapping) and isinstance(
+        effective_model_fields, Mapping
+    ):
+        effective_model = sidecar.get("model")
+        effective_models = (
+            effective_model.get("models")
+            if isinstance(effective_model, Mapping)
+            else None
+        )
+        if isinstance(effective_models, Mapping):
+            for field_key, slot in raw_model_fields.items():
+                if str(field_key) in effective_model_fields:
+                    continue
+                selected_value = effective_models.get(str(slot))
+                if isinstance(selected_value, str) and selected_value.strip():
+                    pinned_defaults[str(field_key)] = selected_value.rsplit("/", 1)[-1]
+
     values: dict[str, Any] = dict(profile.defaults)
+    values.update(pinned_defaults)
     values.update(params or {})
     values["prompt"] = prompt
     values["negative"] = negative
@@ -825,7 +865,11 @@ def build_sdcpp_request(
     # Render the manifest's public fields so coercion/select rules still apply.
     from ..workflows import _coerce_value
 
-    for spec in profile.public_fields():
+    try:
+        public_fields = profile.public_fields("stable_diffusion_cpp")
+    except TypeError:
+        public_fields = profile.public_fields()
+    for spec in public_fields:
         key = spec.get("key")
         if not key or key not in values:
             continue

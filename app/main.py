@@ -2256,6 +2256,7 @@ def _make_job(data: JobCreate) -> dict:
     if selected:
         prompt, injected = lora_engine.inject_triggers(prompt, selected)
     params, chosen_presets = preset_engine.resolve(profile, data.params or {}, data.presets)
+    params = profile.normalize_params_for_engine(params, engine_id)
     if editor_normalized is not None:
         params["editor"] = {
             "contract": editor_normalized["contract"],
@@ -2272,7 +2273,8 @@ def _make_job(data: JobCreate) -> dict:
         params["presets"] = chosen_presets
     if injected:
         params["trigger_injected"] = injected
-    validate_request(profile, prompt, data.negative, params, inputs)
+    with engine_context(engine_id):
+        validate_request(profile, prompt, data.negative, params, inputs)
     callback_url = (data.callback_url or "").strip() or None
     if callback_url:
         try:
@@ -2351,12 +2353,13 @@ def _make_job(data: JobCreate) -> dict:
         "item_id": data.item_id,
         "output_subdir": output_subdir,
     }
-    provenance = rating_policy.job_provenance(
-        job_record,
-        registry,
-        backends,
-        lora_registry,
-    )
+    with engine_context(engine_id):
+        provenance = rating_policy.job_provenance(
+            job_record,
+            registry,
+            backends,
+            lora_registry,
+        )
     if provenance is None:
         raise WorkflowError("Job is unavailable under the active content policy")
     job_record["policy_rating"], job_record["policy_origin"] = provenance
@@ -4983,7 +4986,7 @@ async def release_job_runtime_recovery(
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
         raise HTTPException(
             409,
-            "Confirmation is required to release the local GPU lease",
+            "Confirmation is required to free the queue",
         )
     released = await manager.abandon_runtime_recovery(
         job_id,

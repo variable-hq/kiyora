@@ -5238,12 +5238,12 @@ function renderJob(job) {
     releaseButton.classList.toggle("hidden", !recoveryReleaseVisible);
     releaseButton.disabled = recoveryActionBusy;
     releaseButton.textContent = recoveryActionBusy
-      ? "Releasing…"
-      : "Release lease";
+      ? "Freeing…"
+      : "Free the queue";
   }
   if (recoveryState === "recovering") {
     recoveryText.textContent = recoveryReleaseVisible
-      ? "The job stopped. Runtime cleanup is still being confirmed by the server, or release the local GPU lease explicitly."
+      ? "The job stopped. Runtime cleanup is still being confirmed by the server, or free the queue if the server is unreachable. The server may still be rendering."
       : "The job stopped. Runtime cleanup is still being confirmed by the server.";
   } else if (recoveryState === "confirmed") {
     recoveryText.textContent = "The job stopped and runtime cleanup was confirmed.";
@@ -9251,14 +9251,14 @@ async function releaseRuntimeRecovery() {
   if (!state.currentJob) return;
   const targetId = state.currentJob.id;
   const confirmed = window.confirm(
-    "Release the local GPU lease even though stable-diffusion.cpp has not confirmed the job stopped?\n\nOnly do this if the native server is stopped or unreachable.",
+    "Free the queue even though stable-diffusion.cpp has not confirmed the job stopped?\n\nThe server may still be rendering, so only do this if the native server is stopped or unreachable.",
   );
   if (!confirmed) return;
   state.runtimeRecoveryActionId = targetId;
   const button = $("#btn-release-runtime-recovery");
   if (button) {
     button.disabled = true;
-    button.textContent = "Releasing…";
+    button.textContent = "Freeing…";
   }
   try {
     const result = await api(
@@ -9270,18 +9270,18 @@ async function releaseRuntimeRecovery() {
     );
     if (state.currentJob?.id === targetId) {
       renderJob(job);
-      toast("Local GPU lease released.", "ok");
+      toast("Queue freed.", "ok");
     }
   } catch (error) {
     if (state.currentJob?.id === targetId) {
-      toast("Lease release failed: " + error.message, "error");
+      toast("Could not free the queue: " + error.message, "error");
     }
   } finally {
     if (state.runtimeRecoveryActionId === targetId) {
       state.runtimeRecoveryActionId = null;
       if (state.currentJob?.id === targetId && button) {
         button.disabled = false;
-        button.textContent = "Release lease";
+        button.textContent = "Free the queue";
       }
     }
   }

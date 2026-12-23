@@ -269,9 +269,103 @@ class Profile:
             return []
         return sorted(p.name for p in directory.glob("*.safetensors"))
 
-    def public_fields(self) -> list[dict[str, Any]]:
-        """Declared fields are the only caller-selectable profile parameters."""
-        return list(self.fields)
+    def public_fields(self, engine_id: str | None = None) -> list[dict[str, Any]]:
+        """Declared fields are the only caller-selectable profile parameters.
+
+        On stable-diffusion.cpp, a sidecar model option that pins a model field
+        exposes that exact file as the field's only selectable choice so the UI
+        defaults are accepted and unhonoured choices are not offered.
+        """
+        fields = copy.deepcopy(list(self.fields))
+        engine = str(engine_id or current_engine()).strip().lower()
+        if engine != "stable_diffusion_cpp" or not isinstance(self.sdcpp, Mapping):
+            return fields
+        model_fields = self.sdcpp.get("model_fields")
+        if not isinstance(model_fields, Mapping):
+            return fields
+        option, _missing = self.selected_model_option(engine)
+        if not isinstance(option, Mapping):
+            return fields
+        option_model = option.get("model")
+        if not isinstance(option_model, Mapping):
+            return fields
+        option_models = option_model.get("models")
+        if not isinstance(option_models, Mapping):
+            return fields
+        for field_key, slot in model_fields.items():
+            value = option_models.get(str(slot))
+            if not isinstance(value, str) or not value.strip():
+                continue
+            filename = value.rsplit("/", 1)[-1]
+            for field_spec in fields:
+                if field_spec.get("key") != field_key:
+                    continue
+                field_spec["default"] = filename
+                if field_spec.get("type") == "select":
+                    field_spec["options"] = [filename]
+                field_spec["help"] = (
+                    f"Using {value} selected by stable-diffusion.cpp "
+                    "for this install."
+                )
+        return fields
+
+    def native_model_names(self, field_key: str) -> set[str]:
+        """Model filenames the sidecar may pin for a public model field."""
+        sidecar = self.sdcpp
+        if not isinstance(sidecar, Mapping):
+            return set()
+        model_fields = sidecar.get("model_fields")
+        if not isinstance(model_fields, Mapping) or str(field_key) not in model_fields:
+            return set()
+        slot = str(model_fields[str(field_key)])
+        names: set[str] = set()
+
+        def collect(model: Any) -> None:
+            if not isinstance(model, Mapping):
+                return
+            models = model.get("models")
+            if not isinstance(models, Mapping):
+                return
+            value = models.get(slot)
+            if isinstance(value, str) and value.strip():
+                names.add(value)
+                names.add(value.rsplit("/", 1)[-1])
+
+        collect(sidecar.get("model"))
+        defaults = sidecar.get("defaults")
+        if isinstance(defaults, Mapping):
+            collect(defaults.get("model"))
+        for option in sidecar_model_options(sidecar):
+            collect(option.get("model"))
+        return names
+
+    def normalize_params_for_engine(
+        self,
+        params: Mapping[str, Any],
+        engine_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Drop native-only model picks when a job reruns on ComfyUI."""
+        normalized = dict(params or {})
+        engine = str(engine_id or current_engine()).strip().lower()
+        if engine != "comfyui":
+            return normalized
+        fields = {
+            str(field.get("key")): field
+            for field in self.public_fields("comfyui")
+            if isinstance(field, Mapping) and field.get("key")
+        }
+        for key, field_spec in fields.items():
+            if field_spec.get("type") != "select" or key not in normalized:
+                continue
+            value = normalized[key]
+            if value in ("", None):
+                continue
+            options = [str(option) for option in field_spec.get("options", [])]
+            if options and str(value) in options:
+                continue
+            if str(value) in self.native_model_names(key):
+                normalized.pop(key, None)
+        return normalized
 
     def public(self, engine_id: str | None = None) -> dict[str, Any]:
         engine = str(engine_id or current_engine()).strip().lower()
@@ -301,7 +395,7 @@ class Profile:
         with engine_context(engine):
             active_available = self.available()
             active_missing = self.missing_models()
-        active_fields = copy.deepcopy(self.public_fields())
+        active_fields = self.public_fields(engine)
         active_defaults = copy.deepcopy(self.defaults)
         selected_model: str | None = None
         selected_option_id = (
@@ -330,21 +424,7 @@ class Profile:
                             continue
                         if selected_model is None:
                             selected_model = value
-                        filename = value.rsplit("/", 1)[-1]
-                        active_defaults[str(field_key)] = filename
-                        for field_spec in active_fields:
-                            if field_spec.get("key") != field_key:
-                                continue
-                            field_spec["default"] = filename
-                            if field_spec.get("type") == "select":
-                                options = list(field_spec.get("options") or [])
-                                if filename not in options:
-                                    options.append(filename)
-                                field_spec["options"] = options
-                            field_spec["help"] = (
-                                f"Using {value} selected by stable-diffusion.cpp "
-                                "for this install."
-                            )
+                        active_defaults[str(field_key)] = value.rsplit("/", 1)[-1]
         qualification = self.qualification_for_engine(engine)
         return {
             "id": self.id,
@@ -621,7 +701,8 @@ def build_workflow(
     values["prompt"] = prompt
     values["negative"] = negative
 
-    for spec in profile.public_fields():
+    engine = current_engine()
+    for spec in profile.public_fields(engine):
         key = spec.get("key")
         if not key:
             continue
@@ -633,6 +714,22 @@ def build_workflow(
         if spec.get("type") == "select" and values[key] in ("", None):
             values.pop(key)
             continue
+        if spec.get("type") == "select":
+            options = [str(option) for option in spec.get("options", [])]
+            value = str(values[key])
+            native_names = getattr(profile, "native_model_names", None)
+            if (
+                options
+                and value not in options
+                and engine == "comfyui"
+                and callable(native_names)
+                and value in native_names(str(key))
+            ):
+                # Native-only model choices are dropped on ComfyUI so a rerun
+                # keeps the graph's compatible checkpoint instead of sending a
+                # filename ComfyUI cannot load.
+                values.pop(key, None)
+                continue
         values[key] = _coerce_value(spec, values[key])
 
     if "filename_prefix" in profile.params:

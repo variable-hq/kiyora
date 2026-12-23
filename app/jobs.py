@@ -86,6 +86,7 @@ class RuntimeRecovery:
     last_result: dict[str, Any] = field(default_factory=dict)
     engine: str = engine_setup.COMFYUI
     owned_server: bool = False
+    unknown_submit: bool = False
 
 
 class OutputCleanupError(RuntimeError):
@@ -223,8 +224,7 @@ class JobManager:
             "recovering": False,
             "attempts": recovery.attempts,
             "reason": (
-                "Operator released the local GPU lease after cancellation "
-                "could not be confirmed."
+                "Operator freed the queue while the server may still be rendering."
             ),
         }
         self._record_runtime_recovery(job_id, result)
@@ -993,6 +993,18 @@ class JobManager:
                         client=client,
                         timeout=0.5,
                     )
+                elif recovery.unknown_submit:
+                    result = {
+                        "confirmed": False,
+                        "pending_removed": False,
+                        "running_interrupted": False,
+                        "verified": False,
+                        "reason": (
+                            "Submission outcome is unknown; the server may still "
+                            "be rendering."
+                        ),
+                        "state": "unknown_submit",
+                    }
                 else:
                     result = {
                         "confirmed": True,
@@ -1611,6 +1623,10 @@ class JobManager:
         return saved
 
     async def _run_sdcpp(self, job: dict) -> None:
+        with engine_context(engine_setup.STABLE_DIFFUSION_CPP):
+            await self._run_sdcpp_job(job)
+
+    async def _run_sdcpp_job(self, job: dict) -> None:
         job_id = job["id"]
         started = time.monotonic()
         started_iso = db.now_iso()
@@ -1636,6 +1652,8 @@ class JobManager:
         engine_job_id: str | None = None
         terminal_observed = False
         owned_server_recorded = False
+        submit_outcome_unknown = False
+        submit_owned_server = False
         self._owned_outputs[job_id] = set()
         adapter = StableDiffusionCppAdapter()
         try:
@@ -1734,9 +1752,28 @@ class JobManager:
                     )
                 self._set_runtime(job_id, phase="submitting", engine=adapter.id)
                 submit_started = time.monotonic()
-                submission = await adapter.client().submit(payload, kind)
+                submit_owned_server = self._sdcpp_service_recorded_owned()
+                try:
+                    submission = await adapter.client().submit(payload, kind)
+                except EngineUnavailable as exc:
+                    # A refused connection never delivered the request; a
+                    # timeout or transport error after connecting has an unknown
+                    # outcome and may still have started rendering server-side.
+                    if not getattr(exc, "connect_failed", False):
+                        submit_outcome_unknown = True
+                    raise
+                except httpx.ConnectError:
+                    raise
+                except (httpx.TimeoutException, httpx.HTTPError):
+                    submit_outcome_unknown = True
+                    raise
+                except EngineContractError:
+                    submit_outcome_unknown = True
+                    raise
                 engine_job_id = str(submission["id"])
-                owned_server_recorded = self._sdcpp_service_recorded_owned()
+                owned_server_recorded = (
+                    submit_owned_server or self._sdcpp_service_recorded_owned()
+                )
                 submitted_iso = db.now_iso()
                 db.update_job(
                     job_id,
@@ -1951,6 +1988,24 @@ class JobManager:
             prompt_id = str(
                 (current or {}).get("comfy_prompt_id") or engine_job_id or ""
             ).strip()
+            unknown_submit = bool(submit_outcome_unknown and not engine_job_id)
+            if (
+                current is not None
+                and current.get("status") in {"cancelled", "failed"}
+                and unknown_submit
+                and cancellation is None
+            ):
+                cancellation = {
+                    "confirmed": False,
+                    "pending_removed": False,
+                    "running_interrupted": False,
+                    "verified": False,
+                    "reason": (
+                        "Submission outcome is unknown; the server may still be "
+                        "rendering."
+                    ),
+                    "state": "unknown_submit",
+                }
             if (
                 current is not None
                 and current.get("status") in {"cancelled", "failed"}
@@ -1962,12 +2017,60 @@ class JobManager:
                     prompt_id,
                     client=adapter.client(),
                 )
+            owned_for_recovery = bool(
+                submit_owned_server
+                or owned_server_recorded
+                or self._sdcpp_service_recorded_owned()
+            )
+            if (
+                unknown_submit
+                and cancellation is not None
+                and not cancellation.get("confirmed")
+                and owned_for_recovery
+                and self.stack_manager is not None
+            ):
+                try:
+                    outcome = await self.stack_manager.stop(
+                        engine_setup.STABLE_DIFFUSION_CPP
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "sdcpp_unknown_submit_stop_failed job=%s error=%s",
+                        job_id,
+                        exc,
+                    )
+                else:
+                    cancelled_probe = RuntimeRecovery(
+                        job_id=job_id,
+                        client=adapter.client(),
+                        prompt_id="",
+                        runtime=runtime,
+                        engine=engine_setup.STABLE_DIFFUSION_CPP,
+                        owned_server=True,
+                        unknown_submit=True,
+                    )
+                    exited = await self._sdcpp_owned_server_exited(
+                        cancelled_probe
+                    )
+                    if bool(outcome.get("managed_stopped")) or exited:
+                        cancellation = {
+                            **cancellation,
+                            "confirmed": True,
+                            "pending_removed": False,
+                            "running_interrupted": True,
+                            "verified": True,
+                            "reason": (
+                                "The owned stable-diffusion.cpp process stopped; "
+                                "no work remains."
+                            ),
+                            "state": "exited",
+                        }
             if (
                 current is not None
                 and current.get("status") in {"cancelled", "failed"}
                 and cancellation is not None
                 and not cancellation.get("confirmed")
-                and prompt_id
+                and (prompt_id or unknown_submit)
             ):
                 self._runtime_recoveries[job_id] = RuntimeRecovery(
                     job_id=job_id,
@@ -1976,10 +2079,8 @@ class JobManager:
                     runtime=runtime,
                     last_result=cancellation,
                     engine=engine_setup.STABLE_DIFFUSION_CPP,
-                    owned_server=(
-                        owned_server_recorded
-                        or self._sdcpp_service_recorded_owned()
-                    ),
+                    owned_server=owned_for_recovery,
+                    unknown_submit=unknown_submit,
                 )
             recovery_error = None
             if job_id in self._runtime_recoveries:
