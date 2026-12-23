@@ -5285,10 +5285,10 @@ async function loadHistory(page = state.historyPage) {
       }
       const action = document.createElement("button");
       action.type = "button";
-      action.className = "history-action" + (job.status === "queued" ? "" : " danger");
-      action.appendChild(uiIcon(job.status === "queued" ? "close" : job.status === "running" ? "stop" : "trash"));
+      action.className = "history-action danger";
+      action.appendChild(uiIcon(job.status === "running" ? "stop" : "trash"));
       action.title = job.status === "queued"
-        ? "Remove this job from the queue"
+        ? "Delete this queued job"
         : job.status === "running"
           ? "Stop this job"
           : "Delete this result and its output files";
@@ -8382,7 +8382,7 @@ async function jobAction(job) {
       toast("Stopped", "ok");
     } else if (job.status === "queued") {
       await api("/api/jobs/" + job.id, { method: "DELETE" });
-      toast("Removed from queue", "ok");
+      toast("Deleted from queue", "ok");
     } else {
       const message = job.outputs && job.outputs.length
         ? "Delete this result and its output files?"

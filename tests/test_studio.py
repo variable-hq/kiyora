@@ -2501,3 +2501,264 @@ async def test_save_outputs_pastes_area_edit_back_into_the_source(temp_db_for_ap
         assert out.size == (400, 300)
         assert out.getpixel((200, 150)) == (250, 10, 10)
         assert out.getpixel((2, 2)) == (20, 90, 160)
+
+
+def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import main
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    _unlocked_profiles(monkeypatch)
+    with TestClient(main.app) as client:
+        recipe = client.post(
+            "/api/recipes",
+            json={
+                "name": "Portrait warm",
+                "profile": "sdxl_photo",
+                "presets": {"quality": "standard", "aspect": "1:1"},
+                "params": {"steps": 22, "seed": 7},
+                "loras": [],
+                "lora_mode": "off",
+                "negative": "blurry",
+                "prompt_suffix": "soft window light",
+            },
+        )
+        assert recipe.status_code == 200, recipe.text
+        recipe = recipe.json()
+
+        project = client.post(
+            "/api/studio/projects",
+            json={
+                "name": "Recipes",
+                "template": "single",
+            },
+        ).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(
+            f"{base}/items",
+            json={
+                "items": [{"kind": "item", "label": "Panel", "prompt": "a lantern stall"}],
+            },
+        ).json()["items"][0]
+        region = {
+            "shape": "rect",
+            "x": 0.1,
+            "y": 0.1,
+            "w": 0.4,
+            "h": 0.4,
+            "source": "upload:src",
+        }
+        assert (
+            client.post(
+                f"{base}/items/{item['id']}",
+                json={
+                    "params": {"region": region, "steps": 4, "negative": "haze"},
+                },
+            ).status_code
+            == 200
+        )
+
+        applied = client.post(
+            f"{base}/items/{item['id']}/recipe",
+            json={
+                "recipe_id": recipe["id"],
+            },
+        )
+        assert applied.status_code == 200, applied.text
+        updated = applied.json()
+        assert updated["profile"] == "sdxl_photo"
+        assert updated["recipe_id"] == recipe["id"]
+        assert updated["recipe_name"] == "Portrait warm"
+        assert updated["params"]["negative"] == "blurry"
+        assert updated["params"]["prompt_suffix"] == "soft window light"
+        assert updated["params"]["steps"] == 22
+        assert updated["params"]["seed"] == 7
+        assert updated["params"]["presets"]["quality"] == "standard"
+        assert updated["params"]["presets"]["aspect"] == "1:1"
+        assert updated["params"]["region"] == region
+
+        missing = client.post(
+            f"{base}/items/{item['id']}/recipe",
+            json={
+                "recipe_id": "missing",
+            },
+        )
+        assert missing.status_code == 404
+
+        video_recipe = client.post(
+            "/api/recipes",
+            json={
+                "name": "Clip",
+                "profile": "wan_t2v",
+            },
+        )
+        assert video_recipe.status_code == 200, video_recipe.text
+        wrong_media = client.post(
+            f"{base}/items/{item['id']}/recipe",
+            json={
+                "recipe_id": video_recipe.json()["id"],
+            },
+        )
+        assert wrong_media.status_code == 400
+        wrong_profile = client.post(
+            f"{base}/items/{item['id']}", json={"profile": "wan_t2v"},
+        )
+        assert wrong_profile.status_code == 400
+
+        # The area stays for image-edit profiles; this text-to-image recipe clears it
+        # before generating so the ordinary profile can run the saved look.
+        cleared_params = dict(updated["params"])
+        cleared_params.pop("region", None)
+        assert (
+            client.post(
+                f"{base}/items/{item['id']}",
+                json={
+                    "params": cleared_params,
+                },
+            ).status_code
+            == 200
+        )
+        made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["profile"] == "sdxl_photo"
+        assert job["recipe_id"] == recipe["id"]
+        assert job["recipe_name"] == "Portrait warm"
+        assert job["negative"] == "blurry"
+        assert job["prompt"].endswith("soft window light")
+        assert job["params"]["steps"] == 22
+        assert job["params"]["seed"] == 7
+        assert job["params"]["presets"]["quality"] == "standard"
+
+
+def test_batch_pause_endpoint_controls_only_batch_edit_projects(temp_db_for_api):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project = client.post(
+            "/api/studio/projects",
+            json={
+                "name": "Paused edit",
+                "template": "edit",
+            },
+        ).json()
+        base = f"/api/studio/projects/{project['id']}"
+        paused = client.post(f"{base}/batch-pause", json={"paused": True})
+        assert paused.status_code == 200, paused.text
+        assert paused.json()["settings"]["batch_paused"] is True
+
+        invalid = client.post(f"{base}/batch-pause", json={"paused": "yes"})
+        assert invalid.status_code == 400
+
+        resumed = client.post(f"{base}/batch-pause", json={"paused": False})
+        assert resumed.status_code == 200
+        assert resumed.json()["settings"]["batch_paused"] is False
+
+        normal = client.post(
+            "/api/studio/projects",
+            json={
+                "name": "Normal",
+                "template": "single",
+            },
+        ).json()
+        wrong = client.post(
+            f"/api/studio/projects/{normal['id']}/batch-pause",
+            json={"paused": True},
+        )
+        assert wrong.status_code == 400
+
+
+def test_claim_next_job_skips_paused_batch_edit_project(temp_db):
+    project = studio.create_project("Paused edit", "edit")
+    studio.set_batch_paused(project["id"], True)
+    temp_db.create_job(
+        {
+            "id": "active-job",
+            "profile": "flux3_edit",
+            "prompt": "active",
+            "status": "running",
+            "project_id": project["id"],
+            "created_at": "2026-01-01T00:00:00.000+00:00",
+        }
+    )
+    temp_db.create_job(
+        {
+            "id": "paused-job",
+            "profile": "flux3_edit",
+            "prompt": "paused",
+            "project_id": project["id"],
+            "created_at": "2026-01-01T00:00:01.000+00:00",
+        }
+    )
+    temp_db.create_job(
+        {
+            "id": "other-job",
+            "profile": "flux3_edit",
+            "prompt": "other",
+            "created_at": "2026-01-01T00:00:02.000+00:00",
+        }
+    )
+    assert temp_db.get_job("active-job")["status"] == "running"
+    assert temp_db.get_job("paused-job")["status"] == "queued"
+
+    claimed = temp_db.claim_next_job()
+    assert claimed["id"] == "other-job"
+    assert temp_db.claim_next_job() is None
+    assert temp_db.get_job("paused-job")["status"] == "queued"
+
+    temp_db.update_job("other-job", status="succeeded")
+    studio.set_batch_paused(project["id"], False)
+    resumed = temp_db.claim_next_job()
+    assert resumed["id"] == "paused-job"
+    assert resumed["status"] == "running"
+
+
+
+def test_resume_keeps_each_pending_items_own_profile(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    calls = _fake_enqueue(monkeypatch, fail_on=2)
+    with TestClient(main.app) as client:
+        project = client.post(
+            "/api/studio/projects",
+            json={"name": "Per-item profiles", "template": "single"},
+        ).json()
+        base = f"/api/studio/projects/{project['id']}"
+        items = client.post(
+            f"{base}/items",
+            json={
+                "items": [
+                    {"kind": "item", "label": "One", "prompt": "one"},
+                    {"kind": "item", "label": "Two", "prompt": "two"},
+                    {"kind": "item", "label": "Three", "prompt": "three"},
+                ],
+            },
+        ).json()["items"]
+        for item, profile in zip(
+            items, ("sdxl_fast", "sdxl_photo", "flux3_klein"), strict=True,
+        ):
+            assert client.post(
+                f"{base}/items/{item['id']}", json={"profile": profile},
+            ).status_code == 200
+
+        failed = client.post(f"{base}/run-pending", json={})
+        assert failed.status_code == 400, failed.text
+        body = failed.json()
+        assert body["partial"] is True
+        assert body["options"]["profile"] == "sdxl_fast"
+        pending = [entry["id"] for entry in body["items"] if entry["pending"]]
+        assert len(pending) == 2
+
+        resumed = client.post(
+            f"{base}/run-pending", json={**body["options"], "item_ids": pending},
+        )
+        assert resumed.status_code == 200, resumed.text
+    assert calls["profiles"] == [
+        "sdxl_fast", "sdxl_photo", "sdxl_photo", "flux3_klein",
+    ]

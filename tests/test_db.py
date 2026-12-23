@@ -277,3 +277,38 @@ def test_stage_priors_scope_by_mode(temp_db, monkeypatch):
 
     assert jobs_module._profile_priors("sdxl_fast", "local")["step_ms"] == 100
     assert jobs_module._profile_priors("sdxl_fast", "paid")["step_ms"] == 900
+
+
+def test_project_item_recipe_columns_migrate(temp_db):
+    with temp_db.connect() as conn:
+        conn.execute("DROP TABLE project_items")
+        conn.execute(
+            "CREATE TABLE project_items ("
+            "id TEXT PRIMARY KEY, project_id TEXT NOT NULL, "
+            "position INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'item', "
+            "label TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', "
+            "params TEXT NOT NULL DEFAULT '{}', reference_ids TEXT NOT NULL DEFAULT '[]', "
+            "asset_ids TEXT NOT NULL DEFAULT '[]', chosen_job_id TEXT, "
+            "chosen_upload_id TEXT, status TEXT NOT NULL DEFAULT 'empty', "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO project_items "
+            "(id, project_id, label, params, created_at, updated_at) "
+            "VALUES ('legacy', 'project', 'Legacy', '{\"steps\": 4}', "
+            "'2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
+        )
+
+    temp_db.init_db()
+
+    item = temp_db.get_project_item("legacy")
+    assert item["label"] == "Legacy"
+    assert item["params"] == {"steps": 4}
+    assert item["profile"] == ""
+    assert item["recipe_id"] is None
+    assert item["recipe_name"] is None
+    updated = temp_db.update_project_item(
+        "legacy", profile="sdxl_photo", recipe_id="r1", recipe_name="Recipe",
+    )
+    assert updated["profile"] == "sdxl_photo"
+    assert updated["recipe_id"] == "r1"

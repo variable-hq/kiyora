@@ -123,6 +123,9 @@ CREATE TABLE IF NOT EXISTS project_items (
     params TEXT NOT NULL DEFAULT '{}',
     reference_ids TEXT NOT NULL DEFAULT '[]',
     asset_ids TEXT NOT NULL DEFAULT '[]',
+    profile TEXT NOT NULL DEFAULT '',
+    recipe_id TEXT,
+    recipe_name TEXT,
     chosen_job_id TEXT,
     chosen_upload_id TEXT,
     status TEXT NOT NULL DEFAULT 'empty',
@@ -228,6 +231,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE project_items ADD COLUMN asset_ids TEXT NOT NULL DEFAULT '[]'"
         )
+    for column, definition in (
+        ("profile", "TEXT NOT NULL DEFAULT ''"),
+        ("recipe_id", "TEXT"),
+        ("recipe_name", "TEXT"),
+    ):
+        if item_columns and column not in item_columns:
+            conn.execute(
+                f"ALTER TABLE project_items ADD COLUMN {column} {definition}"
+            )
 
 
 def _rename_legacy_ledger(conn: sqlite3.Connection) -> None:
@@ -618,11 +630,34 @@ def claim_next_job() -> dict[str, Any] | None:
         ).fetchone()
         last_profile = last["profile"] if last else None
         last_backend = last["backend"] if last else None
-        row = conn.execute(
-            "SELECT id FROM jobs WHERE status = 'queued' "
-            "ORDER BY (profile = ? AND backend = ?) DESC, created_at ASC LIMIT 1",
+        rows = conn.execute(
+            "SELECT id, project_id FROM jobs WHERE status = 'queued' "
+            "ORDER BY (profile = ? AND backend = ?) DESC, created_at ASC",
             (last_profile, last_backend),
-        ).fetchone()
+        ).fetchall()
+        paused_projects: dict[str, bool] = {}
+        row = None
+        for candidate in rows:
+            project_id = candidate["project_id"]
+            if project_id:
+                if project_id not in paused_projects:
+                    project_row = conn.execute(
+                        "SELECT settings FROM projects WHERE id = ?",
+                        (project_id,),
+                    ).fetchone()
+                    settings = (
+                        _load_json(project_row["settings"], {})
+                        if project_row is not None
+                        else {}
+                    )
+                    paused_projects[project_id] = bool(
+                        isinstance(settings, dict)
+                        and settings.get("batch_paused")
+                    )
+                if paused_projects[project_id]:
+                    continue
+            row = candidate
+            break
         if row is None:
             conn.rollback()
             return None
@@ -876,6 +911,7 @@ def clear_session(name: str, mode: str | None = None) -> int:
 PROJECT_FIELDS = {"name", "kind", "template", "stage", "anchor", "settings"}
 ITEM_FIELDS = {
     "position", "kind", "label", "prompt", "params", "reference_ids", "asset_ids",
+    "profile", "recipe_id", "recipe_name",
     "chosen_job_id", "chosen_upload_id", "status",
 }
 ASSET_FIELDS = {"name", "role", "prompt", "negative", "upload_id", "source_job_id"}
@@ -1005,6 +1041,9 @@ def create_project_item(item: dict[str, Any]) -> dict[str, Any]:
         "params": {},
         "reference_ids": [],
         "asset_ids": [],
+        "profile": "",
+        "recipe_id": None,
+        "recipe_name": None,
         "status": "empty",
         "created_at": now_iso(),
         "updated_at": now_iso(),
@@ -1015,7 +1054,8 @@ def create_project_item(item: dict[str, Any]) -> dict[str, Any]:
             payload[key] = json.dumps(payload[key])
     columns = [
         "id", "project_id", "position", "kind", "label", "prompt", "params",
-        "reference_ids", "asset_ids", "chosen_job_id", "chosen_upload_id", "status",
+        "reference_ids", "asset_ids", "profile", "recipe_id", "recipe_name",
+        "chosen_job_id", "chosen_upload_id", "status",
         "created_at", "updated_at",
     ]
     with connect() as conn:

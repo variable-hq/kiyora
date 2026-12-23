@@ -102,3 +102,16 @@ def test_studio_layout_uses_two_stage_responsive_breakpoints():
     assert ".studio-inspector.sheet-open" in css
     assert "position: fixed" in css
     assert ".studio-inspector-scrim" in css
+
+
+def test_studio_recipe_and_batch_pause_controls_are_wired():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/studio.js").read_text()
+
+    assert 'id="btn-studio-batch-pause"' in html
+    assert "toggleStudioBatchPause" in js
+    assert "/batch-pause" in js
+    assert "studio-item-recipe" in js
+    assert "studio-item-recipe-select" in js
+    assert "btn-studio-apply-recipe" in js
+    assert "/recipe" in js

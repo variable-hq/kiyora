@@ -152,3 +152,12 @@ def test_kira_overlay_keyboard_interaction_fixture():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "chat overlay keyboard fixture: PASS" in result.stdout
+
+
+def test_history_queued_rows_have_a_delete_icon_action():
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'action.className = "history-action danger"' in js
+    assert 'uiIcon(job.status === "running" ? "stop" : "trash")' in js
+    assert '"Delete this queued job"' in js
+    assert '"Deleted from queue"' in js

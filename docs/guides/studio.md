@@ -36,6 +36,16 @@ workflow projects that move through **draft → lock → produce**:
   uploaded source image (its `reference_ids`) with one shared edit instruction,
   and `POST .../run-pending` queues every item with no take in flight or
   accepted. The produce profile runs without an anchor in this workflow.
+  `POST .../batch-pause` with `{"paused": true|false}` holds or releases queued
+  takes: the active take finishes while the worker skips held jobs, and resume
+  wakes the queue. The inspector's **Pause pending** / **Resume pending** CTA
+  drives it, and progress labels queued work as paused.
+- **Recipes in Studio** (`POST /api/studio/projects/{id}/items/{item_id}/recipe`)
+  copy a saved recipe's profile, presets, params, LoRAs, negative and prompt
+  suffix to the item; the item stores `profile`, `recipe_id` and `recipe_name`,
+  applies the recipe profile when generating, and keeps its marked area. Studio
+  references stay managed by the item, cast, pins and lock. Jobs created from
+  that item stamp the recipe id/name on history results.
 - **Asset transfer** (`app/studio_transfer.py`): `POST .../import` copies cast,
   pins and optionally the look (negative, suffix, presets, params, LoRAs) from
   another project by reference to the same uploads; `GET .../bundle` and

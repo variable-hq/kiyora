@@ -23,6 +23,13 @@ that recipe's name on the result, and the result's action becomes **Update
 recipe** (replacing **Save as recipe**) to capture that job's exact profile,
 seed, params, references and LoRA weights back onto the selected recipe.
 
+Studio's inspector also has a **Recipe** section for the selected scene. Applying
+a recipe copies its profile, presets, parameters, LoRAs, negative prompt and
+prompt suffix to that item, while references stay managed by Studio's board,
+cast and locked direction. Re-applying another recipe replaces that saved look;
+the item keeps any marked image area. Generated takes carry the recipe id and
+name, so the result badge can update or save the recipe.
+
 **Studio** is a dedicated view for a workflow project, opened from the header's
 **Create │ Studio** toggle. Projects and starters are grouped under **Image**
 and **Video**, collapsed until they hold projects. It follows three phases:
@@ -53,8 +60,10 @@ normal job queue, so the GPU still runs one job at a time.
 **Batch Edit** projects bring in existing images: **Add images** stages the
 sources, one instruction applies to all, and each image becomes a board item.
 **Add & edit all** queues them; **Run pending** retries anything without a take.
-**Assets** moves cast, pinned references and the look between projects, or
-through an exported zip bundle.
+**Pause pending** holds every queued Batch Edit take without interrupting the
+active one, and becomes **Resume pending** once the queue is held. **Assets**
+moves cast, pinned references and the look between projects, or through an
+exported zip bundle.
 
 The rail groups projects under **Image** and **Video**. Both start collapsed,
 open on their own when they gain a project or hold the open one, and can be

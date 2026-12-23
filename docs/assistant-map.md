@@ -85,8 +85,8 @@ and [kira.md](guides/kira.md).
   `POST /api/jobs/{id}/{cancel|retry|revise|upscale}`, `DELETE /api/jobs/{id}`.
 - Studio: `GET /api/studio/templates`, `GET|POST /api/studio/projects`,
   `GET|PATCH|DELETE /api/studio/projects/{id}`,
-  `POST /api/studio/projects/{id}/{draft|lock|unlock|items|batch|stitch|export}`,
-  `POST /api/studio/projects/{id}/items/{item_id}/{generate|accept|retry|revise}`,
+  `POST /api/studio/projects/{id}/{draft|lock|unlock|items|batch|batch-pause|stitch|export}`,
+  `POST /api/studio/projects/{id}/items/{item_id}/{generate|accept|retry|revise|recipe}`,
   `POST /api/studio/projects/{id}/assets`,
   `POST|DELETE /api/studio/projects/{id}/assets/{asset_id}`,
   `POST /api/studio/projects/{id}/pins` and
@@ -228,8 +228,10 @@ and [kira.md](guides/kira.md).
   `#studio-cast-new`, plus the item's `#studio-item-cast-slot`), `#studio-batch`
   (`#studio-batch-prompts`, `#btn-studio-batch-add`,
   `#btn-studio-batch-generate`), `#studio-item-params` (profile fields and preset
-  axes), `#studio-item-refs` (reference checkboxes), `#studio-item-cast` (cast
-  checkboxes), `#studio-strip`, `#studio-export` (`#studio-stitch`,
+  axes), `#studio-item-recipe` (`#studio-item-recipe-select`,
+  `#btn-studio-apply-recipe`), `#studio-item-refs` (reference checkboxes),
+  `#studio-item-cast` (cast checkboxes), `#btn-studio-batch-pause`
+  (Pause/Resume pending Batch Edit takes), `#studio-strip`, `#studio-export` (`#studio-stitch`,
   `#studio-stitch-link`, `#studio-stitch-note`, `#studio-export-sheet`,
   `#studio-export-zip`, `#studio-export-mp4`, `#studio-export-link`) and
   `#studio-unlock`. The legacy-session tray and its import controls are gone.

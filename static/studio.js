@@ -1,6 +1,7 @@
 /* Studio view — projects, draft → lock → produce. Vanilla JS, no build step. */
 const STUDIO = {
   projects: [],
+  recipes: [],
   labelEdit: null,
   templates: [],
   project: null,
@@ -218,6 +219,16 @@ async function loadStudioTemplates() {
     STUDIO.templates = [];
   }
   renderStudioProjectTemplates();
+}
+
+async function loadStudioRecipes() {
+  try {
+    const data = await api("/api/recipes");
+    STUDIO.recipes = data.recipes || [];
+  } catch (error) {
+    console.warn("studio recipes failed", error);
+    STUDIO.recipes = [];
+  }
 }
 
 function renderStudioProjectTemplates(media = null) {
@@ -452,6 +463,7 @@ async function openStudioView(projectId = null) {
   await Promise.all([
     loadStudioTemplates(),
     loadStudioProjects(),
+    loadStudioRecipes(),
   ]);
   const target = projectId || STUDIO.projects[0]?.id || null;
   if (requestedItem) STUDIO.selectedItemId = requestedItem;
@@ -873,12 +885,13 @@ function renderStudioBatchProgress() {
   }
   const average = Math.round(progress / jobs.length);
   const active = counts.queued + counts.running;
+  const paused = Boolean(STUDIO.project?.settings?.batch_paused);
   bar.style.width = average + "%";
   bar.classList.toggle("indeterminate", active > 0 && average === 0);
   label.textContent = [
     `${average}%`,
     counts.running ? `${counts.running} running` : null,
-    counts.queued ? `${counts.queued} queued` : null,
+    counts.queued ? `${counts.queued} queued${paused ? " (paused)" : ""}` : null,
     counts.succeeded ? `${counts.succeeded} complete` : null,
     counts.failed + counts.cancelled
       ? `${counts.failed + counts.cancelled} need attention`
@@ -1418,6 +1431,107 @@ async function commitStudioLabelEdit(input) {
   }
 }
 
+function renderStudioRecipe(item) {
+  const box = document.createElement("details");
+  box.className = "studio-params studio-recipe";
+  box.id = "studio-item-recipe";
+  box.open = Boolean(item.recipe_id);
+  const summary = document.createElement("summary");
+  summary.textContent = item.recipe_name
+    ? `Recipe · ${item.recipe_name}`
+    : "Recipe";
+  box.appendChild(summary);
+
+  const target = studioTargetMedia(STUDIO.project);
+  const recipes = (STUDIO.recipes || []).filter((recipe) => {
+    const profile = state.profiles.find((entry) => entry.id === recipe.profile);
+    return Boolean(
+      profile
+      && profile.kind === target
+      && !profile.utility
+      && (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
+    );
+  });
+  if (!recipes.length) {
+    const empty = document.createElement("p");
+    empty.className = "tiny muted";
+    empty.textContent = "No recipes yet. Save one from Create → Recipes first.";
+    box.appendChild(empty);
+    return box;
+  }
+
+  const field = document.createElement("label");
+  field.className = "field";
+  const label = document.createElement("span");
+  label.textContent = "Apply a recipe";
+  const select = document.createElement("select");
+  select.id = "studio-item-recipe-select";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a recipe…";
+  select.appendChild(placeholder);
+  for (const recipe of recipes) {
+    const option = document.createElement("option");
+    option.value = recipe.id;
+    option.textContent = recipe.name;
+    select.appendChild(option);
+  }
+  if (recipes.some((recipe) => recipe.id === item.recipe_id)) {
+    select.value = item.recipe_id;
+  }
+  field.append(label, select);
+
+  const row = document.createElement("div");
+  row.className = "row wrap";
+  const apply = document.createElement("button");
+  apply.type = "button";
+  apply.id = "btn-studio-apply-recipe";
+  apply.className = "ghost small";
+  apply.textContent = "Apply recipe";
+  apply.disabled = !select.value;
+  select.addEventListener("change", () => {
+    apply.disabled = !select.value;
+  });
+  apply.addEventListener("click", () => applyStudioRecipe(item, select.value));
+  row.appendChild(apply);
+  const note = document.createElement("p");
+  note.className = "tiny muted";
+  note.textContent =
+    "Copies the recipe's profile, presets, parameters, LoRAs, negative and suffix to this scene. References stay Studio-managed.";
+  box.append(field, row, note);
+  return box;
+}
+
+async function applyStudioRecipe(item, recipeId) {
+  if (!STUDIO.project || !item) return;
+  if (!recipeId) {
+    toast("Choose a recipe first.", "error");
+    return;
+  }
+  const button = $("#btn-studio-apply-recipe");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Applying…";
+  }
+  const recipe = (STUDIO.recipes || []).find((entry) => entry.id === recipeId);
+  try {
+    const updated = await api(
+      "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
+      "/items/" + encodeURIComponent(item.id) + "/recipe",
+      { method: "POST", json: { recipe_id: recipeId } },
+    );
+    STUDIO.itemProfiles[item.id] = updated.profile || "";
+    toast(`Recipe applied: ${recipe?.name || updated.recipe_name || recipeId}`, "ok");
+    await refreshStudioProject({ quiet: true });
+  } catch (error) {
+    toast(error.message, "error");
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Apply recipe";
+    }
+  }
+}
+
 function renderStudioInspector({ preserveEditor = false } = {}) {
   const headBox = $("#studio-inspector-head");
   const body = $("#studio-inspector-body");
@@ -1495,7 +1609,7 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
   );
   appendProfileOptions(profileSelect, candidates, { withTier: false });
   const settings = STUDIO.project?.settings || {};
-  const storedProfile = STUDIO.itemProfiles[item.id];
+  const storedProfile = STUDIO.itemProfiles[item.id] || item.profile;
   let preferred = storedProfile;
   if (!preferred) {
     preferred = anchor.upload_id
@@ -1563,7 +1677,8 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
     castSlot.innerHTML = "";
     if (castBox) castSlot.appendChild(castBox);
   }
-  body.append(paramsBox, refsBox, renderStudioRegion(item, selectedProfile));
+  const recipeBox = renderStudioRecipe(item);
+  body.append(recipeBox, paramsBox, refsBox, renderStudioRegion(item, selectedProfile));
   if (candidates.length) body.appendChild(actions);
   body.appendChild(takes);
 }
@@ -2600,6 +2715,7 @@ async function saveStudioItem(item) {
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
+    if (profile) body.profile = profile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2627,6 +2743,7 @@ async function generateStudioItem(item) {
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
+    if (profile) body.profile = profile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2875,6 +2992,7 @@ function setStudioEditSources(projectId, sources) {
 function renderStudioEditPanel() {
   const project = STUDIO.project;
   renderStudioRunPending(project);
+  renderStudioBatchPause(project);
   const edit = studioIsEdit(project);
   const list = $("#studio-edit-sources");
   if (!list) return;
@@ -2922,6 +3040,65 @@ function renderStudioRunPending(project) {
   run.classList.toggle("hidden", !count);
   run.disabled = Boolean(project && STUDIO.batchRequests.has(project.id));
   run.textContent = `Run pending (${count})`;
+}
+
+function studioQueuedBatchJobs(project) {
+  let count = 0;
+  for (const item of project?.items || []) {
+    for (const job of item.jobs || []) {
+      if (job.status === "queued") count += 1;
+    }
+  }
+  return count;
+}
+
+function renderStudioBatchPause(project) {
+  const button = $("#btn-studio-batch-pause");
+  if (!button) return;
+  const edit = studioIsEdit(project);
+  const paused = Boolean(project?.settings?.batch_paused);
+  const queued = studioQueuedBatchJobs(project);
+  const pending = studioResumeItems(project).length;
+  const show = Boolean(
+    project && edit && (paused || queued > 0 || pending > 0),
+  );
+  button.classList.toggle("hidden", !show);
+  button.disabled = Boolean(project && STUDIO.batchRequests.has(project.id));
+  button.textContent = paused ? "Resume pending" : "Pause pending";
+  button.title = paused
+    ? "Resume queued batch edits"
+    : "Pause queued batch edits; the active item keeps running";
+  button.setAttribute("aria-label", button.title);
+}
+
+async function toggleStudioBatchPause() {
+  const project = STUDIO.project;
+  if (!project || STUDIO.batchRequests.has(project.id)) return;
+  const paused = !project.settings?.batch_paused;
+  STUDIO.batchRequests.set(project.id, { token: Symbol("studio-pause") });
+  renderStudioEditPanel();
+  try {
+    const updated = await api(
+      "/api/studio/projects/" + encodeURIComponent(project.id) + "/batch-pause",
+      { method: "POST", json: { paused } },
+    );
+    if (STUDIO.project?.id === project.id) {
+      STUDIO.project = updated;
+      toast(
+        paused
+          ? "Paused pending batch edits; the active item continues"
+          : "Resumed pending batch edits",
+        "ok",
+      );
+      renderStudio();
+      loadStudioProjects();
+    }
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    STUDIO.batchRequests.delete(project.id);
+    if (STUDIO.project?.id === project.id) renderStudioEditPanel();
+  }
 }
 
 async function stageStudioEditFiles(fileList) {
@@ -3248,6 +3425,7 @@ function bindStudio() {
   $("#btn-studio-edit-add").addEventListener("click", () => submitStudioBatchEdit(false));
   $("#btn-studio-edit-run").addEventListener("click", () => submitStudioBatchEdit(true));
   $("#btn-studio-run-pending").addEventListener("click", runStudioPending);
+  $("#btn-studio-batch-pause").addEventListener("click", toggleStudioBatchPause);
   $("#studio-transfer-open").addEventListener("click", openStudioTransfer);
   $("#btn-close-studio-transfer").addEventListener("click", closeStudioTransfer);
   $("#studio-transfer-modal").addEventListener("click", (event) => {

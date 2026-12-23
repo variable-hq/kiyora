@@ -99,7 +99,7 @@ between pages. Re-runs and revisions are marked in the title: **Rerun · …**,
 **Revised · …**, **Revised image · …** or **Revised video · …**. Click a job to
 load it into Result with its prompt and settings. The small action button removes
 a queued job, stops a running one, or deletes a finished result (and its output
-files); deleting the result currently open advances to the next available one. **See all** opens a browser gallery of every output, with thumbnails and a filter
+files); deleting the result currently open advances to the next available one. A queued row's trash icon deletes the queued job from the queue entirely. **See all** opens a browser gallery of every output, with thumbnails and a filter
 box. Clicking a thumbnail reopens that job in the Result pane; extra file chips
 open inline. Each card has download, open-folder and delete actions in its
 top-right corner.

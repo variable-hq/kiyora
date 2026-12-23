@@ -57,11 +57,13 @@ set, send it as `X-API-Token`.
 | POST | `/api/studio/projects/{id}/lock` | `{job_id, continue_from?}` sets the anchor |
 | POST | `/api/studio/projects/{id}/unlock` | clear the anchor |
 | POST | `/api/studio/projects/{id}/batch` | `{prompts, generate?}` add items from lines and optionally queue takes |
+| POST | `/api/studio/projects/{id}/batch-pause` | `{paused: true\|false}` hold or release queued Batch Edit takes without stopping the active one |
 | POST | `/api/studio/projects/{id}/stitch` | join the accepted clips in board order |
 | POST | `/api/studio/projects/{id}/export` | `{format: "sheet"\|"zip"\|"mp4"}` accepted takes |
 | POST | `/api/studio/projects/{id}/items` | `{items:[…]}` add board items |
-| POST | `/api/studio/projects/{id}/items/{item_id}` | update prompt/label/params/refs/cast |
+| POST | `/api/studio/projects/{id}/items/{item_id}` | update prompt/label/params/refs/cast/profile |
 | DELETE | `/api/studio/projects/{id}/items/{item_id}` | remove an item |
+| POST | `/api/studio/projects/{id}/items/{item_id}/recipe` | `{recipe_id}` apply a saved recipe's profile and look to the item |
 | POST | `/api/studio/projects/{id}/items/{item_id}/generate` | produce a take |
 | POST | `/api/studio/projects/{id}/items/{item_id}/accept` | `{job_id}` keep a take |
 | POST | `/api/studio/projects/{id}/items/{item_id}/retry` | re-queue |
