@@ -51,6 +51,7 @@ Contributor and release material. Not shipped in the installed package.
 | `docs/project/kiyora-shared-core-plan.md` | What V1 built, what is left, and the release gate |
 | `docs/project/v1-qualification.md` | The operator runbook for live V1 qualification |
 | `docs/project/assistant-plan.md` | The assistant improvement plan and its phases |
+| `docs/project/stable-diffusion-cpp-plan.md` | Evaluation and implementation plan for a lighter local engine option |
 | `docs/project/development.md` | Local setup and source layout |
 | `docs/project/releasing.md` | Release and hotfix commands |
 
