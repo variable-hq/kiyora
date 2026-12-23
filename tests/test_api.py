@@ -493,6 +493,7 @@ def test_result_and_metrics_controls_are_compact(temp_db_for_api):
     assert 'id="metrics-detail"' not in html
     assert '<span class="hint">live</span>' not in html
     assert 'id="metrics-resources"' in html
+    assert 'id="metrics-panel-resources"' in html
     assert 'id="btn-free-memory"' in html
     assert 'class="badge status-chip" id="job-status"' in html
     assert 'id="settings-resources"' not in html

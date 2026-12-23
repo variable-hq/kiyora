@@ -144,7 +144,13 @@ const document = {
   activeElement: null,
   addEventListener() {},
   querySelector: bySelector,
-  querySelectorAll() {
+  querySelectorAll(selector) {
+    if (selector === "[data-resource-grid]") {
+      return [
+        bySelector("#metrics-resources"),
+        bySelector("#metrics-panel-resources"),
+      ];
+    }
     return [];
   },
   getElementById(id) {
@@ -509,6 +515,7 @@ const jobBase = () => ({
 
 async function main() {
   bySelector("#metrics-resources");
+  bySelector("#metrics-panel-resources");
   bySelector("#progress-resources");
   harness.renderResources({
     gpu: null,
@@ -516,9 +523,14 @@ async function main() {
     sampled_at: Date.now() / 1000,
   });
   assert.match(tooltips(bySelector("#metrics-resources")), /Unavailable/);
+  assert.match(tooltips(bySelector("#metrics-panel-resources")), /Unavailable/);
   assert.match(tooltips(bySelector("#progress-resources")), /VRAM unavailable/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /Unavailable/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /0\.0 GB/);
+  assert.equal(
+    text(bySelector("#metrics-panel-resources")),
+    text(bySelector("#metrics-resources")),
+  );
 
   harness.renderResources({
     gpu: {
@@ -531,6 +543,7 @@ async function main() {
     sampled_at: null,
   });
   assert.match(text(bySelector("#metrics-resources")), /available/);
+  assert.match(text(bySelector("#metrics-panel-resources")), /available/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /null%/);
   assert.doesNotMatch(text(bySelector("#progress-resources")), /stale \d+s/);
   assert.match(text(bySelector("#progress-resources")), /VRAM 0\.0 GB/);
@@ -551,6 +564,7 @@ async function main() {
     sampled_at: Date.now() / 1000 - 30,
   });
   assert.match(tooltips(bySelector("#metrics-resources")), /stale · sampled 30s ago/);
+  assert.match(tooltips(bySelector("#metrics-panel-resources")), /stale · sampled 30s ago/);
   assert.match(tooltips(bySelector("#progress-resources")), /stale · sampled 30s ago/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /stale/i);
 

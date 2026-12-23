@@ -5552,8 +5552,8 @@ function resourceSampleAge(sampledAt) {
 }
 
 function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
-  const grid = $("#metrics-resources");
-  if (!grid) return;
+  const grids = $$("[data-resource-grid]");
+  if (!grids.length) return;
   const age = resourceSampleAge(sampledAt);
   const stale = age !== null
     && (unavailable || age * 1000 > RESOURCE_STALE_MS);
@@ -5631,12 +5631,14 @@ function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsen
     unavailableRow("RAM", "No readable host RAM sample");
   }
 
-  // Update meters in place: rebuilding them would drop focus from a warning icon.
+  // Update meters in place in every grid: rebuilding them would drop focus from a warning icon.
   const labels = rows.map((row) => row.label).join();
-  if ([...grid.children].map((meter) => meter.dataset.meter).join() !== labels) {
-    grid.replaceChildren(...rows.map((row) => resourceMeter(row.label)));
+  for (const grid of grids) {
+    if ([...grid.children].map((meter) => meter.dataset.meter).join() !== labels) {
+      grid.replaceChildren(...rows.map((row) => resourceMeter(row.label)));
+    }
+    rows.forEach((row, index) => updateResourceMeter(grid.children[index], row));
   }
-  rows.forEach((row, index) => updateResourceMeter(grid.children[index], row));
 }
 
 function resourceMeter(label) {

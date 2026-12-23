@@ -344,7 +344,7 @@
       </details>
 
       <footer class="statusbar" id="create-status-bar" aria-label="Resources and metrics">
-        <div class="sb-resources" id="metrics-resources"></div>
+        <div class="sb-resources" id="metrics-resources" data-resource-grid></div>
         <span class="sb-stats" id="statusbar-stats"></span>
         <button class="btn sm sb-free" id="btn-free-memory" type="button"
                 title="Unload ComfyUI's cached models and empty the CUDA cache">
@@ -452,6 +452,8 @@
           </button>
         </div>
         <div class="metrics-cards" id="metrics-cards"></div>
+        <div class="resource-grid metrics-resources" id="metrics-panel-resources"
+             data-resource-grid role="group" aria-label="Live GPU and RAM meters"></div>
         <p class="tiny muted">“Free memory” unloads cached models; the next job reloads them.</p>
       </section>
 

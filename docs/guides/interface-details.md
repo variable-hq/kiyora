@@ -127,7 +127,7 @@ within the frame. The divider still takes precedence in overlay mode.
 **Metrics** — sits above Result with a clickable last-run chip (outcome and age,
 or live progress while running; failures open their error log), four basics
 (today's count plus success rate, average duration, queue, and P95 — Local only;
-the Paid scope swaps P95 for the settled spend), GPU/RAM meters
+the Paid scope swaps P95 for the settled spend), live GPU/RAM meters
 and **Free memory**. Click the
 **Metrics** heading to open `/metrics` for the full breakdown: success rate,
 volume, per-profile success and duration, the last seven days, and recent jobs.

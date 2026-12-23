@@ -1252,6 +1252,15 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .metrics { padding: 12px; gap: 10px; }
 .metrics-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .metrics-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.metrics-resources {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  box-shadow: var(--hi);
+}
 .metric-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raised); box-shadow: var(--hi); }
 .metric-value { font: 600 20px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .metric-label { color: var(--muted); font-size: 12px; }

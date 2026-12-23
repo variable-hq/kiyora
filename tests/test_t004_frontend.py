@@ -54,6 +54,8 @@ def test_create_tabs_and_status_bar_replace_the_old_bottom_bar():
         html.index('id="create-panel-metrics"') : html.index('id="create-panel-recipes"')
     ]
     assert 'id="metrics-cards"' in metrics
+    assert 'id="metrics-panel-resources"' in metrics
+    assert 'data-resource-grid' in metrics
     assert 'id="btn-metrics-open"' in metrics
     assert "icon-external" in metrics
     assert 'id="recipes-tray"' not in html
@@ -213,3 +215,24 @@ def test_staged_reference_stays_visible_with_remove_control():
     assert "syncReferenceSurface();" in preview
     assert 'dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length)' in app
     assert "stays staged but is not sent with this profile" in app
+
+
+def test_metrics_tab_renders_resource_meters_alongside_status_bar():
+    html = (ROOT / "templates/index.html").read_text()
+    status = html[html.index('id="create-status-bar"') : html.index("</main>")]
+    metrics = html[
+        html.index('id="create-panel-metrics"') : html.index('id="create-panel-recipes"')
+    ]
+    assert 'id="metrics-resources"' in status and "data-resource-grid" in status
+    assert 'id="metrics-panel-resources"' in metrics
+    assert "data-resource-grid" in metrics
+
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/metrics-resources-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Metrics resource meters fixture: PASS" in result.stdout
