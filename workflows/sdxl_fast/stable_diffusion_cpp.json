@@ -8,19 +8,6 @@
   ],
   "model_options": [
     {
-      "id": "sdxl-base-lightning-lora",
-      "requires_models": [
-        "checkpoints/sd_xl_base_1.0.safetensors",
-        "loras/sdxl_lightning_4step_lora.safetensors"
-      ],
-      "model": {
-        "recipe": "sdxl-checkpoint",
-        "models": {
-          "model": "checkpoints/sd_xl_base_1.0.safetensors"
-        }
-      }
-    },
-    {
       "id": "sdxl-lightning-gguf",
       "requires_models": [
         "checkpoints/sdxl_lightning_4step.q4_0.gguf"
@@ -32,6 +19,19 @@
         }
       },
       "lora": []
+    },
+    {
+      "id": "sdxl-base-lightning-lora",
+      "requires_models": [
+        "checkpoints/sd_xl_base_1.0.safetensors",
+        "loras/sdxl_lightning_4step_lora.safetensors"
+      ],
+      "model": {
+        "recipe": "sdxl-checkpoint",
+        "models": {
+          "model": "checkpoints/sd_xl_base_1.0.safetensors"
+        }
+      }
     }
   ],
   "defaults": {
@@ -69,5 +69,5 @@
     "live": false,
     "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
   },
-  "notes": "The quantized GGUF option is a complete Lightning checkpoint and needs no Lightning LoRA; the SDXL base option keeps the required Lightning LoRA and appends user LoRAs."
+  "notes": "The quantized GGUF option is preferred whenever its file is installed; it is a complete Lightning checkpoint and needs no Lightning LoRA. The SDXL base option keeps the required Lightning LoRA and appends user LoRAs."
 }

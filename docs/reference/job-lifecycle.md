@@ -23,10 +23,15 @@ From submission to outputs, notifications and recovery.
      and decodes base64 media results. `remove_bg` still runs its
      engine-independent utility path.
 4. Progress is forwarded to the UI as SSE. Cancellation maps to the engine's
-   own cancel endpoint; restart recovery still marks in-flight jobs `interrupted`.
+   own cancel endpoint and is confirmed only from a terminal job status; failed
+   native jobs that never reached a terminal status use the same cancel path.
+   The local GPU lease stays held while native recovery is unconfirmed, unless
+   the job is gone (404/410), an owned server process exited, or the operator
+   explicitly releases the lease. Restart recovery marks in-flight jobs
+   `interrupted` and stops owned unconfirmed native servers.
 5. Outputs are copied to `data/outputs/<job_id>/`, thumbnails are generated, and
-   metrics record `engine`, engine job id, kind and server timing where
-   available.
+   metrics record `engine`, engine job id, kind, actual native model
+   (`engine_model`) and server timing where available.
 6. Discord/Telegram notifications and an optional signed webhook are delivered.
 7. Failures write an error artifact under the resolved state log directory and
    never stop the queue. On restart, interrupted jobs are marked failed rather than left hanging.

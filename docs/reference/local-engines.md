@@ -151,8 +151,13 @@ live: true}` to clear the marker. `sdxl_fast` offers two model options: the
 default SDXL base plus required Lightning LoRA, and the quantized
 `sdxl-lightning-gguf` option that maps to
 `checkpoints/sdxl_lightning_4step.q4_0.gguf` with no Lightning LoRA. The
+quantized GGUF option is listed first, so a low-memory host that installs the
+starter keeps using it even when the larger base option is also present. The
 `starter-image-sdxl-4step-sdcpp` catalog variant installs only that GGUF file and
-makes `sdxl_fast` available on stable-diffusion.cpp.
+makes `sdxl_fast` available on stable-diffusion.cpp. `GET /api/profiles`
+exposes `selected_option` and `selected_model`, the Advanced **Checkpoint**
+field shows the model actually selected, and a stable-diffusion.cpp job records
+`metrics.engine_model`.
 
 Native requests resolve LoRA IDs against the server's `/sdcpp/v1/capabilities`
 `loras` list, matching primary-root relative paths and `@<root-id>/...` IDs from
@@ -206,11 +211,18 @@ detected hardware, discovery, runtime status and service state.
 ComfyUI's resident weights are freed best-effort; before a local ComfyUI job
 starts, Kiyora stops an owned stable-diffusion.cpp service so both engines do not
 hold memory at once. On restart, interrupted jobs are routed by engine and a
-running native stable-diffusion.cpp job is cancelled through `/sdcpp/v1`.
+running native stable-diffusion.cpp job is cancelled through `/sdcpp/v1`; if
+cancellation is unconfirmed, Kiyora stops an owned stable-diffusion.cpp server.
 Cancellation is confirmed only from a terminal job status, with brief status
-poll failures retried; if cancellation remains unconfirmed, the local GPU lease
-stays held by runtime recovery until the job becomes terminal or the service
-stops.
+poll failures retried. A submitted job that fails without reaching a terminal
+status goes through the same cancel-and-confirm path before its lease can be
+released. If cancellation remains unconfirmed, runtime recovery holds the local
+GPU lease until the job reaches a terminal status, HTTP 404/410 shows the job is
+gone, or Kiyora proves its owned server process exited. A refused connection or
+timeout alone is not proof for an external server Kiyora does not own; the UI's
+confirmed **Release lease** action (`POST /api/jobs/{id}/runtime/release` with
+`{"confirmed": true}`) is the explicit escape hatch when such a server cannot be
+reached.
 
 Settings: `KIYORA_ENGINE` / `[engine].id` (`auto`, `comfyui`,
 `stable_diffusion_cpp`), `KIYORA_SDCPP_URL`, `KIYORA_SDCPP_COMMAND`,

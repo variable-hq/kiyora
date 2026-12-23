@@ -299,6 +299,36 @@ class StackManager:
             else managed_llm_runtime_for_host()
         )
 
+    @staticmethod
+    def managed_process_recorded(service_id: str) -> bool:
+        """Whether Kiyora has a PID record for a service it launched."""
+        service = SERVICES.get(service_id)
+        if service is None:
+            return False
+        return _pid_path(service).exists() or _identity_path(service).exists()
+
+    @staticmethod
+    def owned_service_exited(
+        service_id: str,
+        *,
+        previously_owned: bool = False,
+    ) -> bool:
+        """Proof that Kiyora's owned service process is no longer running.
+
+        An unrecorded endpoint is external and never counts as exited. Once a
+        managed PID was recorded, a missing record after a verified stop or a
+        dead/mismatched PID proves the owned process exited.
+        """
+        service = SERVICES.get(service_id)
+        if service is None:
+            return False
+        pid = _read_pid(service)
+        if pid is not None:
+            return not _owned(service, pid)
+        if previously_owned:
+            return not _pid_path(service).exists() and not _identity_path(service).exists()
+        return False
+
     async def comfy_runtime_status(self) -> dict:
         service = SERVICES["comfy"]
         pid = _read_pid(service)

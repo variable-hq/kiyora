@@ -33,6 +33,8 @@ set, send it as `X-API-Token`.
 | GET | `/api/jobs/{id}/neighbors` | adjacent full-history results (`newer`, `older`, 1-based `position`, `total`; `?mode=all`), policy-filtered off the request loop |
 | GET | `/api/jobs/{id}/events` | SSE live progress |
 | POST | `/api/jobs/{id}/cancel` | stop a running job (interrupts its ComfyUI prompt; queued jobs are marked cancelled) |
+| POST | `/api/jobs/{id}/runtime/recovery` | retry unconfirmed runtime cancellation cleanup while this server owns it |
+| POST | `/api/jobs/{id}/runtime/release` | confirmed `{"confirmed": true}` release of a retained native stable-diffusion.cpp GPU lease when the server is unreachable |
 | POST | `/api/jobs/{id}/retry` | re-queue; optional `{"revision":"…"}` adds a direction |
 | DELETE | `/api/jobs/{id}` | delete a queued/finished job; outputs too unless `?keep_files=true` |
 | GET | `/api/jobs/{id}/error` | error artifact |

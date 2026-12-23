@@ -85,6 +85,7 @@ class RuntimeRecovery:
     attempts: int = 0
     last_result: dict[str, Any] = field(default_factory=dict)
     engine: str = engine_setup.COMFYUI
+    owned_server: bool = False
 
 
 class OutputCleanupError(RuntimeError):
@@ -188,6 +189,87 @@ class JobManager:
             (job.get("metrics") or {}).get("prompt_cancellation") or {}
         )
         return bool(cancellation and not cancellation.get("confirmed"))
+
+    async def abandon_runtime_recovery(
+        self,
+        job_id: str,
+        *,
+        confirmed: bool = False,
+    ) -> bool:
+        """Operator escape hatch for an unconfirmable native cancellation.
+
+        The server may be external and permanently unreachable. Releasing the
+        local lease is explicit and never inferred from a refused connection or
+        timeout alone.
+        """
+        if not confirmed:
+            return False
+        recovery = self._runtime_recoveries.get(job_id)
+        if recovery is None or recovery.engine != engine_setup.STABLE_DIFFUSION_CPP:
+            return False
+        task = self._runtime_recovery_tasks.get(job_id)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._runtime_recovery_tasks.pop(job_id, None)
+        self._runtime_recoveries.pop(job_id, None)
+        result = {
+            **recovery.last_result,
+            "confirmed": False,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": False,
+            "recovering": False,
+            "attempts": recovery.attempts,
+            "reason": (
+                "Operator released the local GPU lease after cancellation "
+                "could not be confirmed."
+            ),
+        }
+        self._record_runtime_recovery(job_id, result)
+        await self._recover_runtime(job_id, recovery.runtime)
+        if recovery.runtime.local_gpu_lease:
+            await self._release_local_job(job_id)
+        event(
+            "job_runtime_recovery_released",
+            job_id=job_id,
+            engine=recovery.engine,
+            attempts=recovery.attempts,
+        )
+        return True
+
+    def _sdcpp_service_recorded_owned(self) -> bool:
+        if self.stack_manager is None:
+            return False
+        checker = getattr(self.stack_manager, "managed_process_recorded", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(checker(engine_setup.STABLE_DIFFUSION_CPP))
+        except Exception:
+            return False
+
+    async def _sdcpp_owned_server_exited(self, recovery: RuntimeRecovery) -> bool:
+        if not recovery.owned_server or self.stack_manager is None:
+            return False
+        checker = getattr(self.stack_manager, "owned_service_exited", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(
+                checker(
+                    engine_setup.STABLE_DIFFUSION_CPP,
+                    previously_owned=True,
+                )
+            )
+        except TypeError:
+            try:
+                return bool(checker(engine_setup.STABLE_DIFFUSION_CPP))
+            except Exception:
+                return False
+        except Exception:
+            return False
 
     async def release_local_assistant(self, owner_id: str) -> None:
         owner = str(owner_id).strip()
@@ -889,7 +971,22 @@ class JobManager:
             )
             delay = 0.05 if recovery.attempts <= 6 else 0.5
             await asyncio.sleep(delay)
-            if recovery.engine == engine_setup.STABLE_DIFFUSION_CPP:
+            if (
+                recovery.engine == engine_setup.STABLE_DIFFUSION_CPP
+                and await self._sdcpp_owned_server_exited(recovery)
+            ):
+                result = {
+                    "confirmed": True,
+                    "pending_removed": False,
+                    "running_interrupted": True,
+                    "verified": True,
+                    "reason": (
+                        "The owned stable-diffusion.cpp process exited; "
+                        "no work remains."
+                    ),
+                    "state": "exited",
+                }
+            elif recovery.engine == engine_setup.STABLE_DIFFUSION_CPP:
                 if recovery.prompt_id:
                     result = await self._cancel_sdcpp_job(
                         recovery.prompt_id,
@@ -1536,6 +1633,9 @@ class JobManager:
         )
         runtime = JobRuntimeState()
         backend: Backend | None = None
+        engine_job_id: str | None = None
+        terminal_observed = False
+        owned_server_recorded = False
         self._owned_outputs[job_id] = set()
         adapter = StableDiffusionCppAdapter()
         try:
@@ -1636,6 +1736,7 @@ class JobManager:
                 submit_started = time.monotonic()
                 submission = await adapter.client().submit(payload, kind)
                 engine_job_id = str(submission["id"])
+                owned_server_recorded = self._sdcpp_service_recorded_owned()
                 submitted_iso = db.now_iso()
                 db.update_job(
                     job_id,
@@ -1645,6 +1746,13 @@ class JobManager:
                 metrics["submit_ms"] = int((time.monotonic() - submit_started) * 1000)
                 metrics["engine_job_id"] = engine_job_id
                 metrics["engine_kind"] = kind
+                payload_model = payload.get("model")
+                if isinstance(payload_model, dict):
+                    payload_models = payload_model.get("models")
+                    if isinstance(payload_models, dict):
+                        used_model = payload_models.get("model")
+                        if isinstance(used_model, str) and used_model.strip():
+                            metrics["engine_model"] = used_model
                 event(
                     "job_submitted",
                     job_id=job_id,
@@ -1704,6 +1812,10 @@ class JobManager:
                     poll_interval=0.25,
                     on_progress=on_progress,
                     cancelled=lambda: self._job_cancelled(job_id),
+                )
+                terminal_observed = (
+                    str(final_status.get("status") or "")
+                    in {"completed", "failed", "cancelled"}
                 )
                 if job_id in self._cancelled or final_status.get("status") == "cancelled":
                     return
@@ -1836,23 +1948,20 @@ class JobManager:
             else:
                 cleanup_error = None
             cancellation = await self._wait_cancel_operation(job_id)
-            prompt_id = str((current or {}).get("comfy_prompt_id") or "").strip()
+            prompt_id = str(
+                (current or {}).get("comfy_prompt_id") or engine_job_id or ""
+            ).strip()
             if (
                 current is not None
-                and current.get("status") == "cancelled"
+                and current.get("status") in {"cancelled", "failed"}
                 and prompt_id
+                and not terminal_observed
                 and cancellation is None
             ):
                 cancellation = await self._cancel_sdcpp_job(
                     prompt_id,
                     client=adapter.client(),
                 )
-            cancellation_unresolved = (
-                current is not None
-                and current.get("status") == "cancelled"
-                and cancellation is not None
-                and not cancellation.get("confirmed")
-            )
             if (
                 current is not None
                 and current.get("status") in {"cancelled", "failed"}
@@ -1867,10 +1976,13 @@ class JobManager:
                     runtime=runtime,
                     last_result=cancellation,
                     engine=engine_setup.STABLE_DIFFUSION_CPP,
+                    owned_server=(
+                        owned_server_recorded
+                        or self._sdcpp_service_recorded_owned()
+                    ),
                 )
-                cancellation_unresolved = True
             recovery_error = None
-            if cancellation_unresolved:
+            if job_id in self._runtime_recoveries:
                 self._start_runtime_recovery(job_id)
             else:
                 recovery_error = await self._recover_runtime(job_id, runtime)

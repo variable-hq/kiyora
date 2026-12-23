@@ -691,6 +691,7 @@ async def test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media(
         "checkpoints/sdxl_lightning_4step.q4_0.gguf"
     )
     assert payload["lora"] == []
+    assert saved["metrics"]["engine_model"] == "checkpoints/sdxl_lightning_4step.q4_0.gguf"
 
 
 def test_sdcpp_starter_gguf_variant_enables_profile_and_request(tmp_path, monkeypatch):
@@ -1365,3 +1366,490 @@ def test_adopted_binary_probe_path_hash_settings_setup_and_launch(
         )
         assert backend_changed.status_code == 200
     assert db.all_settings().get("engine_probe_verified_stable_diffusion_cpp") in ("", None)
+
+
+def test_sdcpp_sustained_poll_failure_raises_after_three_attempts():
+    polls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        polls["count"] += 1
+        return httpx.Response(503, json={"error": {"code": "busy"}})
+
+    async def run():
+        client = sdcpp.StableDiffusionCppClient(
+            "http://127.0.0.1:8368",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            await client.wait("job-1", poll_interval=0.01, timeout=0.5)
+        finally:
+            await client.close()
+
+    with pytest.raises(sdcpp.EngineError):
+        asyncio.run(run())
+    assert polls["count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_failed_wait_cancels_and_confirms_before_releasing_lease(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.jobs import JobManager
+
+    state = {"cancel_calls": 0, "job_polls": 0}
+
+    class FakeClient:
+        async def capabilities(self, timeout=None):
+            return {
+                "supported_modes": ["img_gen", "vid_gen"],
+                "defaults_by_mode": {},
+                "features_by_mode": {},
+            }
+
+        async def submit(self, payload, kind):
+            return {"id": "fail-job-1", "status": "queued"}
+
+        async def wait(self, job_id, *, cancelled=None, **kwargs):
+            raise sdcpp.EngineUnavailable("status polls exhausted")
+
+        async def cancel(self, job_id, *, timeout=None):
+            state["cancel_calls"] += 1
+            return {"id": job_id, "status": "running"}
+
+        async def job(self, job_id, *, timeout=None):
+            state["job_polls"] += 1
+            if state["job_polls"] == 1:
+                return {"id": job_id, "status": "running"}
+            return {"id": job_id, "status": "cancelled"}
+
+        async def close(self):
+            return None
+
+    class FakeAdapter:
+        id = "stable_diffusion_cpp"
+        label = "stable-diffusion.cpp"
+
+        def __init__(self):
+            self._client = FakeClient()
+
+        def client(self):
+            return self._client
+
+    class Backend:
+        id = "local"
+        url = "http://local"
+        token = ""
+        tier = "local"
+        check_models = False
+        enabled = True
+        rating = "public"
+        origin = "core"
+        hourly_usd = 0.0
+        is_local = True
+
+        def client(self):
+            return None
+
+    class Backends:
+        default_id = "local"
+
+        def resolve(self, backend_id):
+            if backend_id not in {None, "local"}:
+                raise KeyError(backend_id)
+            return Backend()
+
+    async def no_delivery(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.jobs.StableDiffusionCppAdapter", FakeAdapter)
+    monkeypatch.setattr("app.jobs.notifiers.deliver", no_delivery)
+    monkeypatch.setattr("app.jobs.webhooks.deliver", no_delivery)
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    checkpoints = tmp_path / "models" / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "sdxl_lightning_4step.q4_0.gguf").write_bytes(b"gguf")
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None)
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-failed-wait",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "backend": "local",
+            "engine": "stable_diffusion_cpp",
+            "mode": "local",
+            "status": "running",
+            "policy_rating": "public",
+            "policy_origin": "core",
+            "started_at": temp_db_for_api.now_iso(),
+        }
+    )
+    await worker._run(job)
+    saved = temp_db_for_api.get_job("sdcpp-failed-wait")
+    assert saved["status"] == "failed"
+    assert state["cancel_calls"] == 1
+    assert state["job_polls"] >= 2
+    assert saved["metrics"]["prompt_cancellation"]["confirmed"] is True
+    assert worker._local_job_owner is None
+    assert "sdcpp-failed-wait" not in worker._runtime_recoveries
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_404_ends_recovery_and_releases_lease(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.jobs import JobManager, JobRuntimeState, RuntimeRecovery
+
+    class GoneClient:
+        async def cancel(self, job_id, *, timeout=None):
+            return {}
+
+        async def job(self, job_id, *, timeout=None):
+            raise sdcpp.EngineError(
+                "not found",
+                code="not_found",
+                status_code=404,
+            )
+
+    class Backends:
+        default_id = "local"
+
+        def resolve(self, backend_id):
+            raise KeyError(backend_id)
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    (tmp_path / "models").mkdir()
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None)
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-gone-404",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "status": "cancelled",
+            "engine": "stable_diffusion_cpp",
+        }
+    )
+    worker._local_job_owner = job["id"]
+    worker._runtime_recoveries[job["id"]] = RuntimeRecovery(
+        job_id=job["id"],
+        client=GoneClient(),
+        prompt_id="gone-job",
+        runtime=JobRuntimeState(local_gpu_lease=True),
+        engine=engine_setup.STABLE_DIFFUSION_CPP,
+    )
+    await asyncio.wait_for(
+        worker._reconcile_runtime_recovery(job["id"]),
+        timeout=2.0,
+    )
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["metrics"]["prompt_cancellation"]["confirmed"] is True
+    assert "404" in saved["metrics"]["prompt_cancellation"]["reason"]
+    assert worker._local_job_owner is None
+    assert job["id"] not in worker._runtime_recoveries
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_owned_server_exit_ends_recovery_and_releases_lease(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.jobs import JobManager, JobRuntimeState, RuntimeRecovery
+
+    exited = {"value": False}
+
+    class RefusedClient:
+        async def cancel(self, job_id, *, timeout=None):
+            return {}
+
+        async def job(self, job_id, *, timeout=None):
+            raise sdcpp.EngineUnavailable("connection refused")
+
+    class FakeStack:
+        def managed_process_recorded(self, service_id):
+            return True
+
+        def owned_service_exited(self, service_id, *, previously_owned=False):
+            return bool(exited["value"] and previously_owned)
+
+        async def stop(self, service_id):
+            return {"managed_stopped": True}
+
+    class Backends:
+        default_id = "local"
+
+        def resolve(self, backend_id):
+            raise KeyError(backend_id)
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    (tmp_path / "models").mkdir()
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None, stack_manager=FakeStack())
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-owned-exit",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "status": "cancelled",
+            "engine": "stable_diffusion_cpp",
+        }
+    )
+    worker._local_job_owner = job["id"]
+    worker._runtime_recoveries[job["id"]] = RuntimeRecovery(
+        job_id=job["id"],
+        client=RefusedClient(),
+        prompt_id="owned-job",
+        runtime=JobRuntimeState(local_gpu_lease=True),
+        engine=engine_setup.STABLE_DIFFUSION_CPP,
+        owned_server=True,
+    )
+    task = asyncio.create_task(worker._reconcile_runtime_recovery(job["id"]))
+    for _ in range(100):
+        row = temp_db_for_api.get_job(job["id"]) or {}
+        if (
+            (row.get("metrics") or {})
+            .get("prompt_cancellation", {})
+            .get("attempts", 0)
+            >= 1
+        ):
+            break
+        await asyncio.sleep(0.01)
+    assert worker._local_job_owner == job["id"]
+    exited["value"] = True
+    await asyncio.wait_for(task, timeout=2.0)
+    saved = temp_db_for_api.get_job(job["id"])
+    cancellation = saved["metrics"]["prompt_cancellation"]
+    assert cancellation["confirmed"] is True
+    assert "owned" in cancellation["reason"]
+    assert worker._local_job_owner is None
+    assert job["id"] not in worker._runtime_recoveries
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_unowned_recovery_has_confirmed_release_escape_hatch(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.jobs import JobManager, JobRuntimeState, RuntimeRecovery
+
+    class RefusedClient:
+        async def cancel(self, job_id, *, timeout=None):
+            return {}
+
+        async def job(self, job_id, *, timeout=None):
+            raise sdcpp.EngineUnavailable("connection refused")
+
+    class FakeStack:
+        def managed_process_recorded(self, service_id):
+            return False
+
+        def owned_service_exited(self, service_id, *, previously_owned=False):
+            return False
+
+        async def stop(self, service_id):
+            return {"managed_stopped": False}
+
+    class Backends:
+        default_id = "local"
+
+        def resolve(self, backend_id):
+            raise KeyError(backend_id)
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    (tmp_path / "models").mkdir()
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None, stack_manager=FakeStack())
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-unowned-release",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "status": "cancelled",
+            "engine": "stable_diffusion_cpp",
+        }
+    )
+    worker._local_job_owner = job["id"]
+    worker._runtime_recoveries[job["id"]] = RuntimeRecovery(
+        job_id=job["id"],
+        client=RefusedClient(),
+        prompt_id="unowned-job",
+        runtime=JobRuntimeState(local_gpu_lease=True),
+        engine=engine_setup.STABLE_DIFFUSION_CPP,
+        owned_server=False,
+    )
+    assert worker._start_runtime_recovery(job["id"]) is True
+    for _ in range(100):
+        row = temp_db_for_api.get_job(job["id"]) or {}
+        if (
+            (row.get("metrics") or {})
+            .get("prompt_cancellation", {})
+            .get("attempts", 0)
+            >= 1
+        ):
+            break
+        await asyncio.sleep(0.01)
+    assert await worker.abandon_runtime_recovery(job["id"], confirmed=False) is False
+    assert worker._local_job_owner == job["id"]
+    assert await worker.abandon_runtime_recovery(job["id"], confirmed=True) is True
+    saved = temp_db_for_api.get_job(job["id"])
+    cancellation = saved["metrics"]["prompt_cancellation"]
+    assert cancellation["confirmed"] is False
+    assert cancellation["recovering"] is False
+    assert "Operator released" in cancellation["reason"]
+    assert worker._local_job_owner is None
+    assert job["id"] not in worker._runtime_recoveries
+
+
+def test_runtime_release_route_requires_confirmation(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-release-route",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "status": "cancelled",
+            "engine": "stable_diffusion_cpp",
+        }
+    )
+    calls: list[tuple[str, bool]] = []
+
+    async def abandon(job_id, *, confirmed=False):
+        calls.append((job_id, confirmed))
+        return confirmed
+
+    monkeypatch.setattr(main.manager, "abandon_runtime_recovery", abandon)
+    with TestClient(main.app) as client:
+        refused = client.post(
+            f"/api/jobs/{job['id']}/runtime/release",
+            json={},
+        )
+        ok = client.post(
+            f"/api/jobs/{job['id']}/runtime/release",
+            json={"confirmed": True},
+        )
+    assert refused.status_code == 409
+    assert ok.status_code == 200
+    assert ok.json()["released"] is True
+    assert calls == [(job["id"], True)]
+
+
+@pytest.mark.asyncio
+async def test_restart_recovery_stops_owned_server_when_cancel_unconfirmed(
+    monkeypatch,
+):
+    import app.main as main
+
+    async def fake_confirm(client, job_id, **kwargs):
+        return {
+            "confirmed": False,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": False,
+            "reason": "timeout",
+        }
+
+    class FakeClient:
+        async def close(self):
+            return None
+
+    stop_calls: list[str] = []
+
+    class FakeStack:
+        async def stop(self, service_id):
+            stop_calls.append(service_id)
+            return {"managed_stopped": True, "state": "stopped"}
+
+    monkeypatch.setattr(main.sdcpp_engine, "confirm_cancellation", fake_confirm)
+    monkeypatch.setattr(
+        main.sdcpp_engine,
+        "StableDiffusionCppClient",
+        lambda *args, **kwargs: FakeClient(),
+    )
+    monkeypatch.setattr(main, "stack_manager", FakeStack())
+    await main._stop_orphaned_prompts(
+        [
+            {
+                "id": "job-unconfirmed",
+                "comfy_prompt_id": "native-job-unconfirmed",
+                "engine": "stable_diffusion_cpp",
+                "backend": "local",
+            }
+        ]
+    )
+    assert stop_calls == ["stable_diffusion_cpp"]
+
+
+def test_sdxl_fast_prefers_gguf_when_both_model_options_installed(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    for relative in (
+        "checkpoints/sd_xl_base_1.0.safetensors",
+        "loras/sdxl_lightning_4step_lora.safetensors",
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf",
+    ):
+        path = tmp_path / "models" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"model")
+    registry = ProfileRegistry()
+    registry.reload()
+    with engine_context(engine_setup.STABLE_DIFFUSION_CPP):
+        profile = registry.get("sdxl_fast")
+        assert profile.available() is True
+        public = profile.public()
+        assert public["selected_option"] == "sdxl-lightning-gguf"
+        assert public["selected_model"] == "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+        assert public["defaults"]["checkpoint"] == "sdxl_lightning_4step.q4_0.gguf"
+        checkpoint = next(
+            field for field in public["fields"] if field["key"] == "checkpoint"
+        )
+        assert checkpoint["default"] == "sdxl_lightning_4step.q4_0.gguf"
+        assert "sdxl_lightning_4step.q4_0.gguf" in checkpoint["options"]
+        assert "checkpoints/sdxl_lightning_4step.q4_0.gguf" in checkpoint["help"]
+        _kind, payload = sdcpp.request_for_job(
+            profile,
+            {"id": "both-installed", "prompt": "a quiet room", "negative": "", "params": {}},
+        )
+    assert payload["model"]["models"]["model"] == (
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+    )
+    assert payload["lora"] == []
+
+
+def test_stack_owned_service_exit_proof(tmp_path, monkeypatch):
+    from app import stack
+
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+    manager = stack.StackManager()
+    service = stack.SERVICES["stable_diffusion_cpp"]
+    assert manager.managed_process_recorded("stable_diffusion_cpp") is False
+    assert manager.owned_service_exited("stable_diffusion_cpp") is False
+    stack._pid_path(service).write_text("99999999")
+    assert manager.managed_process_recorded("stable_diffusion_cpp") is True
+    assert manager.owned_service_exited("stable_diffusion_cpp") is True
+    stack._pid_path(service).unlink()
+    assert manager.owned_service_exited("stable_diffusion_cpp") is False
+    assert manager.owned_service_exited(
+        "stable_diffusion_cpp",
+        previously_owned=True,
+    ) is True

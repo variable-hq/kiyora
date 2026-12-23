@@ -277,6 +277,7 @@ class Profile:
         engine = str(engine_id or current_engine()).strip().lower()
         engines = self.supported_engines()
         availability: dict[str, Any] = {}
+        active_selected_option: dict[str, Any] | None = None
         for candidate in engines:
             with engine_context(candidate):
                 selected_option, missing = self.selected_model_option(candidate)
@@ -295,9 +296,55 @@ class Profile:
                     ],
                     **self.qualification_for_engine(candidate),
                 }
+                if candidate == engine:
+                    active_selected_option = selected_option
         with engine_context(engine):
             active_available = self.available()
             active_missing = self.missing_models()
+        active_fields = copy.deepcopy(self.public_fields())
+        active_defaults = copy.deepcopy(self.defaults)
+        selected_model: str | None = None
+        selected_option_id = (
+            active_selected_option.get("id")
+            if isinstance(active_selected_option, Mapping)
+            else None
+        )
+        if (
+            engine == "stable_diffusion_cpp"
+            and isinstance(active_selected_option, Mapping)
+        ):
+            option_model = active_selected_option.get("model")
+            if isinstance(option_model, Mapping):
+                option_models = option_model.get("models")
+                model_fields = (
+                    self.sdcpp.get("model_fields")
+                    if isinstance(self.sdcpp, Mapping)
+                    else None
+                )
+                if isinstance(option_models, Mapping) and isinstance(
+                    model_fields, Mapping
+                ):
+                    for field_key, slot in model_fields.items():
+                        value = option_models.get(str(slot))
+                        if not isinstance(value, str) or not value.strip():
+                            continue
+                        if selected_model is None:
+                            selected_model = value
+                        filename = value.rsplit("/", 1)[-1]
+                        active_defaults[str(field_key)] = filename
+                        for field_spec in active_fields:
+                            if field_spec.get("key") != field_key:
+                                continue
+                            field_spec["default"] = filename
+                            if field_spec.get("type") == "select":
+                                options = list(field_spec.get("options") or [])
+                                if filename not in options:
+                                    options.append(filename)
+                                field_spec["options"] = options
+                            field_spec["help"] = (
+                                f"Using {value} selected by stable-diffusion.cpp "
+                                "for this install."
+                            )
         qualification = self.qualification_for_engine(engine)
         return {
             "id": self.id,
@@ -321,6 +368,8 @@ class Profile:
             "engine_availability": availability,
             "experimental": qualification.get("experimental", False),
             "qualification": qualification,
+            "selected_option": selected_option_id,
+            "selected_model": selected_model,
             "notes": self.notes,
             "utility": self.utility,
             "prompt_optional": self.prompt_optional,
@@ -331,8 +380,8 @@ class Profile:
             "nsfw_allowed": self.nsfw_allowed,
             "rating": self.rating,
             "modes": self.modes,
-            "fields": self.public_fields(),
-            "defaults": self.defaults,
+            "fields": active_fields,
+            "defaults": active_defaults,
             "runtime": dict(self.runtime),
         }
 

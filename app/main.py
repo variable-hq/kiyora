@@ -27,6 +27,7 @@ from urllib.parse import quote, urlsplit
 import anyio
 import httpx
 from fastapi import (
+    Body,
     FastAPI,
     File,
     Form,
@@ -1252,6 +1253,7 @@ async def _clean_orphaned_sdcpp(prompt_ids: set[str]) -> None:
     if not prompt_ids:
         return
     client = sdcpp_engine.StableDiffusionCppClient()
+    unconfirmed: list[str] = []
     try:
         for prompt_id in sorted(prompt_ids):
             try:
@@ -1270,6 +1272,7 @@ async def _clean_orphaned_sdcpp(prompt_ids: set[str]) -> None:
                     prompt_id,
                     exc,
                 )
+                unconfirmed.append(prompt_id)
                 continue
             if result.get("confirmed"):
                 event(
@@ -1278,6 +1281,7 @@ async def _clean_orphaned_sdcpp(prompt_ids: set[str]) -> None:
                     jobs=[prompt_id],
                 )
             else:
+                unconfirmed.append(prompt_id)
                 log.warning(
                     "orphaned_sdcpp_cancel_unconfirmed prompt=%s reason=%s",
                     prompt_id,
@@ -1286,6 +1290,24 @@ async def _clean_orphaned_sdcpp(prompt_ids: set[str]) -> None:
     finally:
         with suppress(Exception):
             await client.close()
+    if unconfirmed:
+        try:
+            stopped = await stack_manager.stop(
+                engine_setup.STABLE_DIFFUSION_CPP
+            )
+        except Exception as exc:
+            log.warning(
+                "orphaned_sdcpp_server_stop_failed jobs=%s error=%s",
+                unconfirmed,
+                exc,
+            )
+        else:
+            if stopped.get("managed_stopped"):
+                event(
+                    "orphaned_sdcpp_server_stopped",
+                    engine=engine_setup.STABLE_DIFFUSION_CPP,
+                    jobs=unconfirmed,
+                )
 
 
 async def _stop_orphaned_prompts(recovered: list[dict[str, str]]) -> None:
@@ -4948,6 +4970,32 @@ async def retry_job_runtime_recovery(job_id: str):
         )
     return {
         "recovery_started": True,
+        "job": _job_snapshot(db.get_job(job_id) or job),
+    }
+
+
+@app.post("/api/jobs/{job_id}/runtime/release")
+async def release_job_runtime_recovery(
+    job_id: str,
+    payload: dict | None = Body(default=None),
+):
+    job = _require_job(job_id)
+    if not isinstance(payload, dict) or payload.get("confirmed") is not True:
+        raise HTTPException(
+            409,
+            "Confirmation is required to release the local GPU lease",
+        )
+    released = await manager.abandon_runtime_recovery(
+        job_id,
+        confirmed=True,
+    )
+    if not released:
+        raise HTTPException(
+            409,
+            "No native runtime recovery is active for this job",
+        )
+    return {
+        "released": True,
         "job": _job_snapshot(db.get_job(job_id) or job),
     }
 

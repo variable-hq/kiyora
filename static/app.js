@@ -5216,22 +5216,35 @@ function renderJob(job) {
   const recoveryNotice = $("#job-recovery-notice");
   const recoveryText = $("#job-recovery-text");
   const recoveryButton = $("#btn-retry-runtime-recovery");
+  const releaseButton = $("#btn-release-runtime-recovery");
   recoveryNotice.classList.toggle("hidden", !recoveryVisible);
   recoveryNotice.dataset.state = recoveryState || "";
   const recoveryActionVisible = Boolean(
     recoveryState === "unconfirmed" && cancellation.can_retry
   );
+  const recoveryReleaseVisible = Boolean(
+    recoveryState === "recovering" && job.engine === "stable_diffusion_cpp"
+  );
   const recoveryActionBusy = Boolean(
-    recoveryActionVisible && state.runtimeRecoveryActionId === job.id
+    state.runtimeRecoveryActionId === job.id
+    && (recoveryActionVisible || recoveryReleaseVisible)
   );
   recoveryButton.classList.toggle("hidden", !recoveryActionVisible);
   recoveryButton.disabled = recoveryActionBusy;
   recoveryButton.textContent = recoveryActionBusy
     ? "Retrying…"
     : "Retry cleanup";
+  if (releaseButton) {
+    releaseButton.classList.toggle("hidden", !recoveryReleaseVisible);
+    releaseButton.disabled = recoveryActionBusy;
+    releaseButton.textContent = recoveryActionBusy
+      ? "Releasing…"
+      : "Release lease";
+  }
   if (recoveryState === "recovering") {
-    recoveryText.textContent =
-      "The job stopped. Runtime cleanup is still being confirmed by the server.";
+    recoveryText.textContent = recoveryReleaseVisible
+      ? "The job stopped. Runtime cleanup is still being confirmed by the server, or release the local GPU lease explicitly."
+      : "The job stopped. Runtime cleanup is still being confirmed by the server.";
   } else if (recoveryState === "confirmed") {
     recoveryText.textContent = "The job stopped and runtime cleanup was confirmed.";
   } else if (recoveryState === "unconfirmed" && cancellation.can_retry) {
@@ -9234,6 +9247,46 @@ async function retryRuntimeRecovery() {
   }
 }
 
+async function releaseRuntimeRecovery() {
+  if (!state.currentJob) return;
+  const targetId = state.currentJob.id;
+  const confirmed = window.confirm(
+    "Release the local GPU lease even though stable-diffusion.cpp has not confirmed the job stopped?\n\nOnly do this if the native server is stopped or unreachable.",
+  );
+  if (!confirmed) return;
+  state.runtimeRecoveryActionId = targetId;
+  const button = $("#btn-release-runtime-recovery");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Releasing…";
+  }
+  try {
+    const result = await api(
+      `/api/jobs/${encodeURIComponent(targetId)}/runtime/release`,
+      { method: "POST", json: { confirmed: true } },
+    );
+    const job = result.job || await api(
+      `/api/jobs/${encodeURIComponent(targetId)}`,
+    );
+    if (state.currentJob?.id === targetId) {
+      renderJob(job);
+      toast("Local GPU lease released.", "ok");
+    }
+  } catch (error) {
+    if (state.currentJob?.id === targetId) {
+      toast("Lease release failed: " + error.message, "error");
+    }
+  } finally {
+    if (state.runtimeRecoveryActionId === targetId) {
+      state.runtimeRecoveryActionId = null;
+      if (state.currentJob?.id === targetId && button) {
+        button.disabled = false;
+        button.textContent = "Release lease";
+      }
+    }
+  }
+}
+
 async function retryJob() {
   if (!state.currentJob) return;
   const profile = state.allProfiles.find(
@@ -11141,6 +11194,10 @@ function bind() {
   $("#btn-retry-runtime-recovery").addEventListener(
     "click",
     retryRuntimeRecovery,
+  );
+  $("#btn-release-runtime-recovery").addEventListener(
+    "click",
+    releaseRuntimeRecovery,
   );
   $("#btn-delete").addEventListener("click", () => { if (state.currentJob) jobAction(state.currentJob); });
   $("#btn-copy-prompt").addEventListener("click", async () => {

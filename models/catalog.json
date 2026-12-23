@@ -29,18 +29,9 @@
             "vram_recommended_mib": 8192,
             "ram_min_mib": 12288,
             "ram_recommended_mib": 16384,
-            "backends": [
-              "cuda"
-            ],
-            "os": [
-              "linux",
-              "windows",
-              "macos"
-            ],
-            "architectures": [
-              "x86_64",
-              "arm64"
-            ]
+            "backends": ["cuda"],
+            "os": ["linux", "windows", "macos"],
+            "architectures": ["x86_64", "arm64"]
           },
           "artifacts": [
             {
@@ -58,9 +49,7 @@
             }
           ],
           "profiles": [],
-          "fallback_variant_ids": [
-            "starter-image-ssd-1b"
-          ],
+          "fallback_variant_ids": ["starter-image-ssd-1b"],
           "rating": "public",
           "notes": "SFW catalog artifact. T013 must map or replace a workflow profile before setup exposes it."
         },
@@ -84,15 +73,9 @@
             "vram_recommended_mib": null,
             "ram_min_mib": null,
             "ram_recommended_mib": null,
-            "backends": [
-              "mps"
-            ],
-            "os": [
-              "macos"
-            ],
-            "architectures": [
-              "arm64"
-            ],
+            "backends": ["mps"],
+            "os": ["macos"],
+            "architectures": ["arm64"],
             "os_min_version": "14.0",
             "unified_memory_min_mib": null,
             "unified_memory_recommended_mib": 32768
@@ -112,9 +95,7 @@
               "auth": "none"
             }
           ],
-          "profiles": [
-            "sdxl_lightning_mac"
-          ],
+          "profiles": ["sdxl_lightning_mac"],
           "fallback_variant_ids": [],
           "rating": "public",
           "notes": "Apple Silicon MPS variant reusing the pinned public all-in-one checkpoint. The 32 GiB unified-memory floor is a provisional combined recommendation, not a measured minimum; runtime verification is required."
@@ -139,16 +120,9 @@
             "vram_recommended_mib": 6144,
             "ram_min_mib": 12288,
             "ram_recommended_mib": 16384,
-            "backends": [
-              "cuda"
-            ],
-            "os": [
-              "linux",
-              "windows"
-            ],
-            "architectures": [
-              "x86_64"
-            ]
+            "backends": ["cuda"],
+            "os": ["linux", "windows"],
+            "architectures": ["x86_64"]
           },
           "artifacts": [
             {
@@ -190,19 +164,9 @@
             "vram_recommended_mib": null,
             "ram_min_mib": 7680,
             "ram_recommended_mib": 16384,
-            "backends": [
-              "cpu",
-              "vulkan",
-              "metal"
-            ],
-            "os": [
-              "linux",
-              "macos"
-            ],
-            "architectures": [
-              "x86_64",
-              "arm64"
-            ]
+            "backends": ["cpu", "vulkan", "metal"],
+            "os": ["linux", "macos"],
+            "architectures": ["x86_64", "arm64"]
           },
           "artifacts": [
             {
@@ -219,14 +183,10 @@
               "auth": "none"
             }
           ],
-          "profiles": [
-            "sdxl_fast"
-          ],
+          "profiles": ["sdxl_fast"],
           "fallback_variant_ids": [],
           "notes": "Quantized GGUF variant for the optional stable-diffusion.cpp engine; fits hosts reporting about 7,792 MiB RAM.",
-          "engines": [
-            "stable_diffusion_cpp"
-          ]
+          "engines": ["stable_diffusion_cpp"]
         }
       ]
     },
@@ -257,16 +217,9 @@
             "vram_recommended_mib": 24576,
             "ram_min_mib": 32768,
             "ram_recommended_mib": 49152,
-            "backends": [
-              "cuda"
-            ],
-            "os": [
-              "linux",
-              "windows"
-            ],
-            "architectures": [
-              "x86_64"
-            ]
+            "backends": ["cuda"],
+            "os": ["linux", "windows"],
+            "architectures": ["x86_64"]
           },
           "artifacts": [
             {
@@ -323,9 +276,7 @@
             }
           ],
           "profiles": [],
-          "fallback_variant_ids": [
-            "starter-video-wan22-ti2v-5b"
-          ],
+          "fallback_variant_ids": ["starter-video-wan22-ti2v-5b"],
           "rating": "public",
           "notes": "Primary high-capacity variant. T013 must map a compatible paid/local workflow before setup exposure."
         },
@@ -349,16 +300,9 @@
             "vram_recommended_mib": 12288,
             "ram_min_mib": 16384,
             "ram_recommended_mib": 32768,
-            "backends": [
-              "cuda"
-            ],
-            "os": [
-              "linux",
-              "windows"
-            ],
-            "architectures": [
-              "x86_64"
-            ]
+            "backends": ["cuda"],
+            "os": ["linux", "windows"],
+            "architectures": ["x86_64"]
           },
           "artifacts": [
             {

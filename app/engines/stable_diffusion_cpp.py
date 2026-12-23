@@ -426,6 +426,20 @@ async def confirm_cancellation(
             )
             status = payload if isinstance(payload, Mapping) else None
         except EngineError as exc:
+            if exc.status_code in {404, 410}:
+                return {
+                    "confirmed": True,
+                    "pending_removed": False,
+                    "running_interrupted": False,
+                    "verified": True,
+                    "reason": (
+                        f"Job is no longer known to the server (HTTP {exc.status_code}); "
+                        "no work remains."
+                    ),
+                    "state": "gone",
+                }
+            last_error = str(exc)[:500]
+        except Exception as exc:
             last_error = str(exc)[:500]
         if status is not None:
             state = str(status.get("status") or "").strip()
