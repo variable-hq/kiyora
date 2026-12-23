@@ -5039,6 +5039,14 @@ def _start_model_inventory_scan(
     )
 
 
+def _full_inventory_warnings(warnings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        warning
+        for warning in warnings
+        if warning.get("code") != "inventory_truncated"
+    ]
+
+
 def _merge_full_inventory_folders(
     base_folders: list[dict[str, Any]],
     scan_folders: list[dict[str, Any]],
@@ -5302,6 +5310,7 @@ async def models_inventory(
             sources_public=sources_public,
         )
         base["files"] = []
+        base["warnings"] = _full_inventory_warnings(base.get("warnings") or [])
         base["full_listing"] = True
         base["scan"] = public_scan
         base["pagination"] = {
@@ -5340,7 +5349,10 @@ async def models_inventory(
         page["folders"],
     )
     base["warnings"] = model_inventory._dedupe_warnings(
-        [*(base.get("warnings") or []), *(page["warnings"] or [])]
+        [
+            *_full_inventory_warnings(base.get("warnings") or []),
+            *(page["warnings"] or []),
+        ]
     )
     base["near_misses"] = page["near_misses"]
     base["sources"] = sources_public

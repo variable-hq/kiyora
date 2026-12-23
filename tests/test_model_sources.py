@@ -49,7 +49,6 @@ def _wait_scan(client: TestClient, scan_id: str) -> dict:
 def _full_inventory(client: TestClient) -> dict:
     files: list[dict] = []
     cursor: str | None = None
-    first: dict | None = None
     for _ in range(100):
         url = "/api/models/inventory?full=1"
         if cursor:
@@ -57,8 +56,6 @@ def _full_inventory(client: TestClient) -> dict:
         response = client.get(url)
         assert response.status_code == 200, response.text
         page = response.json()
-        if first is None:
-            first = page
         if (page.get("scan") or {}).get("state") == "running":
             _wait_scan(client, page["scan"]["scan_id"])
             cursor = None
@@ -66,9 +63,8 @@ def _full_inventory(client: TestClient) -> dict:
         files.extend(page.get("files") or [])
         cursor = (page.get("pagination") or {}).get("next_cursor")
         if not cursor:
-            first["files"] = files
-            first["pagination"] = page.get("pagination") or {}
-            return first
+            page["files"] = files
+            return page
     raise AssertionError("full inventory did not finish paging")
 
 
@@ -411,6 +407,12 @@ def test_fresh_instance_auto_detect_complete_inventory_and_manual_fallback(
         assert full["pagination"]["complete"] is True
         assert full["pagination"]["total_files"] == 2007
         assert len(full["files"]) == 2007
+        assert not any(
+            warning["code"] == "inventory_truncated"
+            for warning in full["warnings"]
+        )
+        assert full["limits"]["truncated"] is False
+        assert full["limits"]["complete"] is True
         assert all(item.get("source_id") for item in full["files"])
         assert all(item.get("mode") == "read_only" for item in full["files"])
         assert {source["visibility"] for source in full["sources"]} == {"visible"}
