@@ -152,6 +152,7 @@ model_setup = ModelSetupCoordinator(
 setup_repair = SetupRepairService(
     model_setup=model_setup,
     stack_manager=stack_manager,
+    registry=registry,
 )
 chat_manager = chat.ChatManager()
 loras = lora_engine
@@ -7208,18 +7209,19 @@ async def studio_update_item(project_id: str, item_id: str, payload: dict):
                 raise HTTPException(400, f"Unknown profile: {fields['profile']}") from exc
             _studio_check_profile(project, profile)
         workflow = str((project.get("settings") or {}).get("workflow") or "")
+        recipe_id = item.get("recipe_id")
         if (
-            "profile" in fields
-            and fields["profile"] != str(item.get("profile") or "")
-            and item.get("recipe_id")
+            fields["profile"] != str(item.get("profile") or "")
+            and recipe_id
         ):
             # Changing the setup breaks the recipe association; Update recipe
             # must not overwrite the recipe from a different look.
             fields["recipe_id"] = None
             fields["recipe_name"] = None
+            recipe_id = None
         if (
             fields["profile"]
-            and not item.get("recipe_id")
+            and not recipe_id
             and workflow != "edit"
             and fields["profile"] == _studio_phase_profile_default(project)
         ):

@@ -2816,10 +2816,13 @@ def test_run_pending_reports_stored_item_profile_precedence(
         assert calls["profiles"] == ["sdxl_photo"]
 
 
-def test_changing_profile_clears_recipe_association(temp_db_for_api, monkeypatch):
+def test_changing_recipe_profile_to_default_follows_produce_after_lock(
+    temp_db_for_api, monkeypatch,
+):
     from app import main
 
     _unlocked_profiles(monkeypatch)
+    calls = _fake_enqueue(monkeypatch)
     monkeypatch.setattr(config, "RECIPES_FILE", temp_db_for_api.config.DATA_DIR / "recipes.json")
     with TestClient(main.app) as client:
         recipe = client.post("/api/recipes", json={
@@ -2829,20 +2832,35 @@ def test_changing_profile_clears_recipe_association(temp_db_for_api, monkeypatch
             "name": "Recipe switch", "template": "single",
         }).json()
         base = f"/api/studio/projects/{project['id']}"
-        item = client.post(f"{base}/items", json={
-            "items": [{"kind": "panel", "prompt": "the dock"}],
-        }).json()["items"][0]
-        applied = client.post(f"{base}/items/{item['id']}/recipe", json={
+        items = client.post(f"{base}/items", json={
+            "items": [
+                {"kind": "panel", "label": "Anchor", "prompt": "the dock"},
+                {"kind": "panel", "label": "Pending", "prompt": "the pier"},
+            ],
+        }).json()["items"]
+        anchor_item, pending_item = items
+        applied = client.post(f"{base}/items/{pending_item['id']}/recipe", json={
             "recipe_id": recipe["id"],
         })
         assert applied.json()["recipe_id"] == recipe["id"]
-        changed = client.post(f"{base}/items/{item['id']}", json={
+        changed = client.post(f"{base}/items/{pending_item['id']}", json={
             "profile": "sdxl_fast",
         })
         assert changed.status_code == 200, changed.text
-        assert changed.json()["profile"] == "sdxl_fast"
+        assert changed.json()["profile"] == ""
         assert changed.json()["recipe_id"] is None
         assert changed.json()["recipe_name"] is None
+
+        _anchor_output_job("c" * 32, project["id"], anchor_item["id"])
+        assert client.post(f"{base}/lock", json={
+            "job_id": "c" * 32,
+        }).status_code == 200
+        resumed = client.post(f"{base}/run-pending", json={
+            "item_ids": [pending_item["id"]],
+        })
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["jobs"][0]["profile"] == "flux3_edit"
+        assert calls["profiles"] == ["flux3_edit"]
 
 
 def test_deleting_paused_project_cancels_held_takes(temp_db_for_api):

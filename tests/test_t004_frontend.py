@@ -195,7 +195,7 @@ def test_history_queued_rows_have_a_delete_icon_action():
 
 def test_staged_reference_fixture():
     result = subprocess.run(
-        ["node", str(ROOT / "tests/history-profile-staging-fixture.js")],
+        ["node", str(ROOT / "tests/staged-reference-fixture.js")],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -208,5 +208,8 @@ def test_staged_reference_fixture():
 def test_staged_reference_stays_visible_with_remove_control():
     app = (ROOT / "static/app.js").read_text()
 
-    assert '$("#dropzone").classList.toggle("hidden", !needsInput && !state.uploads.length)' in app
+    assert "function syncReferenceSurface(profile = selectedProfile())" in app
+    preview = app[app.index("function renderPreview()"):app.index("async function uploadFiles")]
+    assert "syncReferenceSurface();" in preview
+    assert 'dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length)' in app
     assert "stays staged but is not sent with this profile" in app

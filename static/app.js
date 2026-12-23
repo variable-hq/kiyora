@@ -3760,7 +3760,7 @@ function renderProfileFields() {
   const needsInput = Boolean(profile.requires_input);
   const maxInputs = Number(profile.max_inputs || 0);
   $("#btn-use-input").textContent = maxInputs > 1 ? "Add as reference" : "Use as input";
-  $("#dropzone").classList.toggle("hidden", !needsInput && !state.uploads.length);
+  syncReferenceSurface(profile);
   const inputKind = profile.requires_input;
   const fileInput = $("#file-input");
   fileInput.multiple = maxInputs > 1;
@@ -4254,10 +4254,20 @@ function moveUpload(index, delta) {
   renderPreview();
 }
 
+function syncReferenceSurface(profile = selectedProfile()) {
+  const dropzone = $("#dropzone");
+  const needsInput = Boolean(profile?.requires_input);
+  if (dropzone) {
+    dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length);
+  }
+  if (profile) renderProfileWarnings(profile);
+}
+
 function renderPreview() {
   const preview = $("#input-preview");
   const inner = $("#drop-inner");
   if (!preview || !inner) return;
+  syncReferenceSurface();
   preview.innerHTML = "";
   const uploads = state.uploads;
   if (!uploads.length) {
