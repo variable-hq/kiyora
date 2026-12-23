@@ -240,16 +240,25 @@ def test_result_navigation_keys_walk_toward_latest_and_past():
     assert '$(".stagecol.result")?.addEventListener("keydown", handleResultKeydown)' in js
     assert "function handleResultKeydown(event)" in js
     assert 'event.key === "ArrowLeft" ? 1 : -1' in js
+    start = js.index("async function navigateResult(direction)")
+    end = js.index("\nfunction handleResultKeydown", start)
+    assert "state.historyJobs" not in js[start:end]
+    assert "/neighbors" in js
+    assert "ensureResultNav" in js
 
-    result = subprocess.run(
-        ["node", str(ROOT / "tests/result-keyboard-fixture.js")],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert "Result keyboard navigation fixture: PASS" in result.stdout
+    for fixture, marker in (
+        ("result-keyboard-fixture.js", "Result keyboard navigation fixture: PASS"),
+        ("result-nav-fixture.js", "Result navigation fixture: PASS"),
+    ):
+        result = subprocess.run(
+            ["node", str(ROOT / "tests" / fixture)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
+        assert marker in result.stdout
 
 
 def test_history_keyboard_browsing_fixture():

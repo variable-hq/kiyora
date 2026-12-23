@@ -54,7 +54,8 @@ Live progress, the output, and actions. The header keeps **Download**,
 **Open in folder**, **Delete** and **Re-run** as icons beside the left/right
 result arrows. The left arrow walks toward the latest result and the right
 arrow toward past results; with focus on the Result view, **Left** and **Right**
-arrow keys follow the same order. The output itself has the same zoom controls
+arrow keys follow the same order. The arrows walk every saved result, independent
+of the History tab's current page and page size. The output itself has the same zoom controls
 as Compare (− / percentage / +, 25% to 500%): click and drag a zoomed image to
 pan, and reset returns to 100% with pan cleared. **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),

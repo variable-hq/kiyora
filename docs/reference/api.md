@@ -28,6 +28,7 @@ set, send it as `X-API-Token`.
 | POST | `/api/jobs` | create a job |
 | GET | `/api/jobs` | list (`limit`, `offset`, `status`) |
 | GET | `/api/jobs/{id}` | one job |
+| GET | `/api/jobs/{id}/neighbors` | adjacent full-history results (`newer`, `older`, 1-based `position`, `total`; `?mode=all`) |
 | GET | `/api/jobs/{id}/events` | SSE live progress |
 | POST | `/api/jobs/{id}/cancel` | stop a running job (interrupts its ComfyUI prompt; queued jobs are marked cancelled) |
 | POST | `/api/jobs/{id}/retry` | re-queue; optional `{"revision":"…"}` adds a direction |

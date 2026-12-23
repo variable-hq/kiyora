@@ -523,6 +523,73 @@ def test_jobs_api_paginates_with_total(temp_db_for_api):
     assert len(page["jobs"]) == 2
 
 
+def test_job_neighbors_walk_all_results_beyond_a_history_page(temp_db_for_api):
+    from app.main import app
+
+    for index in range(25):
+        temp_db_for_api.create_job({
+            "id": f"navjob{index:02d}",
+            "profile": "sdxl_fast",
+            "prompt": f"nav {index}",
+            "status": "succeeded",
+            "created_at": f"2026-01-01T00:00:{index:02d}+00:00",
+        })
+    with TestClient(app) as client:
+        page = client.get("/api/jobs?limit=20&offset=0").json()
+        assert [job["id"] for job in page["jobs"]] == [
+            f"navjob{index:02d}" for index in range(24, 4, -1)
+        ]
+        mid = client.get("/api/jobs/navjob05/neighbors?mode=all").json()
+        newest = client.get("/api/jobs/navjob24/neighbors?mode=all").json()
+        oldest = client.get("/api/jobs/navjob00/neighbors?mode=all").json()
+        missing = client.get("/api/jobs/no-such-job/neighbors?mode=all")
+        bad_mode = client.get("/api/jobs/navjob05/neighbors?mode=bogus")
+
+    assert mid["position"] == 20
+    assert mid["total"] == 25
+    assert mid["newer"]["id"] == "navjob06"
+    assert mid["older"]["id"] == "navjob04"
+    assert newest["position"] == 1
+    assert newest["newer"] is None
+    assert newest["older"]["id"] == "navjob23"
+    assert oldest["position"] == 25
+    assert oldest["newer"]["id"] == "navjob01"
+    assert oldest["older"] is None
+    assert missing.status_code == 404
+    assert bad_mode.status_code == 400
+
+
+def test_job_neighbors_respects_mode_scope(temp_db_for_api):
+    from app.main import app
+
+    temp_db_for_api.create_job({
+        "id": "nav-local",
+        "profile": "sdxl_fast",
+        "prompt": "local",
+        "status": "succeeded",
+        "created_at": "2026-01-01T00:00:01+00:00",
+    })
+    temp_db_for_api.create_job({
+        "id": "nav-paid",
+        "profile": "sdxl_fast",
+        "prompt": "paid",
+        "status": "succeeded",
+        "mode": "paid",
+        "created_at": "2026-01-01T00:00:02+00:00",
+    })
+    with TestClient(app) as client:
+        local = client.get("/api/jobs/nav-local/neighbors").json()
+        all_jobs = client.get("/api/jobs/nav-local/neighbors?mode=all").json()
+        out_of_scope = client.get("/api/jobs/nav-paid/neighbors?mode=local")
+
+    assert local == {"newer": None, "older": None, "position": 1, "total": 1}
+    assert all_jobs["total"] == 2
+    assert all_jobs["position"] == 2
+    assert all_jobs["newer"]["id"] == "nav-paid"
+    assert all_jobs["older"] is None
+    assert out_of_scope.status_code == 404
+
+
 def test_metrics_page_renders_detailed_metrics(temp_db_for_api):
     from app.main import app
 

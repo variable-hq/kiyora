@@ -4383,6 +4383,36 @@ async def get_job(job_id: str):
     return _job_snapshot(job)
 
 
+@app.get("/api/jobs/{job_id}/neighbors")
+async def job_neighbors(job_id: str, mode: str | None = None):
+    """Adjacent jobs in the full scoped history, independent of history pagination."""
+    job = _require_job(job_id)
+    scope = _mode_scope(mode)
+    allowed = [
+        entry for entry in db.list_jobs(limit=None, offset=0, mode=scope)
+        if _job_allowed(entry)
+    ]
+    index = next(
+        (position for position, entry in enumerate(allowed) if entry["id"] == job["id"]),
+        -1,
+    )
+    if index < 0:
+        raise HTTPException(404, "Job not found in this scope")
+
+    def neighbor(offset: int) -> dict[str, Any] | None:
+        target = index + offset
+        if target < 0 or target >= len(allowed):
+            return None
+        return _job_snapshot(allowed[target])
+
+    return {
+        "newer": neighbor(-1),
+        "older": neighbor(1),
+        "position": index + 1,
+        "total": len(allowed),
+    }
+
+
 @app.get("/api/jobs/{job_id}/events")
 async def job_events(job_id: str):
     _require_job(job_id)

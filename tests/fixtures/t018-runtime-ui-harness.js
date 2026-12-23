@@ -386,6 +386,9 @@ const fetch = async (url, options = {}) => {
       );
     });
   }
+  if (url.includes("/neighbors")) {
+    return jsonResponse({ newer: null, older: null, position: 0, total: 0 });
+  }
   if (url === "/api/jobs/deep-recovery") {
     return jsonResponse({
       id: "deep-recovery",

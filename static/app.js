@@ -92,6 +92,9 @@ const state = {
   queueModes: {},
   compare: { a: null, b: null, zoom: 1, panX: 0, panY: 0 },
   resultView: { zoom: 1, panX: 0, panY: 0 },
+  resultNav: { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false },
+  resultNavRequest: null,
+  resultNavToken: 0,
   pendingCompareA: null,
   pendingCompareJobId: null,
   reviseRefs: [],
@@ -4730,7 +4733,10 @@ function renderJobDetails(job) {
 function renderJob(job) {
   const previousId = state.currentJob && state.currentJob.id;
   state.currentJob = job;
-  if (previousId !== job.id) resultResetView();
+  if (previousId !== job.id) {
+    resultResetView();
+    clearResultNav();
+  }
   if (job.id === state.latestJobId) {
     state.latestJob = job;
     state.latestStatus = job.status;
@@ -5035,33 +5041,104 @@ function renderJob(job) {
     }
   }
   updateResultNav();
+  if (previousId !== job.id) ensureResultNav(job.id);
   renderLatestStatus();
   renderKiyoraStatus();
+}
+
+function clearResultNav() {
+  state.resultNavToken = (Number(state.resultNavToken) || 0) + 1;
+  state.resultNav = { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
+  state.resultNavRequest = null;
+}
+
+function currentResultNav(jobId = state.currentJob?.id) {
+  const nav = state.resultNav;
+  if (!jobId || !nav || nav.jobId !== jobId || !nav.loaded) return null;
+  return nav;
+}
+
+function ensureResultNav(jobId = state.currentJob?.id) {
+  if (!jobId) return Promise.resolve(null);
+  const loaded = currentResultNav(jobId);
+  if (loaded) return Promise.resolve(loaded);
+  if (state.resultNavRequest?.jobId === jobId) {
+    return state.resultNavRequest.promise;
+  }
+  if (!state.resultNav || state.resultNav.jobId !== jobId) {
+    state.resultNav = { jobId, newer: null, older: null, position: 0, total: 0, loaded: false };
+  }
+  const token = (Number(state.resultNavToken) || 0) + 1;
+  state.resultNavToken = token;
+  let request;
+  const promise = api(scopedPath(`/api/jobs/${encodeURIComponent(jobId)}/neighbors`, "all"))
+    .then((data) => {
+      if (token !== state.resultNavToken || state.currentJob?.id !== jobId) return null;
+      const nav = {
+        jobId,
+        newer: data?.newer || null,
+        older: data?.older || null,
+        position: Math.max(0, Number(data?.position) || 0),
+        total: Math.max(0, Number(data?.total) || 0),
+        loaded: true,
+      };
+      state.resultNav = nav;
+      updateResultNav();
+      return nav;
+    })
+    .catch((error) => {
+      if (token === state.resultNavToken && state.currentJob?.id === jobId) {
+        console.warn("result navigation failed", error);
+      }
+      return null;
+    })
+    .finally(() => {
+      if (state.resultNavRequest === request) state.resultNavRequest = null;
+    });
+  request = { jobId, promise };
+  state.resultNavRequest = request;
+  updateResultNav();
+  return promise;
 }
 
 function updateResultNav() {
   const prev = $("#btn-result-prev");
   const next = $("#btn-result-next");
   if (!prev || !next) return;
+  const job = state.currentJob;
+  const nav = currentResultNav(job?.id);
   const jobs = state.historyJobs || [];
-  const index = state.currentJob
-    ? jobs.findIndex((job) => job.id === state.currentJob.id)
-    : -1;
-  const known = index >= 0;
-  // History is newest first: newest/latest is -1, older/past is +1.
-  prev.disabled = !known || index <= 0;
-  next.disabled = !known || index >= jobs.length - 1;
-  prev.title = prev.disabled ? "No newer result in this view" : "Newer result (towards latest)";
-  next.title = next.disabled ? "No older result in this view" : "Older result (towards past)";
+  const fallbackIndex = job ? jobs.findIndex((entry) => entry.id === job.id) : -1;
+  const size = HISTORY_PAGE_SIZES.includes(Number(state.historyPageSize))
+    ? Number(state.historyPageSize)
+    : HISTORY_PAGE_SIZE;
+  let position = 0;
+  let total = 0;
+  if (nav) {
+    position = nav.position;
+    total = nav.total;
+    prev.disabled = !nav.newer;
+    next.disabled = !nav.older;
+  } else if (job && fallbackIndex >= 0) {
+    const page = Math.max(0, Number(state.historyPage) || 0);
+    total = Number(state.historyTotal) || 0;
+    position = page * size + fallbackIndex + 1;
+    const newerPage = page > 0 && fallbackIndex === 0;
+    const olderPage = (page + 1) * size < total && fallbackIndex === jobs.length - 1;
+    prev.disabled = !(fallbackIndex > 0 || newerPage);
+    next.disabled = !(fallbackIndex < jobs.length - 1 || olderPage);
+  } else {
+    total = job ? (Number(state.historyTotal) || 0) : 0;
+    prev.disabled = !job;
+    next.disabled = !job;
+  }
   const count = $("#result-count");
   if (count) {
-    const size = HISTORY_PAGE_SIZES.includes(Number(state.historyPageSize))
-      ? Number(state.historyPageSize)
-      : HISTORY_PAGE_SIZE;
-    const position = known ? state.historyPage * size + index + 1 : 0;
-    const shown = state.historyTotal ? String(position).padStart(2, "0") : "0";
-    count.textContent = `${shown} / ${state.historyTotal}`;
+    const shown = total ? String(position).padStart(2, "0") : "0";
+    count.textContent = `${shown} / ${total}`;
   }
+  prev.title = prev.disabled ? "No newer result in this view" : "Newer result (towards latest)";
+  next.title = next.disabled ? "No older result in this view" : "Older result (towards past)";
   markHistorySelection();
 }
 
@@ -5256,13 +5333,13 @@ function openHistoryJob(job, { scroll = false } = {}) {
   }
 }
 
-function navigateResult(direction) {
+async function navigateResult(direction) {
   // direction: +1 toward latest/newer, -1 toward past/older.
-  const jobs = state.historyJobs || [];
-  const index = state.currentJob
-    ? jobs.findIndex((job) => job.id === state.currentJob.id)
-    : -1;
-  const target = index >= 0 ? jobs[index - direction] : null;
+  const jobId = state.currentJob?.id;
+  if (!jobId) return false;
+  const nav = await ensureResultNav(jobId);
+  if (!nav || state.currentJob?.id !== jobId) return false;
+  const target = direction > 0 ? nav.newer : nav.older;
   if (!target) return false;
   openHistoryJob(target);
   return true;
@@ -5274,7 +5351,8 @@ function handleResultKeydown(event) {
   const target = event.target;
   if (target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
   const direction = event.key === "ArrowLeft" ? 1 : -1;
-  if (navigateResult(direction)) event.preventDefault();
+  event.preventDefault();
+  navigateResult(direction);
 }
 
 function handleHistoryKeydown(event) {
@@ -5606,6 +5684,9 @@ async function deleteHistorySelection() {
   const skipped = running.length ? ` ${running.length} running job(s) will be skipped.` : "";
   if (!confirm(`Delete ${doomed.length} result(s) and their output files?${skipped}`)) return;
   const currentId = state.currentJob?.id;
+  const currentNav = currentId && doomed.some((job) => job.id === currentId)
+    ? await ensureResultNav(currentId)
+    : null;
   const failed = [];
   for (const job of doomed) {
     try {
@@ -5622,6 +5703,15 @@ async function deleteHistorySelection() {
   );
   await Promise.all([loadHistory(), loadMetrics()]);
   if (currentId && !doomed.some((job) => job.id === currentId && !failed.includes(job.id))) return;
+  const deletedIds = new Set(
+    doomed.filter((job) => !failed.includes(job.id)).map((job) => job.id),
+  );
+  const neighbor = [currentNav?.newer, currentNav?.older]
+    .find((entry) => entry && !deletedIds.has(entry.id));
+  if (neighbor) {
+    openHistoryJob(neighbor);
+    return;
+  }
   const next = (state.historyJobs || [])[0] || null;
   if (next) openHistoryJob(next);
   else resetResult();
@@ -8527,6 +8617,7 @@ function goHome() {
 
 function resetResult() {
   state.currentJob = null;
+  clearResultNav();
   stopWatching();
   updateUrl({ job: null });
   $("#progress-wrap").classList.add("hidden");
@@ -8560,12 +8651,20 @@ function resetResult() {
 
 async function jobAction(job) {
   const targetId = job.id;
+  const wasCurrent = Boolean(state.currentJob && state.currentJob.id === targetId);
+  let replacement = null;
+  const rememberReplacement = async () => {
+    if (!wasCurrent || job.status === "running") return;
+    const nav = await ensureResultNav(targetId);
+    replacement = nav ? (nav.newer || nav.older) : null;
+  };
   try {
     if (job.status === "running") {
       if (!confirm("Stop this job?")) return;
       await api("/api/jobs/" + job.id + "/cancel", { method: "POST" });
       toast("Stopped", "ok");
     } else if (job.status === "queued") {
+      await rememberReplacement();
       await api("/api/jobs/" + job.id, { method: "DELETE" });
       toast("Deleted from queue", "ok");
     } else {
@@ -8573,13 +8672,10 @@ async function jobAction(job) {
         ? "Delete this result and its output files?"
         : "Delete this result?";
       if (!confirm(message)) return;
+      await rememberReplacement();
       await api("/api/jobs/" + job.id, { method: "DELETE" });
       toast("Deleted", "ok");
     }
-    const wasCurrent = Boolean(
-      state.currentJob && state.currentJob.id === targetId
-    );
-    const historyIndex = state.historyJobs.findIndex((item) => item.id === job.id);
     if (wasCurrent && job.status === "running") {
       const updated = await api("/api/jobs/" + job.id);
       if (state.currentJob?.id === targetId) renderJob(updated);
@@ -8590,11 +8686,8 @@ async function jobAction(job) {
       && job.status !== "running"
       && state.currentJob?.id === targetId
     ) {
-      const jobs = state.historyJobs || [];
-      const nextIndex = historyIndex >= 0
-        ? Math.min(historyIndex, jobs.length - 1)
-        : 0;
-      const next = jobs[nextIndex] || null;
+      const fallback = (state.historyJobs || [])[0] || null;
+      const next = replacement || (fallback && fallback.id !== targetId ? fallback : null);
       if (next) openHistoryJob(next);
       else resetResult();
     }
