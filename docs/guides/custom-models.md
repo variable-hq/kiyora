@@ -77,8 +77,9 @@ sources.
   generation profile already has its models installed, a missing optional
   starter-pack download (such as SDXL Lightning 4-step) is not treated as an
   active setup issue; use Settings → Models only if you want to install it.
-  Incomplete or mismatched starter files are still reported with the repair
-  action, and with no usable Local profile a missing starter still appears.
+  Utility-category profiles such as Upscale do not count as a generation
+  profile. Incomplete or mismatched starter files are still reported with the
+  repair action, and with no usable Local profile a missing starter still appears.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The

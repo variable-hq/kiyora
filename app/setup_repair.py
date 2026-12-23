@@ -144,15 +144,24 @@ class SetupRepairService:
                     enabled = bool(profile.get("enabled", True))
                     modes = profile.get("modes") or ["local"]
                     tier = str(profile.get("tier") or "standard").lower()
+                    category = str(profile.get("category") or "").strip().lower()
                     utility = profile.get("utility")
                     missing = profile.get("missing_models") or []
                 else:
                     enabled = bool(getattr(profile, "enabled", True))
                     modes = getattr(profile, "modes", None) or ["local"]
                     tier = str(getattr(profile, "tier", "standard") or "standard").lower()
+                    category = str(
+                        getattr(profile, "category", "") or ""
+                    ).strip().lower()
                     utility = getattr(profile, "utility", None)
                     missing = getattr(profile, "missing_models", None)
-                if not enabled or utility or tier == "paid":
+                if (
+                    not enabled
+                    or utility
+                    or category == "utility"
+                    or tier == "paid"
+                ):
                     continue
                 if "local" not in [
                     str(mode).strip().lower() for mode in modes

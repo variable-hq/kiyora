@@ -376,6 +376,39 @@ async def test_missing_starter_reported_when_no_local_profile_is_usable(
 
 
 @pytest.mark.asyncio
+async def test_upscaler_only_does_not_count_as_a_usable_local_profile(
+    tmp_path,
+    monkeypatch,
+):
+    models_root = tmp_path / "models"
+    _write_model(models_root, "upscale_models/RealESRGAN_x4.pth")
+    registry = _registry_at(monkeypatch, models_root)
+    upscale = registry.profiles["upscale"]
+    assert upscale.category == "Utility"
+    assert upscale.utility is None
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=_ready_runtime(),
+            llm=_ready_llm(),
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        registry=registry,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is True
+    issue = next(
+        item for item in plan["issues"]
+        if item["code"] == "model_missing"
+    )
+    assert issue["fixable"] is True
+    action = next(item for item in plan["actions"] if item["id"] == "run_setup")
+    assert action["kind"] == "repair"
+
+
+@pytest.mark.asyncio
 async def test_missing_starter_ignored_when_another_local_profile_is_usable(
     tmp_path,
     monkeypatch,
