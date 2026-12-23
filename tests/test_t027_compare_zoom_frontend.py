@@ -15,6 +15,7 @@ def test_compare_modal_wires_zoom_controls_and_pan_stage():
     assert 'id="btn-compare-zoom-in"' in html
     assert 'id="compare-media-b"' in html
     assert 'id="icon-minus"' in icons
+    assert "COMPARE_ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25" in js
     assert "function compareApplyView()" in js
     assert "function compareStepZoom(direction)" in js
     assert "function compareResetView()" in js

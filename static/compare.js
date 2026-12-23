@@ -8,7 +8,8 @@
 const COMPARE_ROWS = [
   "Prompt", "Profile", "Source", "Size", "Steps", "Seed", "LoRAs", "Duration", "Created",
 ];
-const COMPARE_ZOOM_LEVELS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+const COMPARE_BASE_ZOOM = 1;
+const COMPARE_ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
 const COMPARE_MIN_ZOOM = COMPARE_ZOOM_LEVELS[0];
 const COMPARE_MAX_ZOOM = COMPARE_ZOOM_LEVELS[COMPARE_ZOOM_LEVELS.length - 1];
 
@@ -153,8 +154,11 @@ function renderCompareTray() {
 
 function compareViewState() {
   const view = state.compare;
-  if (!Number.isFinite(Number(view.zoom)) || view.zoom < COMPARE_MIN_ZOOM) {
-    view.zoom = COMPARE_MIN_ZOOM;
+  const zoom = Number(view.zoom);
+  if (!Number.isFinite(zoom) || zoom <= 0) {
+    view.zoom = COMPARE_BASE_ZOOM;
+  } else {
+    view.zoom = Math.max(COMPARE_MIN_ZOOM, Math.min(COMPARE_MAX_ZOOM, zoom));
   }
   view.panX = Number(view.panX) || 0;
   view.panY = Number(view.panY) || 0;
@@ -164,7 +168,7 @@ function compareViewState() {
 function compareClampPan(stage = $("#compare-stage")) {
   const view = compareViewState();
   if (!stage) return;
-  if (view.zoom <= COMPARE_MIN_ZOOM) {
+  if (view.zoom <= COMPARE_BASE_ZOOM) {
     view.panX = 0;
     view.panY = 0;
     return;
@@ -187,14 +191,17 @@ function compareApplyView() {
   stage.style.setProperty("--compare-zoom", String(view.zoom));
   stage.style.setProperty("--compare-pan-x", view.panX + "px");
   stage.style.setProperty("--compare-pan-y", view.panY + "px");
-  stage.classList.toggle("is-zoomed", view.zoom > COMPARE_MIN_ZOOM);
+  stage.classList.toggle("is-zoomed", view.zoom > COMPARE_BASE_ZOOM);
   const zoomOut = $("#btn-compare-zoom-out");
   const zoomIn = $("#btn-compare-zoom-in");
   const reset = $("#btn-compare-zoom-reset");
   if (zoomOut) zoomOut.disabled = view.zoom <= COMPARE_MIN_ZOOM;
   if (zoomIn) zoomIn.disabled = view.zoom >= COMPARE_MAX_ZOOM;
   if (reset) {
-    reset.disabled = view.zoom <= COMPARE_MIN_ZOOM && view.panX === 0 && view.panY === 0;
+    reset.disabled =
+      Math.abs(view.zoom - COMPARE_BASE_ZOOM) < 0.001 &&
+      view.panX === 0 &&
+      view.panY === 0;
     reset.textContent = Math.round(view.zoom * 100) + "%";
   }
 }
@@ -206,7 +213,7 @@ function compareSetZoom(value) {
     Math.min(COMPARE_MAX_ZOOM, Number(value) || COMPARE_MIN_ZOOM),
   );
   view.zoom = next;
-  if (next <= COMPARE_MIN_ZOOM) {
+  if (next <= COMPARE_BASE_ZOOM) {
     view.panX = 0;
     view.panY = 0;
   }
@@ -223,7 +230,7 @@ function compareStepZoom(direction) {
 
 function compareResetView() {
   const view = compareViewState();
-  view.zoom = COMPARE_MIN_ZOOM;
+  view.zoom = COMPARE_BASE_ZOOM;
   view.panX = 0;
   view.panY = 0;
   compareApplyView();
@@ -395,13 +402,14 @@ function bindCompareDrag() {
     const mode = stage.dataset.mode;
     const zoom = compareViewState().zoom;
     const onDivider = Boolean(event.target?.closest?.("#compare-divider"));
-    if (mode === "overlay" && (onDivider || zoom <= COMPARE_MIN_ZOOM)) {
+    const canPan = zoom > COMPARE_BASE_ZOOM;
+    if (mode === "overlay" && (onDivider || !canPan)) {
       dragging = { kind: "split", pointerId: event.pointerId };
       stage.setPointerCapture?.(event.pointerId);
       compareSplitFromEvent(event);
       return;
     }
-    if (zoom <= COMPARE_MIN_ZOOM) return;
+    if (!canPan) return;
     dragging = {
       kind: "pan",
       pointerId: event.pointerId,

@@ -142,9 +142,24 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
 
-assert(zoomOut.disabled, "zoom out should start disabled at 100%");
+assert(!zoomOut.disabled, "zoom out should be available at 100%");
 assert(zoomReset.disabled, "reset should start disabled at 100%");
 assert(zoomReset.textContent === "100%", "zoom reset should show 100%");
+
+zoomOut.fire("click");
+assert(state.compare.zoom === 0.75, "zoom out did not step to 75%");
+assert(stage.style.getPropertyValue("--compare-zoom") === "0.75", "zoom-out transform was not applied");
+assert(!stage.classList.contains("is-zoomed"), "zoomed-out stage should not enable panning");
+assert(!zoomReset.disabled && zoomReset.textContent === "75%", "zoom-out controls did not update");
+zoomOut.fire("click");
+assert(state.compare.zoom === 0.5, "zoom out did not step to 50%");
+zoomOut.fire("click");
+assert(state.compare.zoom === 0.25, "zoom out did not reach 25%");
+assert(zoomOut.disabled, "minimum zoom did not disable zoom out");
+assert(!zoomReset.disabled && zoomReset.textContent === "25%", "reset should remain available at minimum zoom");
+zoomReset.fire("click");
+assert(state.compare.zoom === 1, "reset did not restore 100% from zoomed-out state");
+assert(zoomReset.disabled && zoomReset.textContent === "100%", "reset did not settle at 100%");
 
 zoomIn.fire("click");
 assert(state.compare.zoom === 1.25, "zoom in did not step to 125%");
@@ -173,7 +188,7 @@ zoomOut.fire("click");
 assert(state.compare.zoom === 1, "zoom out did not return to 100%");
 assert(state.compare.panX === 0 && state.compare.panY === 0, "zoom out did not reset pan");
 assert(stage.style.getPropertyValue("--compare-pan-x") === "0px", "reset pan was not rendered");
-assert(zoomOut.disabled && zoomReset.disabled, "minimum zoom did not disable controls");
+assert(!zoomOut.disabled && zoomReset.disabled, "returning to 100% should keep zoom out available and disable reset");
 
 for (let index = 0; index < 20; index += 1) zoomIn.fire("click");
 assert(state.compare.zoom === 5, "zoom did not clamp at maximum");
@@ -193,7 +208,7 @@ stage.fire("pointerup", { pointerId: 2 });
 
 zoomReset.fire("click");
 assert(state.compare.zoom === 1, "reset did not restore 100%");
-assert(zoomOut.disabled && zoomReset.disabled, "reset did not update the controls");
+assert(!zoomOut.disabled && zoomReset.disabled, "reset did not update the controls");
 assert(typeof resizeListener === "function", "resize handling was not bound");
 
 console.log("Compare zoom and pan fixture: PASS");
