@@ -59,7 +59,9 @@ The installer creates an isolated environment under
    broken opener cannot block startup. Set `KIYORA_NO_BROWSER=1` to skip the browser.
 2. `kiyora setup --plan` shows the starter models that fit your hardware, plus
    blocking requirements, detected/required values and how to fix them. Confirm with
-   `kiyora setup --variant <variant-id>`, or use **Settings → Models**.
+   `kiyora setup --variant <variant-id>`, or use **Settings → Models**. On Linux and
+   WSL, the starter downloads do not yet enable a shipped profile; generating needs
+   the model files a profile lists (step 4).
 3. Point Kiyora at ComfyUI and the prompt LLM, either running already or started by
    Kiyora. Set `KIYORA_COMFY_URL` / `KIYORA_LLM_URL`, or the `KIYORA_COMFY_COMMAND` /
    `KIYORA_LLM_COMMAND` start commands, in `kiyora.toml` or the environment.
