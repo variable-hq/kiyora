@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import py_compile
+import subprocess
 import sys
 import threading
 import time
@@ -1133,6 +1134,7 @@ def manager_for(
         runner=runner or FakeRunner(),
         python_executable=sys.executable,
     )
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: None)
     monkeypatch.setattr(
         manager,
         "_git_revision",
@@ -1851,6 +1853,105 @@ async def test_install_to_managed_runtime_keeps_caller_operation_handle(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cuda", [(12, 2), (13, 0)])
+async def test_nvidia_install_picks_torch_for_driver_and_probes_gpu(
+    tmp_path,
+    monkeypatch,
+    cuda,
+):
+    runner = FakeRunner()
+    manager = manager_for(tmp_path, monkeypatch, runner=runner)
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: cuda)
+
+    await manager.install()
+
+    commands = [command for command, _ in runner.calls]
+    pip_installs = [c for c in commands if c[1:4] == ("-m", "pip", "install")]
+    if cuda < (13, 0):
+        assert pip_installs[0][4:] == (
+            "torch==2.14.1",
+            "torchvision==0.29.1",
+            "--index-url",
+            "https://download.pytorch.org/whl/cu126",
+        )
+    else:
+        assert all("--index-url" not in c for c in pip_installs)
+    assert commands[-1][1] == "-c"
+
+
+@pytest.mark.parametrize("kernel_works", [True, False])
+def test_torch_probe_requires_a_working_kernel(tmp_path, kernel_works):
+    from app.comfy_runtime import TORCH_CUDA_PROBE
+
+    # A torch that reports an available GPU even when its kernels cannot run.
+    (tmp_path / "torch.py").write_text(
+        "class cuda:\n"
+        "    is_available = staticmethod(lambda: True)\n"
+        "class _Tensor:\n"
+        "    def __add__(self, other): return self\n"
+        "    def sum(self): return self\n"
+        "    def item(self): return 4\n"
+        "def ones(size, device):\n"
+        f"    if not {kernel_works}: raise RuntimeError('no kernel image')\n"
+        "    return _Tensor()\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", TORCH_CUDA_PROBE],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+
+    assert (result.returncode == 0) is kernel_works
+
+
+@pytest.mark.asyncio
+async def test_unreadable_nvidia_driver_blocks_install(tmp_path, monkeypatch):
+    from app import hardware
+
+    def unreadable():
+        raise hardware.NvidiaDriverUnreadable("nvidia-smi timed out")
+
+    manager = manager_for(tmp_path, monkeypatch)
+    monkeypatch.setattr(manager, "_driver_cuda_version", unreadable)
+
+    assert [r.code for r in manager.preflight().reasons] == ["nvidia_driver_unknown"]
+    with pytest.raises(Exception, match="nvidia-smi timed out"):
+        await manager.install()
+    assert not manager.managed_root.exists()
+
+
+@pytest.mark.asyncio
+async def test_nvidia_install_fails_when_torch_cannot_use_gpu(tmp_path, monkeypatch):
+    class NoCudaRunner(FakeRunner):
+        async def run(self, argv, *, cwd, operation):
+            if argv[1] == "-c":
+                from app.comfy_runtime import ComfyRuntimeCommandError
+
+                raise ComfyRuntimeCommandError("exit 1")
+            await super().run(argv, cwd=cwd, operation=operation)
+
+    manager = manager_for(tmp_path, monkeypatch, runner=NoCudaRunner())
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: (12, 2))
+
+    with pytest.raises(Exception, match="cannot run on the NVIDIA GPU"):
+        await manager.install()
+
+    assert not manager.managed_root.exists()
+
+
+def test_preflight_blocks_nvidia_driver_older_than_cuda_12(tmp_path, monkeypatch):
+    manager = manager_for(tmp_path, monkeypatch)
+    monkeypatch.setattr(manager, "_driver_cuda_version", lambda: (11, 8))
+
+    preflight = manager.preflight()
+
+    assert preflight.ok is False
+    assert [r.code for r in preflight.reasons] == ["nvidia_driver_unsupported"]
+
+
+@pytest.mark.asyncio
 async def test_managed_install_refuses_to_overlap_adopted_root(tmp_path, monkeypatch):
     manager = manager_for(tmp_path, monkeypatch)
     adopted_root = manager.data_dir
@@ -2497,6 +2598,7 @@ async def test_managers_sharing_destination_are_serialized(tmp_path, monkeypatch
         python_executable=first.python_executable,
     )
     monkeypatch.setattr(second, "_git_revision", first._git_revision)
+    monkeypatch.setattr(second, "_driver_cuda_version", lambda: None)
     first_task = asyncio.create_task(first.install())
     await entered.wait()
     second_task = asyncio.create_task(second.install())

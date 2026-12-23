@@ -1197,6 +1197,14 @@ async def test_driver_uses_full_readiness_once_across_multiple_batches(
         return runtime.running
 
     coordinator.managed_process = owned
+    advance = coordinator.downloads.advance
+    batches: list[int] = []
+
+    def counted(*args, **kwargs):
+        batches.append(1)
+        return advance(*args, **kwargs)
+
+    monkeypatch.setattr(coordinator.downloads, "advance", counted)
 
     completed = await coordinator._drive(operation_id)
 
@@ -1204,7 +1212,8 @@ async def test_driver_uses_full_readiness_once_across_multiple_batches(
     assert runtime.plan_calls == 1
     assert runtime.status_calls == 1
     assert runtime.detect_calls == 2
-    assert transfer.opens == 2
+    assert len(batches) > 1
+    assert transfer.opens == 1
     assert ownership_threads
     assert all(thread_id != loop_thread for thread_id in ownership_threads)
 

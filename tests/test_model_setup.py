@@ -2002,6 +2002,49 @@ def test_cli_explicit_override_previews_exact_requested_set(
     assert len(confirmations) == 1
 
 
+@pytest.mark.parametrize("failure", [None, "VARIANT_NOT_FOUND", "INSUFFICIENT_DISK"])
+def test_cli_plan_previews_models_that_need_an_override(monkeypatch, capsys, failure):
+    from app import cli
+
+    class OverrideCoordinator(FakeCoordinator):
+        async def plan(self):
+            return {
+                **await super().plan(),
+                "variants": [{
+                    "bundle_id": "starter",
+                    "variant_id": "heavy",
+                    "fit_label": "Exceeds detected specs",
+                    "requires_override": True,
+                }],
+            }
+
+        async def preview(self, **kwargs):
+            if not kwargs.get("override_exceeds_specs"):
+                raise SetupModelError(
+                    "FIT_OVERRIDE_REQUIRED",
+                    "This model exceeds detected specs; explicit override is required.",
+                    status_code=409,
+                )
+            if failure:
+                raise SetupModelError(failure, failure, status_code=409)
+            return await super().preview(**kwargs)
+
+    monkeypatch.setattr(cli, "_model_coordinator", OverrideCoordinator)
+
+    if failure:
+        assert cli.main(["setup", "--variant", "heavy", "--plan"]) != 0
+        assert failure in capsys.readouterr().err
+        return
+
+    assert cli.main(["setup", "--variant", "heavy", "--plan"]) == 0
+
+    output = capsys.readouterr().out
+    assert "* starter/heavy: Exceeds detected specs" in output
+    assert "requires --override-exceeds-specs" in output
+    assert "Over-spec override: enabled" not in output
+    assert cli.main(["setup", "--variant", "heavy", "--yes"]) != 0
+
+
 def test_cli_json_preview_is_written_before_confirmation(monkeypatch, capsys):
     from app import cli
 

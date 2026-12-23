@@ -55,6 +55,21 @@ def _pid_is_kiyora_ui(pid: int) -> bool:
     )
 
 
+def _pid_reused(pid: int) -> bool:
+    """True when the recorded UI PID now belongs to an unrelated process."""
+    metadata = _metadata()
+    expected = metadata.get("identity")
+    if metadata.get("pid") != pid or not isinstance(expected, dict):
+        return False
+    start_id = _process_start_id(pid)
+    return (
+        start_id is not None
+        and bool(expected.get("start_id"))
+        and start_id != expected["start_id"]
+        and _process_argv(pid) != expected.get("argv")
+    )
+
+
 def _process_argv(pid: int) -> list[str] | None:
     try:
         raw = Path(f"/proc/{pid}/cmdline").read_bytes()
@@ -566,7 +581,8 @@ def _start_ui(*, port: int, host: str, open_browser: bool) -> dict[str, Any]:
     if not 1 <= port <= 65535:
         raise CLIError("port must be between 1 and 65535")
     pid = _read_pid()
-    if _pid_alive(pid):
+    # A crash can leave a PID file behind whose number another process now holds.
+    if _pid_alive(pid) and not _pid_reused(pid):
         metadata = _metadata()
         if not _pid_is_kiyora_ui(pid):
             raise CLIError(f"PID file points to a process that is not Kiyora: {pid}")
@@ -701,7 +717,7 @@ def _stop_ui(
         or (expected_port is not None and metadata.get("port") != expected_port)
     ):
         raise CLIError("managed Kiyora instance changed before the stop request")
-    if not _pid_alive(pid):
+    if not _pid_alive(pid) or _pid_reused(pid):
         PID_FILE.unlink(missing_ok=True)
         PORT_FILE.unlink(missing_ok=True)
         META_FILE.unlink(missing_ok=True)
@@ -1078,6 +1094,15 @@ def _print_setup_plan(
     print("Selected: " + ", ".join(selected), file=target)
     if plan.get("override_exceeds_specs"):
         print("Over-spec override: enabled", file=target)
+    elif any(
+        item.get("requires_override")
+        for item in plan["variants"]
+        if item["variant_id"] in selected
+    ):
+        print(
+            "Installing this selection requires --override-exceeds-specs.",
+            file=target,
+        )
     if plan.get("blocked") and not setup_guidance.plan_blockers(plan):
         print(
             "Blocked: no compatible starter model was selected. Pick an "
@@ -1115,7 +1140,18 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                 override_exceeds_specs=args.override_exceeds_specs,
             )
         except SetupModelError as exc:
-            if exc.code not in {"RENDERER_BLOCKED", "MODEL_BLOCKED"}:
+            blocked_codes = {"RENDERER_BLOCKED", "MODEL_BLOCKED"}
+            if args.plan and exc.code == "FIT_OVERRIDE_REQUIRED":
+                # Validate the rest of the selection; this preview is not shown.
+                try:
+                    await coordinator.preview(
+                        variant_ids=args.variant or None,
+                        override_exceeds_specs=True,
+                    )
+                except SetupModelError as checked:
+                    if checked.code not in blocked_codes:
+                        raise
+            elif exc.code not in blocked_codes:
                 raise
             plan = await coordinator.plan()
             plan["requested_variant_ids"] = list(

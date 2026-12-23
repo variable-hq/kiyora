@@ -223,6 +223,84 @@ def test_pause_and_resume_reuse_partial_with_source_identity(service):
     assert ready["bytes_done"] == len(content)
 
 
+def _record_connections(transfer, *, drop_after: int | None = None):
+    """Record closes; optionally drop the first connection after some chunks."""
+    open_original = transfer.open
+    closed = []
+
+    def open_recording(request):
+        response = open_original(request)
+        index = len(transfer.requests)
+
+        def dropping(chunks):
+            for count, chunk in enumerate(chunks):
+                if count == drop_after:
+                    raise ModelDownloadError("TRANSFER_INTERRUPTED", "dropped")
+                yield chunk
+
+        return replace(
+            response,
+            chunks=(
+                dropping(response.chunks)
+                if drop_after is not None and index == 1
+                else response.chunks
+            ),
+            _close=lambda: closed.append(index),
+        )
+
+    transfer.open = open_recording
+    return closed
+
+
+def test_bounded_advances_share_one_connection_until_pause(service):
+    manager, _, transfer, _, content = service
+    closed = _record_connections(transfer)
+    manager.install("starter", "model-v1")
+
+    manager.advance("op-1", max_chunks=2)
+    second = manager.advance("op-1", max_chunks=2)
+
+    assert second["bytes_done"] == 12
+    assert len(transfer.requests) == 1
+    assert closed == []
+
+    manager.pause("op-1")
+    assert closed == [1]
+
+    manager.resume("op-1")
+    assert manager.advance("op-1")["bytes_done"] == len(content)
+    assert [request.range_start for request in transfer.requests] == [0, 12]
+    assert closed == [1, 2]
+
+
+@pytest.mark.parametrize("max_chunks", [None, 2])
+def test_dropped_connection_resumes_from_written_bytes(service, max_chunks):
+    manager, _, transfer, _, content = service
+    closed = _record_connections(transfer, drop_after=3)
+    manager.install("starter", "model-v1")
+
+    snapshot = manager.advance("op-1", max_chunks=max_chunks)
+    while snapshot["state"] == "downloading":
+        snapshot = manager.advance("op-1", max_chunks=max_chunks)
+
+    assert snapshot["state"] == "ready"
+    assert snapshot["bytes_done"] == len(content)
+    assert [request.range_start for request in transfer.requests] == [0, 9]
+    assert closed == [1, 2]
+
+
+def test_connection_that_delivers_nothing_fails_without_reconnecting(service):
+    manager, _, transfer, _, _ = service
+    closed = _record_connections(transfer, drop_after=0)
+    manager.install("starter", "model-v1")
+
+    failed = manager.advance("op-1")
+
+    assert failed["error"]["code"] == "TRANSFER_INTERRUPTED"
+    assert len(transfer.requests) == 1
+    assert closed == [1]
+
+
 def test_resume_rejects_changed_source_without_overwriting_partial(service):
     manager, resolver, transfer, _, _ = service
     manager.install("starter", "model-v1")

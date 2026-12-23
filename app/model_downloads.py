@@ -12,7 +12,7 @@ import re
 import shutil
 import stat
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -85,6 +85,13 @@ class TransferResponse:
             self._close()
 
 
+@dataclass
+class _OpenTransfer:
+    response: TransferResponse
+    chunks: Iterator[bytes]
+    start: int
+
+
 @dataclass(frozen=True)
 class _FileInstance:
     device: int
@@ -155,6 +162,13 @@ class _FileOperation:
     published: bool = False
     staging_consumed: bool = False
     verified_identity: dict[str, int] | None = None
+    # Kept open between bounded `advance` calls so a file uses one connection.
+    stream: _OpenTransfer | None = None
+
+    def close_stream(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.response.close()
 
     def public(self) -> dict[str, Any]:
         return {
@@ -400,6 +414,8 @@ class ModelDownloadService:
             finally:
                 with self._lock:
                     operation.io_active = False
+                    if operation.state != "downloading":
+                        self._close_streams(operation)
                     if operation.state == "cancelled":
                         for item in operation.files:
                             item.bytes_rate = None
@@ -422,6 +438,8 @@ class ModelDownloadService:
                     item.bytes_rate = None
                     item.eta_seconds = None
             self._enter(operation, "paused")
+            if not operation.io_active:
+                self._close_streams(operation)
             return self._snapshot(operation)
 
     def fail_recoverably(
@@ -450,6 +468,7 @@ class ModelDownloadService:
                     retryable=True,
                 ),
             )
+            self._close_streams(operation)
             return self._snapshot(operation)
 
     def resume(self, operation_id: str) -> dict[str, Any]:
@@ -482,6 +501,8 @@ class ModelDownloadService:
                     item.bytes_rate = None
                     item.eta_seconds = None
             self._enter(operation, "cancelled")
+            if not operation.io_active:
+                self._close_streams(operation)
             return self._snapshot(operation)
 
     def retry(self, operation_id: str) -> dict[str, Any]:
@@ -1033,42 +1054,52 @@ class ModelDownloadService:
         item.partial.parent.mkdir(parents=True, exist_ok=True)
         self._same_device(item.target, item.partial)
         self._capacity(item.partial.parent, item.artifact.source_bytes - existing)
-        response = self.transfer.open(
-            TransferRequest(
-                url=item.artifact.url,
-                range_start=existing,
-                expected_size=item.artifact.source_bytes,
-                identity=identity,
+        if existing != item.bytes_done:
+            item.close_stream()
+        stream = item.stream
+        response = (
+            stream.response
+            if stream is not None
+            else self.transfer.open(
+                TransferRequest(
+                    url=item.artifact.url,
+                    range_start=existing,
+                    expected_size=item.artifact.source_bytes,
+                    identity=identity,
+                )
             )
         )
+        keep_open = False
+        interrupted = False
         try:
             if self._control_stopped(operation):
                 return 0
-            if existing and response.status != 206:
-                raise ModelDownloadError(
-                    "RESUME_REJECTED",
-                    "The transfer source rejected a safe resumable range.",
-                    file_id=item.artifact.id,
-                )
-            if owned and response.identity != identity:
-                raise ModelDownloadError(
-                    "RESUME_IDENTITY_MISMATCH",
-                    "The transfer source changed since the partial file was written.",
-                    file_id=item.artifact.id,
-                )
-            if not existing and response.status not in {200, 206}:
-                raise ModelDownloadError(
-                    "TRANSFER_REJECTED",
-                    "The transfer source rejected the model request.",
-                    file_id=item.artifact.id,
-                )
-            if response.expected_size is not None and response.expected_size != item.artifact.source_bytes:
-                raise ModelDownloadError(
-                    "TRANSFER_SIZE_MISMATCH",
-                    "The transfer source reported an unexpected total size.",
-                    file_id=item.artifact.id,
-                )
-            self._validate_range(response, existing, item.artifact)
+            if stream is None:
+                if existing and response.status != 206:
+                    raise ModelDownloadError(
+                        "RESUME_REJECTED",
+                        "The transfer source rejected a safe resumable range.",
+                        file_id=item.artifact.id,
+                    )
+                if owned and response.identity != identity:
+                    raise ModelDownloadError(
+                        "RESUME_IDENTITY_MISMATCH",
+                        "The transfer source changed since the partial file was written.",
+                        file_id=item.artifact.id,
+                    )
+                if not existing and response.status not in {200, 206}:
+                    raise ModelDownloadError(
+                        "TRANSFER_REJECTED",
+                        "The transfer source rejected the model request.",
+                        file_id=item.artifact.id,
+                    )
+                if response.expected_size is not None and response.expected_size != item.artifact.source_bytes:
+                    raise ModelDownloadError(
+                        "TRANSFER_SIZE_MISMATCH",
+                        "The transfer source reported an unexpected total size.",
+                        file_id=item.artifact.id,
+                    )
+                self._validate_range(response, existing, item.artifact)
             self._write_sidecar(operation, item, response.identity, existing, owned)
             with self._lock:
                 item.state = "downloading"
@@ -1077,7 +1108,10 @@ class ModelDownloadService:
                 item.transfer_started_at = self.clock().timestamp()
                 item.transfer_started_bytes = existing
             count = 0
-            iterator = iter(response.chunks)
+            if stream is None:
+                stream = item.stream = _OpenTransfer(
+                    response, iter(response.chunks), existing
+                )
             mode = "r+b" if owned else "xb"
             with item.partial.open(mode) as handle:
                 opened_file = _FileInstance.from_stat(os.fstat(handle.fileno()))
@@ -1092,34 +1126,54 @@ class ModelDownloadService:
                     with self._lock:
                         item.partial_file = opened_file
                 handle.seek(existing)
-                for chunk in iterator:
-                    if self._control_stopped(operation):
-                        break
-                    if not isinstance(chunk, bytes):
-                        raise ModelDownloadError(
-                            "TRANSFER_INVALID",
-                            "The transfer produced a non-byte chunk.",
-                            file_id=item.artifact.id,
-                        )
-                    if item.bytes_done + len(chunk) > item.artifact.source_bytes:
-                        raise ModelDownloadError(
-                            "TRANSFER_SIZE_MISMATCH",
-                            "The transfer exceeded the catalog byte count.",
-                            file_id=item.artifact.id,
-                        )
-                    handle.write(chunk)
-                    with self._lock:
-                        item.bytes_done += len(chunk)
-                    count += 1
-                    with self._lock:
-                        self._update_rate(operation, item)
-                        self._touch(operation)
-                    if max_chunks is not None and count >= max_chunks:
-                        break
-                    if self._control_stopped(operation):
-                        break
+                try:
+                    for chunk in stream.chunks:
+                        if self._control_stopped(operation):
+                            break
+                        if not isinstance(chunk, bytes):
+                            raise ModelDownloadError(
+                                "TRANSFER_INVALID",
+                                "The transfer produced a non-byte chunk.",
+                                file_id=item.artifact.id,
+                            )
+                        if item.bytes_done + len(chunk) > item.artifact.source_bytes:
+                            raise ModelDownloadError(
+                                "TRANSFER_SIZE_MISMATCH",
+                                "The transfer exceeded the catalog byte count.",
+                                file_id=item.artifact.id,
+                            )
+                        handle.write(chunk)
+                        with self._lock:
+                            item.bytes_done += len(chunk)
+                        count += 1
+                        with self._lock:
+                            self._update_rate(operation, item)
+                            self._touch(operation)
+                        if max_chunks is not None and count >= max_chunks:
+                            break
+                        if self._control_stopped(operation):
+                            break
+                except ModelDownloadError as exc:
+                    # A connection that made progress is resumed with a new range
+                    # request; one that delivered nothing fails the operation.
+                    if (
+                        exc.code != "TRANSFER_INTERRUPTED"
+                        or item.bytes_done == stream.start
+                        or not response.identity
+                    ):
+                        raise
+                    interrupted = True
+            keep_open = (
+                not interrupted
+                and max_chunks is not None
+                and count >= max_chunks
+                and item.bytes_done < item.artifact.source_bytes
+                and not self._control_stopped(operation)
+            )
         finally:
-            response.close()
+            if not keep_open:
+                item.stream = None
+                response.close()
         if self._control_stopped(operation):
             with self._lock:
                 item.state = "paused" if operation.pause_requested else "cancelled"
@@ -1128,7 +1182,7 @@ class ModelDownloadService:
         if item.bytes_done < item.artifact.source_bytes:
             if operation.pause_requested:
                 return count
-            if limited:
+            if limited or interrupted:
                 return count
             raise ModelDownloadError(
                 "TRANSFER_INCOMPLETE",
@@ -1959,6 +2013,11 @@ class ModelDownloadService:
             item.bytes_rate = None
             item.eta_seconds = None
         self._touch(operation)
+
+    @staticmethod
+    def _close_streams(operation: _Operation) -> None:
+        for item in operation.files:
+            item.close_stream()
 
     def _trash_partials(self, operation: _Operation) -> None:
         moved: list[tuple[Path, Path, _FileOperation, bool]] = []

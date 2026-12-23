@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config
+from . import config, hardware
 
 WINDOWS = os.name == "nt"
 RuntimeKind = Literal["managed", "adopted"]
@@ -34,6 +34,14 @@ OperationStatus = Literal["pending", "running", "ready", "cancelled", "failed"]
 
 RUNTIME_SCHEMA_VERSION = 1
 MINIMUM_INSTALL_FREE_BYTES = 4 * 1024 * 1024 * 1024
+# PyPI's default Linux torch wheels need a CUDA 13 driver; CUDA 12 drivers get cu126.
+CUDA12_TORCH_REQUIREMENTS = ("torch==2.14.1", "torchvision==0.29.1")
+CUDA12_TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
+# Runs a kernel: is_available() also passes on GPUs the build has no kernels for.
+TORCH_CUDA_PROBE = (
+    "import sys, torch; x = torch.ones(2, device='cuda'); "
+    "sys.exit(0 if (x + x).sum().item() == 4 else 1)"
+)
 MANAGED_MODEL_FOLDERS = (
     "audio_encoders",
     "checkpoints",
@@ -1453,6 +1461,24 @@ class ComfyRuntimeManager:
                 self.python_executable,
                 "python",
             ))
+        try:
+            cuda = self._driver_cuda_version()
+        except hardware.NvidiaDriverUnreadable as exc:
+            cuda = None
+            reasons.append(PreflightReason(
+                "nvidia_driver_unknown",
+                True,
+                str(exc),
+            ))
+        if cuda is not None and cuda < (12,):
+            reasons.append(PreflightReason(
+                "nvidia_driver_unsupported",
+                True,
+                "The NVIDIA driver is too old for the managed runtime's PyTorch; "
+                "CUDA 12 or newer is required.",
+                ".".join(str(part) for part in cuda),
+                "12.0",
+            ))
         if self.spec.runtime_id == MACOS_MPS_RUNTIME_ID:
             platform_probe = self._host_platform_probe()
             if platform_probe["system"] != "darwin":
@@ -1525,6 +1551,17 @@ class ComfyRuntimeManager:
             required_bytes=required,
             reasons=tuple(reasons),
         )
+
+    def _driver_cuda_version(self) -> tuple[int, ...] | None:
+        """NVIDIA driver CUDA version on Linux x86_64, or None when not applicable."""
+        if (
+            self.spec.runtime_id == MACOS_MPS_RUNTIME_ID
+            or sys.platform != "linux"
+            or platform.machine().lower() != "x86_64"
+        ):
+            return None
+        version = hardware.nvidia_driver_cuda_version()
+        return tuple(int(part) for part in version.split(".")) if version else None
 
     @staticmethod
     def _macos_version() -> tuple[int, ...] | None:
@@ -2596,6 +2633,26 @@ class ComfyRuntimeManager:
                 ),
                 root,
             )
+        try:
+            cuda = self._driver_cuda_version()
+        except hardware.NvidiaDriverUnreadable as exc:
+            raise ComfyRuntimeCommandError(str(exc)) from exc
+        if cuda is not None and cuda < (13,):
+            # Installed first so the unpinned requirement below keeps this build.
+            await self._run_step(
+                operation,
+                f"{step_prefix}.torch",
+                (
+                    str(environment_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    *CUDA12_TORCH_REQUIREMENTS,
+                    "--index-url",
+                    CUDA12_TORCH_INDEX,
+                ),
+                root,
+            )
         await self._run_step(
             operation,
             f"{step_prefix}.requirements",
@@ -2646,6 +2703,22 @@ class ComfyRuntimeManager:
                     ),
                     root,
                 )
+        if cuda is not None:
+            try:
+                await self._run_step(
+                    operation,
+                    f"{step_prefix}.torch_cuda",
+                    (str(environment_python), "-c", TORCH_CUDA_PROBE),
+                    root,
+                )
+            except ComfyRuntimeCommandError as exc:
+                raise ComfyRuntimeCommandError(
+                    "The installed PyTorch cannot run on the NVIDIA GPU (driver CUDA "
+                    f"{'.'.join(str(part) for part in cuda)}). Either the driver is "
+                    "too old, or this build does not support the GPU: RTX 50 series "
+                    "and newer need a CUDA 13 driver, and GPUs older than Turing "
+                    "cannot use a CUDA 13 driver's build (use your own ComfyUI)."
+                ) from exc
         return environment_python
 
     def _write_model_paths(self, root: Path) -> None:
