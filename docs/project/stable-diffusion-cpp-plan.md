@@ -88,6 +88,106 @@ That is a qualitative difference from ComfyUI's multi-GB Python/torch runtime.
 
 ## Architecture
 
+### Relationship to PR #16 (read-only model sources)
+
+PR #16 (`feat/model-sources`, merge commit `d2e15a5`) is merged into `develop`
+and is included in this branch. It implements the model-source layer earlier
+drafts of this plan left as separate scope, including the follow-up
+stabilization and full-listing fixes (`c22520a`, `f277d16`). The engine work
+builds on the merged code rather than duplicating or forking it; the main
+overlap hotspots are `app/model_sources.py`, `app/model_inventory.py`,
+`app/workflows.py`, `app/jobs.py`, `app/main.py`, `static/app.js` and
+`templates/index.html`.
+
+What PR #16 already provides to reuse:
+
+- **One writable root, read-only sources:** `KIYORA_MODEL_PATHS` /
+  `[models].paths` and UI-managed `<data>/model_sources.json` through
+  `app/model_sources.py`. `KIYORA_MODELS_DIR` remains the only write target;
+  extra sources are read-only, overlap-checked by resolved path and never
+  modified.
+- **Renderer evidence and requirement resolution:** bounded `/internal/folder_paths`
+  evidence, effective search-order matching, duplicate shadowing and unresolved
+  shadow risk, plus `ok` / `unavailable` / `unsupported` states. Extra sources
+  count for profile availability only when the actual job renderer reports the
+  category folder and the requirement is the effective match. An earlier
+  unapproved folder is checked point-wise with `contains_model_file` and only
+  causes unresolved shadow risk when it contains the requested file or cannot
+  be checked; missing files are skipped. Unknown, unavailable or unsupported
+  renderers fall back to primary-root checks, and `check_models: false` keeps
+  its bypass.
+- **Admission wiring:** renderer-scoped checks in `/api/profiles` (`?backend=`),
+  profile reload, editor preflight, Studio job/preflight, the `JobManager`
+  worker and Telegram intake, plus `Profile.missing_models` delegating to
+  `model_sources.missing_for_requirements`. Chat catalogue and live UI snapshots
+  also carry renderer context (`_renderer_evidence_sync`, `_chat_models_block`,
+  `_write_chat_catalog`, `_live_ui_state`).
+- **Detection and inventory patterns:** bounded candidate detection from the
+  active local renderer and fixed common paths (ignoring non-model categories
+  and missing reported folders), manual source preview with slow-mount
+  confirmation, and complete paginated/cancellable inventory scans with bounded
+  scan retention, source/shadow/visibility metadata, folder metadata merged
+  into full listings, and a Settings → Models source UI and scan pager. Full
+  listings omit the bounded-snapshot truncation warning.
+- **Write guards:** `comfy_runtime` rejects write destinations that overlap a
+  read-only source, including adopted roots and symlink aliases.
+
+What the engine plan must add or account for:
+
+- **Engine-neutral evidence:** PR #16 fetches evidence through the ComfyUI
+  `Backend` client. stable-diffusion.cpp is not a ComfyUI backend, so the
+  engine adapter must supply equivalent evidence for the active job engine.
+  For an owned process, Kiyora knows the resolved `--model-dir` paths and
+  launch order; for a running or adopted `sd-server`, use only what a verified
+  `/sdcpp/v1` capability/model-files contract proves. If the server cannot
+  prove its search roots or effective match, report `unavailable`/`unsupported`
+  and let extra sources not count, exactly as PR #16 does for ComfyUI. Keep
+  the same resolution reasons and `renderer_context` semantics instead of
+  adding a second availability path.
+- **Admission seams:** route engine evidence through the same call sites PR #16
+  wired (profiles, reload, editor, Studio, worker, Telegram, chat catalogue and
+  live UI snapshots) and through `JobManager` dispatch. Add the selected engine
+  to the context without breaking `?backend=` or the existing response fields;
+  preserve `check_models: false` and primary-root behavior. Chat snapshot sync
+  helpers must not fall back to ComfyUI evidence when stable-diffusion.cpp is
+  active.
+- **Model categories and requirements:** PR #16's standard folder categories
+  and root probing are ComfyUI-shaped. Phase 0 must map stable-diffusion.cpp
+  component slots and file layouts (including extra slots such as an `--llm`
+  text encoder) to the shared source categories or document engine-specific
+  mappings. `requires_models`, missing-filename messages and near misses stay
+  engine-specific and feed the same resolver pipeline.
+- **Detection stays separate but shares safety rules:** `/api/models/detect`
+  finds model folders; `/api/engines/probe` and engine discovery find
+  binaries/install trees. They should share resolved-path checks, the
+  slow-mount policy (`/mnt/c`, `/mnt/d`, `/mnt/e`: never automatic, explicit
+  confirmation before manual probing) and bounded candidate lists, but not
+  overload one endpoint or merge one UI section. Reuse existing ComfyUI
+  runtime detection/adoption rather than adding a second ComfyUI detector.
+- **Adopted engines do not auto-approve or edit model folders:** an adopted
+  stable-diffusion.cpp installation and its model directories remain external.
+  Offer its model folders as detection candidates for explicit read-only
+  approval unless they are inside `KIYORA_MODELS_DIR`; never write to or edit
+  the adopted tree. For a Kiyora-owned `sd-server`, pass the primary root plus
+  approved sources that should be visible and restart/record the plan; an
+  external server must be reconfigured by the user.
+- **Writes and symlinks:** model downloads, starter installs and repair target
+  only `KIYORA_MODELS_DIR`; reuse PR #16's overlap guard for engine model
+  destinations and never register Kiyora state/runtime directories as model
+  sources. Keep PR #16's symlink policy (primary root may use intentional
+  symlinks; extra sources may not escape their root) and add the
+  stable-diffusion.cpp preflight for its own escaping-symlink rejection,
+  passing resolved roots or blocking with a clear explanation.
+- **UI reuse:** extend the existing Settings → Models source list, visibility
+  badges, missing-model reasons and paged inventory with engine-specific
+  availability and artifact labels instead of adding a parallel source panel.
+  Engine selection cards and engine discovery remain separate setup controls.
+- **Merged follow-up details:** use the merged bounded scan behavior (at most
+  two retained scans, cancellation of a superseded running scan, merged
+  full-listing folders/warnings, and point-wise shadow checks) and extend it for
+  engine metadata rather than reintroducing the earlier unbounded or unmerged
+  behavior.
+
 ### Engine abstraction
 
 Keep `app/backends.py` for ComfyUI endpoints, including remote/Paid backends.
@@ -130,14 +230,17 @@ Supporting changes:
   `KIYORA_SDCPP_COMMAND`/`KIYORA_SDCPP_BINARY`, with matching TOML sections.
   Preserve all existing `KIYORA_COMFY_*` settings. Store the user's selected
   engine and adopted path in SQLite settings without secrets; config/env
-  overrides win.
+  overrides win. Keep PR #16's `KIYORA_MODEL_PATHS` / `[models].paths` and
+  source store unchanged.
 - **Queue and jobs:** add an `engine` column to jobs (defaulting old rows to
   `comfyui`, with a migration). `JobManager` keeps one global GPU job at a
   time and dispatches after provenance/preparation to the engine adapter.
   Shared behavior stays in `JobManager`: queue limits, cancellation, restart
   recovery (`interrupted`), uploads, Studio, notifications, webhooks, errors,
   metrics, history and output naming. Switching local engines frees the previous
-  engine's resident weights best-effort before the next job.
+  engine's resident weights best-effort before the next job. Route the
+  pre-admission engine/model evidence through PR #16's renderer-context seams
+  rather than duplicating profile checks.
 - **Smoke/readiness:** `kiyora status` and `kiyora doctor` report both engines
   and which is active; `kiyora free` asks the active engine to release memory.
   For stable-diffusion.cpp, use its idle TTL when available and document the
@@ -166,9 +269,11 @@ explicit; it is never inferred from a Comfy graph.
   - declared features/capabilities, plus explicit unsupported flags.
 - Manifests without a sidecar are ComfyUI-only. Profiles with a sidecar can be
   listed for both engines when both implementations exist. `Profile.missing_models`
-  and availability become engine-aware; `/api/profiles` reports `engines` and
-  per-engine availability. The picker shows only profiles supported by the
-  active local engine, with a clear note where a profile needs ComfyUI.
+  and availability become engine-aware while still resolving through PR #16's
+  `model_sources` requirement resolver and engine evidence; `/api/profiles`
+  reports `engines` and per-engine availability (preserving the existing
+  `?backend=` and renderer payload). The picker shows only profiles supported
+  by the active local engine, with a clear note where a profile needs ComfyUI.
 - Shared presets and field definitions remain single-sourced. Only the engine
   request builder differs.
 - LoRAs use the existing registry and selected weights, converted to structured
@@ -179,11 +284,16 @@ explicit; it is never inferred from a Comfy graph.
   results are decoded to normal Kiyora outputs and thumbnails. Video uses the
   server's supported container format and existing stitching/export paths.
 - Model directory layout can largely be shared through `KIYORA_MODELS_DIR`
-  (`checkpoints/`, `diffusion_models/`, `text_encoders/`, `vae/`, `loras/`).
-  stable-diffusion.cpp rejects symlinks escaping its model roots, while Kiyora
-  permits symlinked model folders; launch it with the resolved root(s) and add
-  a preflight test. Do not silently reuse another tool's model folder; reuse
-  outside the configured root belongs with the separate model-sources work.
+  (`checkpoints/`, `diffusion_models/`, `text_encoders/`, `vae/`, `loras/`)
+  and PR #16's approved read-only sources (`KIYORA_MODEL_PATHS`,
+  `[models].paths`, `data/model_sources.json`). Use those sources and their
+  visibility evidence for stable-diffusion.cpp instead of adding a second
+  model-source registry. stable-diffusion.cpp rejects symlinks escaping its
+  model roots, while Kiyora permits symlinked model folders in the primary root
+  and rejects escaping symlinks in extra sources; launch it with the resolved
+  root(s) and add a preflight test. Extra sources satisfy a profile only when
+  the active engine's evidence proves the effective search-order match; adopted
+  installations and their model folders are never auto-approved or edited.
 
 Initial profile support matrix (to be confirmed live in Phase 0/2):
 
@@ -207,8 +317,9 @@ quantized checkpoint as the very-low-memory fallback. Target: no more than about
 artifact, license, SHA-256 and profile id are Phase 0 decisions. Extend the
 strict catalog schema with optional engine applicability/backend `metal` and
 engine+model requirements; existing ComfyUI variants remain unchanged. Model
-operations and custom-model inventory become engine-aware but keep the same
-safe destination and read-only rules.
+operations and custom-model inventory become engine-aware on top of PR #16's
+source registry, complete paged scans and read-only overlap guards, keeping the
+same primary-root-only destination rule.
 
 ### Requirements, selection and warnings
 
@@ -321,7 +432,7 @@ not expose stable-diffusion.cpp DGL scripts or its embedded Web UI; Kiyora is
 the frontend and uses only the declarative profile mapping. ComfyUI workflow
 import remains ComfyUI-only. A manual path is accepted only when it contains a
 verified supported engine binary/install; model-folder reuse from other tools
-is separate scope (see the model-sources work) rather than a hidden frontend
+goes through PR #16's explicit read-only sources and is not a hidden frontend
 adapter.
 
 ### Managed install for stable-diffusion.cpp
@@ -353,7 +464,12 @@ adapter.
   `kiyora doctor` checks binary, version, backend, model folders and paths.
 - **Profiles and missing-model UX:** engine-specific missing filenames, engine
   badge and “Requires ComfyUI” explanation, model inventory reload and Kira’s
-  “Ask Kira” context include the active engine.
+  “Ask Kira” context include the active engine. Reuse PR #16's source list,
+  visibility/shadow reasons, paged scan inventory and read-only guards; surface
+  engine-specific availability in those existing controls.
+- **Setup/models/detection:** keep engine cards and engine path probing separate
+  from PR #16's model-folder detection, while sharing bounded-path, slow-mount
+  and read-only validation helpers.
 - **Studio, history, metrics and notifications:** all jobs record engine and
   backend in metrics/history; Studio batch, takes, anchors, retry/revise,
   exports and notifications use the same engine adapter and output layout.
@@ -366,9 +482,11 @@ adapter.
   engine reference page with requirements, support matrix, flags and limits.
 - **Tests and CI:** fast unit tests for selection policy, requirement
   boundaries, discovery validation, archive/install safety, request mapping and
-  capability-contract rejection; frontend harness tests for tooltips, the
-  no-default warning and override gating; no network, real binaries or models
-  in CI. Live qualification remains a manual gate.
+  capability-contract rejection; extend PR #16's model-source, renderer
+  evidence, scan and custom-models frontend tests for engine evidence and
+  read-only behavior; frontend harness tests for tooltips, the no-default
+  warning and override gating; no network, real binaries or models in CI. Live
+  qualification remains a manual gate.
 
 ## Delivery plan
 
@@ -376,7 +494,10 @@ adapter.
 
 - Pin upstream revision and verify available archives/checksums and minimum OS
   compatibility. Confirm the native API schema/capabilities/version response
-  and record a contract fixture.
+  and record a contract fixture. In particular, determine whether `sd-server`
+  can report model search roots and effective file matches, or whether
+  visibility must come from Kiyora-owned launch arguments; verify component
+  folder categories and symlink behavior against PR #16's source policy.
 - Run live smoke tests on: the below-spec Linux/WSL host class (about 8 GiB RAM,
   8 GiB NVIDIA VRAM, older CUDA 12-capable driver), a CPU-only Linux host and
   an Apple Silicon Mac. Measure RAM/VRAM, time, output and stability for the
@@ -392,23 +513,30 @@ adapter.
 
 - Add engine protocol, ComfyUI wrapper (behavior-preserving), stable-diffusion.cpp
   HTTP client and pinned runtime spec/install/adopt/preflight/detection.
+- Add an engine-neutral model evidence provider that plugs into PR #16's
+  `model_sources` context and admission seams, reusing its source registry,
+  overlap guards and scan inventory; add no parallel model-source store.
 - Add config/env/settings, stack/health/status/doctor/log/free integration,
   DB engine field, job dispatch and output handling, base API endpoints
   (`/api/engines`, `/api/engines/probe`, engine status) and CLI support.
-- Tests: engine selection/runtime safety, API client contract with a fake
-  server, job lifecycle/cancel/retry/recovery, and unchanged ComfyUI tests.
+- Tests: engine selection/runtime safety, engine evidence/resolution and
+  read-only guards, API client contract with a fake server, job
+  lifecycle/cancel/retry/recovery, and unchanged ComfyUI/PR #16 tests.
 
 ### Phase 2 — profiles, catalog and parity
 
 - Add the declarative engine sidecar schema and request builder; map image,
   img2img, reference-edit, video, LoRA and preset fields; make profile
-  availability engine-aware.
+  availability engine-aware through PR #16's requirement resolver and renderer
+  context.
 - Add the lower-end starter catalog variant and engine-aware catalog/model
-  inventory handling; validate shared model directories and symlink behavior.
+  inventory handling on top of PR #16's paged scans; validate shared model
+  directories, engine-reported search order and symlink behavior.
 - Enable profiles only after live parity checks; keep ComfyUI-only entries
   explicit.
-- Tests: request mapping, missing-model/engine gating, catalog validation and
-  Studio/job behavior per engine.
+- Tests: request mapping, missing-model/engine gating, PR #16 source visibility
+  and shadowing for both engines, catalog validation and Studio/job behavior
+  per engine.
 
 ### Phase 3 — setup selection, warnings, detection and UI
 
@@ -416,9 +544,12 @@ adapter.
   setup, preview/confirm, setup repair and CLI.
 - Add engine cards, accessible tooltips, requirement tables, verdict badges,
   override/unknown acknowledgments, no-default warning, service labels and the
-  detect/manual-path flow in Settings → Models and Setup & Repair.
+  detect/manual-path flow in Settings → Models and Setup & Repair. Extend PR
+  #16's existing model-source and inventory controls for engine visibility and
+  artifact requirements rather than adding duplicate model-folder UI.
 - Add `/api/setup`/`/api/setup/repair` engine fields, preview-token/digest
-  coverage and frontend harness tests for every selection case.
+  coverage and frontend harness tests for every selection case, including
+  existing PR #16 source detection and scan states.
 
 ### Phase 4 — polish, documentation and release qualification
 
@@ -445,5 +576,10 @@ adapter.
 - ComfyUI profiles, Comfy workflow import, Paid remote backends and existing
   job data remain unchanged; enabled stable-diffusion.cpp profiles work through
   Create/Studio/history/metrics; macOS arm64 Metal generation works.
+- PR #16's read-only model sources work for both engines: configured and
+  approved sources appear through the shared source/inventory controls, extra
+  sources satisfy profiles only when the active engine proves visibility and
+  search-order match, writes stay under `KIYORA_MODELS_DIR`, adopted engine
+  trees are never edited or auto-approved, and PR #16's tests remain green.
 - CI is green and live qualification evidence (low-spec host and Apple
   Silicon) is recorded.
