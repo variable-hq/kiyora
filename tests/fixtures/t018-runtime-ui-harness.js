@@ -607,6 +607,16 @@ async function main() {
   assert.equal(meters()[1].querySelector(".hover-tip"), vramTip);
   assert.equal(document.activeElement, vramTip);
   assert.match(vramTip["aria-label"], /8\.0 GB of 8\.0 GB/);
+  const panelMeters = bySelector("#metrics-panel-resources").children;
+  const panelVramTip = panelMeters[1].querySelector(".hover-tip");
+  panelVramTip.focus();
+  harness.renderResources(gpuSample(40, 70, 8160));
+  assert.equal(
+    bySelector("#metrics-panel-resources").children[1].querySelector(".hover-tip"),
+    panelVramTip,
+  );
+  assert.equal(document.activeElement, panelVramTip);
+  assert.match(panelVramTip["aria-label"], /8\.0 GB of 8\.0 GB/);
 
   harness.renderResources({
     gpu: null,

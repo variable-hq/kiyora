@@ -147,4 +147,37 @@ assert(state.resultView.zoom === 1, "reset did not restore 100%");
 assert(!zoomOut.disabled && zoomReset.disabled, "reset did not update the controls");
 assert(resizeListeners.length === 1, "resize handling was not bound");
 
+// Zoomed videos pan from the picture, but the native control strip still takes clicks.
+zoomIn.fire("click");
+zoomIn.fire("click");
+const videoTarget = {
+  tagName: "VIDEO",
+  getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
+};
+let videoPrevented = false;
+monitor.fire("pointerdown", {
+  button: 0,
+  pointerId: 3,
+  clientX: 500,
+  clientY: 250,
+  target: videoTarget,
+  preventDefault() { videoPrevented = true; },
+});
+assert(videoPrevented, "zoomed video did not start a pan gesture");
+monitor.fire("pointermove", { pointerId: 3, clientX: 550, clientY: 250 });
+assert(surface.style.getPropertyValue("--result-pan-x") !== "0px", "zoomed video did not pan");
+monitor.fire("pointerup", { pointerId: 3 });
+api.resultResetView();
+zoomIn.fire("click");
+let controlsPrevented = false;
+monitor.fire("pointerdown", {
+  button: 0,
+  pointerId: 4,
+  clientX: 500,
+  clientY: 580,
+  target: videoTarget,
+  preventDefault() { controlsPrevented = true; },
+});
+assert(!controlsPrevented, "pan gesture intercepted the video controls");
+
 console.log("Result zoom and pan fixture: PASS");

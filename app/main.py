@@ -4383,34 +4383,51 @@ async def get_job(job_id: str):
     return _job_snapshot(job)
 
 
+def _job_neighbors_sync(job_id: str, scope: str | None) -> dict[str, Any]:
+    policy = rating_policy.current()
+    job = db.get_job(job_id)
+    if not job or not _job_allowed(job, policy=policy):
+        raise HTTPException(404, "Job not found")
+
+    newer_entry: dict[str, Any] | None = None
+    older_entry: dict[str, Any] | None = None
+    position = 0
+    total = 0
+    found = False
+    for entry in db.list_job_policy_rows(mode=scope):
+        if not _job_allowed(entry, policy=policy):
+            continue
+        total += 1
+        if not found:
+            if entry["id"] == job_id:
+                found = True
+                position = total
+            else:
+                newer_entry = entry
+        elif older_entry is None:
+            older_entry = entry
+    if not found:
+        raise HTTPException(404, "Job not found in this scope")
+
+    def neighbor(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+        if entry is None:
+            return None
+        adjacent = db.get_job(entry["id"])
+        return _job_snapshot(adjacent) if adjacent is not None else None
+
+    return {
+        "newer": neighbor(newer_entry),
+        "older": neighbor(older_entry),
+        "position": position,
+        "total": total,
+    }
+
+
 @app.get("/api/jobs/{job_id}/neighbors")
 async def job_neighbors(job_id: str, mode: str | None = None):
     """Adjacent jobs in the full scoped history, independent of history pagination."""
-    job = _require_job(job_id)
     scope = _mode_scope(mode)
-    allowed = [
-        entry for entry in db.list_jobs(limit=None, offset=0, mode=scope)
-        if _job_allowed(entry)
-    ]
-    index = next(
-        (position for position, entry in enumerate(allowed) if entry["id"] == job["id"]),
-        -1,
-    )
-    if index < 0:
-        raise HTTPException(404, "Job not found in this scope")
-
-    def neighbor(offset: int) -> dict[str, Any] | None:
-        target = index + offset
-        if target < 0 or target >= len(allowed):
-            return None
-        return _job_snapshot(allowed[target])
-
-    return {
-        "newer": neighbor(-1),
-        "older": neighbor(1),
-        "position": index + 1,
-        "total": len(allowed),
-    }
+    return await asyncio.to_thread(_job_neighbors_sync, job_id, scope)
 
 
 @app.get("/api/jobs/{job_id}/events")

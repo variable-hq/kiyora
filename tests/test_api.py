@@ -421,8 +421,8 @@ def test_result_panel_has_previous_and_next_navigation(temp_db_for_api):
         html = client.get("/").text
     assert 'id="btn-result-prev"' in html
     assert 'id="btn-result-next"' in html
-    assert 'aria-label="Previous result"' in html
-    assert 'aria-label="Next result"' in html
+    assert 'aria-label="Newer result (towards latest)"' in html
+    assert 'aria-label="Older result (towards past)"' in html
     assert 'class="stagecol result" aria-label="Result" tabindex="0"' in html
 
 
@@ -588,6 +588,45 @@ def test_job_neighbors_respects_mode_scope(temp_db_for_api):
     assert all_jobs["newer"]["id"] == "nav-paid"
     assert all_jobs["older"] is None
     assert out_of_scope.status_code == 404
+
+
+def test_job_neighbors_skip_results_hidden_by_policy(temp_db_for_api):
+    from app.main import app
+
+    temp_db_for_api.create_job({
+        "id": "nav-visible-new",
+        "profile": "sdxl_fast",
+        "prompt": "new",
+        "status": "succeeded",
+        "created_at": "2026-01-01T00:00:03+00:00",
+    })
+    temp_db_for_api.create_job({
+        "id": "nav-hidden",
+        "profile": "sdxl_fast",
+        "prompt": "hidden",
+        "status": "succeeded",
+        "policy_rating": "nsfw",
+        "policy_origin": "overlay",
+        "created_at": "2026-01-01T00:00:02+00:00",
+    })
+    temp_db_for_api.create_job({
+        "id": "nav-visible-old",
+        "profile": "sdxl_fast",
+        "prompt": "old",
+        "status": "succeeded",
+        "created_at": "2026-01-01T00:00:01+00:00",
+    })
+    with TestClient(app) as client:
+        newest = client.get(
+            "/api/jobs/nav-visible-new/neighbors?mode=all"
+        ).json()
+        hidden = client.get("/api/jobs/nav-hidden/neighbors?mode=all")
+
+    assert newest["position"] == 1
+    assert newest["total"] == 2
+    assert newest["newer"] is None
+    assert newest["older"]["id"] == "nav-visible-old"
+    assert hidden.status_code == 404
 
 
 def test_metrics_page_renders_detailed_metrics(temp_db_for_api):

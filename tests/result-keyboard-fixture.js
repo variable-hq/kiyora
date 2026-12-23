@@ -108,7 +108,9 @@ async function main() {
   const beforeIgnored = opened.length;
   const inputTarget = { closest: (selector) => (selector.includes("input") ? {} : null) };
   assert(press("ArrowLeft", { target: inputTarget }) === false, "ArrowLeft intercepted a form field");
-  assert(press("ArrowRight", { altKey: true }) === false, "modified ArrowRight was handled");
+  const videoTarget = { closest: (selector) => (selector.includes("video") ? {} : null) };
+  assert(press("ArrowRight", { target: videoTarget }) === false, "ArrowRight intercepted a focused video");
+  assert(press("ArrowLeft", { altKey: true }) === false, "modified ArrowRight was handled");
   assert(press("ArrowUp") === false, "unrelated keys were handled");
   assert(opened.length === beforeIgnored, "ignored keys changed the open result");
 

@@ -245,6 +245,15 @@ def test_result_navigation_keys_walk_toward_latest_and_past():
     assert "state.historyJobs" not in js[start:end]
     assert "/neighbors" in js
     assert "ensureResultNav" in js
+    assert 'aria-label="Newer result (towards latest)"' in html
+    assert 'aria-label="Older result (towards past)"' in html
+    assert 'target?.closest?.("input, select, textarea, [contenteditable=\'true\'], video")' in js
+    assert "ensureResultNav(jobId, { force: true })" in js
+    assert "ensureResultNav(targetId, { force: true })" in js
+    assert "ensureResultNav(currentId, { force: true })" in js
+    assert "function refreshResultNav()" in js
+    assert "refreshResultNav();" in js
+    assert "keepResultNavFocus(prev, next, prevDisabled, nextDisabled)" in js
 
     for fixture, marker in (
         ("result-keyboard-fixture.js", "Result keyboard navigation fixture: PASS"),
@@ -290,6 +299,11 @@ def test_metrics_tab_renders_resource_meters_alongside_status_bar():
     assert 'id="metrics-resources"' in status and "data-resource-grid" in status
     assert 'id="metrics-panel-resources"' in metrics
     assert "data-resource-grid" in metrics
+    assert 'aria-label="Live GPU, VRAM and RAM meters"' in metrics
+    css = (ROOT / "static/app.css").read_text()
+    assert ".metrics-resources {\n  position: relative;" in css
+    assert ".metrics-resources .hover-tip { position: static; }" in css
+    assert "max-width: calc(100% - 16px);" in css
 
     result = subprocess.run(
         ["node", str(ROOT / "tests/metrics-resources-fixture.js")],

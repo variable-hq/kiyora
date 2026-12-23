@@ -50,6 +50,7 @@ class FakeElement {
     this.parent.children = this.parent.children.filter((node) => node !== this);
     this.parent = null;
   }
+  focus() { fakeDocument.activeElement = this; }
   setAttribute(name, value) {
     if (name === "class") this.className = value;
     else this.attrs[name] = value;
@@ -70,6 +71,10 @@ class FakeElement {
 const statusGrid = new FakeElement();
 const metricsGrid = new FakeElement();
 const grids = [statusGrid, metricsGrid];
+const fakeDocument = {
+  activeElement: null,
+  createElement: (tag) => new FakeElement(tag),
+};
 const start = source.indexOf("function renderResourceGrid(");
 const end = source.indexOf("\nfunction renderResourceLine", start);
 const renderResourceGrid = new Function(
@@ -86,7 +91,7 @@ const renderResourceGrid = new Function(
     assert(selector === "[data-resource-grid]", `unexpected grid selector: ${selector}`);
     return grids;
   },
-  { createElement: (tag) => new FakeElement(tag) },
+  fakeDocument,
   (sampledAt) => Math.max(0, Math.round(Date.now() / 1000 - Number(sampledAt))),
   (value) => {
     if (value === null || value === undefined || value === "") return null;
@@ -136,5 +141,22 @@ assert(statusGrid.children[0] === firstGpu, "refresh should update meters in pla
 assert(firstGpu.children[0].children[1].children[0].textContent === "30%", "in-place GPU update missing");
 assert(firstGpu.children[1].children[0].style.width === "30%", "in-place GPU meter width missing");
 assert(metricsGrid.children[0].children[0].children[1].children[0].textContent === "30%", "second grid did not update in place");
+
+const hotSample = { ...sample, temp_c: 85 };
+renderResourceGrid(hotSample, ram, sampledAt);
+for (const grid of grids) {
+  assert(grid.children[0].querySelector(".hover-tip"), "hot GPU warning missing");
+}
+const panelTip = metricsGrid.children[0].querySelector(".hover-tip");
+const statusTip = statusGrid.children[0].querySelector(".hover-tip");
+assert(panelTip !== statusTip, "grids should have independent warning tips");
+panelTip.focus();
+assert(fakeDocument.activeElement === panelTip, "warning tip did not take focus");
+renderResourceGrid({ ...hotSample, util_pct: 25 }, ram, sampledAt);
+assert(metricsGrid.children[0].querySelector(".hover-tip") === panelTip, "warning tip was rebuilt on refresh");
+assert(statusGrid.children[0].querySelector(".hover-tip") === statusTip, "status warning tip was rebuilt on refresh");
+assert(fakeDocument.activeElement === panelTip, "focused Metrics warning tip lost focus on refresh");
+assert(metricsGrid.children[0].className.includes("hot"), "second grid lost its warning state");
+assert(statusGrid.children[0].className.includes("hot"), "status grid lost its warning state");
 
 console.log("Metrics resource meters fixture: PASS");

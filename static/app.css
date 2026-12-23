@@ -1022,7 +1022,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 }
 .monitor.is-zoomed { cursor: grab; touch-action: none; }
 .monitor.is-panning { cursor: grabbing; }
-.monitor.is-zoomed .result-media img { user-select: none; -webkit-user-drag: none; }
+.monitor.is-zoomed .result-media img, .monitor.is-zoomed .result-media video { user-select: none; -webkit-user-drag: none; }
 .result-output-actions { display: flex; gap: 6px; }
 .job-preview { margin: 0; text-align: center; }
 .job-preview img, .job-preview video { filter: saturate(0.6) brightness(0.75); }
@@ -1264,6 +1264,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .metrics-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .metrics-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .metrics-resources {
+  position: relative;
   flex-wrap: wrap;
   gap: 8px 14px;
   padding: 8px 10px;
@@ -1272,6 +1273,18 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
   background: var(--raised);
   box-shadow: var(--hi);
 }
+/* Keep the panel's warning tips inside its width at every viewport size. */
+.metrics-resources .hover-tip { position: static; }
+.metrics-resources .hover-tip::after {
+  box-sizing: border-box;
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 8px;
+  max-width: calc(100% - 16px);
+  transform: translateY(3px);
+}
+.metrics-resources .hover-tip:hover::after,
+.metrics-resources .hover-tip:focus-visible::after { transform: none; }
 .metric-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raised); box-shadow: var(--hi); }
 .metric-value { font: 600 20px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .metric-label { color: var(--muted); font-size: 12px; }

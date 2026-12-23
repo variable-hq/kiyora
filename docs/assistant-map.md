@@ -174,7 +174,7 @@ and [kira.md](guides/kira.md).
   - Metrics: `#job-status` (clickable last-run chip: status + age / progress;
     failed opens the error log), `#metrics-cards` (today + success rate, avg,
     queue, then P95 in Local or the settled spend in Paid) and
-    `#metrics-panel-resources` (live GPU / RAM meters, rendered alongside
+    `#metrics-panel-resources` (live GPU / VRAM / RAM meters, rendered alongside
     `#metrics-resources` from `[data-resource-grid]`); `#btn-metrics-open`
     links to `/metrics`.
   - Recipes: `#recipe-list`, `#btn-save-recipe`, `#btn-import-recipe` and

@@ -16,7 +16,7 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Paid** — there is no scope switch. Paid profiles sit under the Local ones in the
   profile picker with a gold coin chip, and Generate shows the estimate. Paid stays
   disabled until a remote backend is configured and Kiyora restarted.
-- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
+- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/VRAM/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
 - **Settings → Models → Custom models** — shows the resolved models root, ComfyUI-reported folders with authority badges, warnings, missing profile requirements and a bounded read-only inventory. **Copy path**, **Open folder**, **Reload profiles**, **Read model guide** and **Review workflow import** work without a terminal, and failed operations offer **Ask Kira**. See [custom-models.md](custom-models.md).
 - **Ask Kira handoff** — Ask Kira buttons prefill the chat input with context (never auto-send), and `/?chat=1&ask=<text>` opens Kira with the text prefilled while keeping other deep-link parameters.
 
@@ -56,8 +56,9 @@ result arrows. The left arrow walks toward the latest result and the right
 arrow toward past results; with focus on the Result view, **Left** and **Right**
 arrow keys follow the same order. The arrows walk every saved result, independent
 of the History tab's current page and page size. The output itself has the same zoom controls
-as Compare (− / percentage / +, 25% to 500%): click and drag a zoomed image to
-pan, and reset returns to 100% with pan cleared. **Use as input**, **Upscale ×2**, **Save as recipe** (or
+as Compare (− / percentage / +, 25% to 500%): click and drag a zoomed image or
+video to pan, and reset returns to 100% with pan cleared. On a zoomed video the
+native control strip still takes clicks. **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),
 compare and **Stop** (running) or **Remove from queue** (queued) sit centered
 under the media. **Stop** interrupts the running ComfyUI prompt so the render
@@ -136,7 +137,7 @@ within the frame. The divider still takes precedence in overlay mode.
 **Metrics** — sits above Result with a clickable last-run chip (outcome and age,
 or live progress while running; failures open their error log), four basics
 (today's count plus success rate, average duration, queue, and P95 — Local only;
-the Paid scope swaps P95 for the settled spend), live GPU/RAM meters
+the Paid scope swaps P95 for the settled spend), live GPU/VRAM/RAM meters
 and **Free memory**. Click the
 **Metrics** heading to open `/metrics` for the full breakdown: success rate,
 volume, per-profile success and duration, the last seven days, and recent jobs.

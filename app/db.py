@@ -418,6 +418,21 @@ def list_jobs(
         return [_decode(r) for r in conn.execute(sql, params).fetchall()]  # type: ignore[misc]
 
 
+def list_job_policy_rows(mode: str | None = None) -> list[dict[str, Any]]:
+    """Jobs in history order with only the fields policy checks need."""
+    sql = (
+        "SELECT id, profile, params, backend, inputs, input_id, "
+        "policy_rating, policy_origin FROM jobs"
+    )
+    params: list[Any] = []
+    if mode:
+        sql += " WHERE mode = ?"
+        params.append(mode)
+    sql += " ORDER BY created_at DESC, id DESC"
+    with connect() as conn:
+        return [_decode(row) for row in conn.execute(sql, params)]  # type: ignore[misc]
+
+
 def list_gallery_jobs(
     *,
     mode: str | None,

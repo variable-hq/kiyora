@@ -5058,14 +5058,16 @@ function currentResultNav(jobId = state.currentJob?.id) {
   return nav;
 }
 
-function ensureResultNav(jobId = state.currentJob?.id) {
+function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
   if (!jobId) return Promise.resolve(null);
-  const loaded = currentResultNav(jobId);
-  if (loaded) return Promise.resolve(loaded);
-  if (state.resultNavRequest?.jobId === jobId) {
-    return state.resultNavRequest.promise;
+  if (!force) {
+    const loaded = currentResultNav(jobId);
+    if (loaded) return Promise.resolve(loaded);
+    if (state.resultNavRequest?.jobId === jobId) {
+      return state.resultNavRequest.promise;
+    }
   }
-  if (!state.resultNav || state.resultNav.jobId !== jobId) {
+  if (force || !state.resultNav || state.resultNav.jobId !== jobId) {
     state.resultNav = { jobId, newer: null, older: null, position: 0, total: 0, loaded: false };
   }
   const token = (Number(state.resultNavToken) || 0) + 1;
@@ -5088,7 +5090,9 @@ function ensureResultNav(jobId = state.currentJob?.id) {
     })
     .catch((error) => {
       if (token === state.resultNavToken && state.currentJob?.id === jobId) {
-        console.warn("result navigation failed", error);
+        if (!/404|not found/i.test(String(error?.message || ""))) {
+          console.warn("result navigation failed", error);
+        }
       }
       return null;
     })
@@ -5099,6 +5103,25 @@ function ensureResultNav(jobId = state.currentJob?.id) {
   state.resultNavRequest = request;
   updateResultNav();
   return promise;
+}
+
+function refreshResultNav() {
+  const jobId = state.currentJob?.id;
+  if (jobId) return ensureResultNav(jobId, { force: true });
+  updateResultNav();
+  return Promise.resolve(null);
+}
+
+function keepResultNavFocus(prev, next, prevDisabled, nextDisabled) {
+  const active = document.activeElement;
+  if (!active) return;
+  if (active === prev && prevDisabled) {
+    if (!nextDisabled) next.focus?.();
+    else document.querySelector?.(".stagecol.result")?.focus?.();
+  } else if (active === next && nextDisabled) {
+    if (!prevDisabled) prev.focus?.();
+    else document.querySelector?.(".stagecol.result")?.focus?.();
+  }
 }
 
 function updateResultNav() {
@@ -5114,31 +5137,38 @@ function updateResultNav() {
     : HISTORY_PAGE_SIZE;
   let position = 0;
   let total = 0;
+  let prevDisabled = true;
+  let nextDisabled = true;
   if (nav) {
     position = nav.position;
     total = nav.total;
-    prev.disabled = !nav.newer;
-    next.disabled = !nav.older;
+    prevDisabled = !nav.newer;
+    nextDisabled = !nav.older;
   } else if (job && fallbackIndex >= 0) {
     const page = Math.max(0, Number(state.historyPage) || 0);
     total = Number(state.historyTotal) || 0;
     position = page * size + fallbackIndex + 1;
     const newerPage = page > 0 && fallbackIndex === 0;
     const olderPage = (page + 1) * size < total && fallbackIndex === jobs.length - 1;
-    prev.disabled = !(fallbackIndex > 0 || newerPage);
-    next.disabled = !(fallbackIndex < jobs.length - 1 || olderPage);
+    prevDisabled = !(fallbackIndex > 0 || newerPage);
+    nextDisabled = !(fallbackIndex < jobs.length - 1 || olderPage);
   } else {
     total = job ? (Number(state.historyTotal) || 0) : 0;
-    prev.disabled = !job;
-    next.disabled = !job;
+    prevDisabled = !job;
+    nextDisabled = !job;
   }
   const count = $("#result-count");
   if (count) {
     const shown = total ? String(position).padStart(2, "0") : "0";
     count.textContent = `${shown} / ${total}`;
   }
-  prev.title = prev.disabled ? "No newer result in this view" : "Newer result (towards latest)";
-  next.title = next.disabled ? "No older result in this view" : "Older result (towards past)";
+  keepResultNavFocus(prev, next, prevDisabled, nextDisabled);
+  prev.disabled = prevDisabled;
+  next.disabled = nextDisabled;
+  prev.title = prevDisabled ? "No newer result in this view" : "Newer result (towards latest)";
+  next.title = nextDisabled ? "No older result in this view" : "Older result (towards past)";
+  prev.setAttribute?.("aria-label", prev.title);
+  next.setAttribute?.("aria-label", next.title);
   markHistorySelection();
 }
 
@@ -5242,7 +5272,15 @@ function bindResultView() {
     if (event.button != null && event.button !== 0) return;
     const view = resultViewState();
     if (view.zoom <= RESULT_BASE_ZOOM) return;
-    if (event.target?.closest?.("button, a, input, select, textarea, video")) return;
+    if (event.target?.closest?.("button, a, input, select, textarea")) return;
+    const onVideo = event.target?.tagName === "VIDEO" || event.target?.matches?.("video");
+    if (onVideo) {
+      const rect = event.target.getBoundingClientRect?.();
+      if (rect && rect.height > 0) {
+        const controlsHeight = Math.min(56, rect.height * 0.3);
+        if (event.clientY >= rect.bottom - controlsHeight) return;
+      }
+    }
     dragging = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -5349,7 +5387,7 @@ function handleResultKeydown(event) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   const target = event.target;
-  if (target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true'], video")) return;
   const direction = event.key === "ArrowLeft" ? 1 : -1;
   event.preventDefault();
   navigateResult(direction);
@@ -5440,7 +5478,7 @@ async function loadHistory(page = state.historyPage) {
       p.textContent = "No jobs yet.";
       list.appendChild(p);
       renderHistoryPager();
-      updateResultNav();
+      refreshResultNav();
       return;
     }
     for (const job of data.jobs) {
@@ -5548,7 +5586,7 @@ async function loadHistory(page = state.historyPage) {
     }
     renderHistoryPager();
     renderHistorySelection();
-    updateResultNav();
+    refreshResultNav();
   } catch (error) {
     console.warn("history failed", error);
   }
@@ -5685,7 +5723,7 @@ async function deleteHistorySelection() {
   if (!confirm(`Delete ${doomed.length} result(s) and their output files?${skipped}`)) return;
   const currentId = state.currentJob?.id;
   const currentNav = currentId && doomed.some((job) => job.id === currentId)
-    ? await ensureResultNav(currentId)
+    ? await ensureResultNav(currentId, { force: true })
     : null;
   const failed = [];
   for (const job of doomed) {
@@ -8655,7 +8693,7 @@ async function jobAction(job) {
   let replacement = null;
   const rememberReplacement = async () => {
     if (!wasCurrent || job.status === "running") return;
-    const nav = await ensureResultNav(targetId);
+    const nav = await ensureResultNav(targetId, { force: true });
     replacement = nav ? (nav.newer || nav.older) : null;
   };
   try {
