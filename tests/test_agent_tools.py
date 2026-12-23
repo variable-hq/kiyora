@@ -96,6 +96,15 @@ async def test_models_status_reports_missing_profiles_and_operations(make_api):
     assert data["operations"][0]["operation_id"] == "op-1"
 
 
+async def test_models_status_returns_every_inventory_folder(fake, make_api):
+    fake.inventory = {
+        **fake.inventory,
+        "folders": [{"name": f"folder_{index}"} for index in range(49)],
+    }
+    data = await run(make_api(), "kiyora_models_status")
+    assert len(data["folders"]) == 49
+
+
 async def test_model_requirements_validates_and_reports_profiles(make_api):
     with pytest.raises(AgentToolError, match="Provide profile or filename"):
         await run(make_api(), "kiyora_model_requirements")

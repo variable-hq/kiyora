@@ -526,7 +526,7 @@ async def kiyora_models_status(api: AgentAPI) -> dict[str, Any]:
                     "truncated",
                 )
             }
-            for folder in folders[:32]
+            for folder in folders
         ],
         "missing_profiles": [
             {

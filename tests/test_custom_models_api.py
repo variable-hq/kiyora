@@ -149,6 +149,61 @@ def test_inventory_route_scans_reported_folders_only_inside_authorized_roots(
     )
 
 
+def test_inventory_route_trusts_the_managed_base_directory_models_tree(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    import app.main as main
+
+    root = tmp_path / "models"
+    root.mkdir()
+    data = tmp_path / "data"
+    reported = data / "models" / "vae"
+    reported.mkdir(parents=True)
+    # Folders the pinned ComfyUI registers outside the models tree.
+    outputs = {
+        name: str(data / "output" / name)
+        for name in ("checkpoints", "clip", "diffusion_models", "loras", "vae")
+    }
+    outside = data / "elsewhere"
+    monkeypatch.setattr(main.config, "MODELS_DIR", root)
+    monkeypatch.setattr(main, "_inventory_profiles", lambda: [])
+    monkeypatch.setattr(main.model_setup.runtime_manager, "data_dir", tmp_path / "data")
+
+    async def managed():
+        return True
+
+    async def detect(*, managed_process_owned=False):
+        detection = _detection(
+            model_folders={
+                **{name: (path,) for name, path in outputs.items()},
+                "vae": (str(reported), outputs["vae"]),
+                "datasets": (str(data / "datasets"),),
+                "other": (str(outside),),
+            },
+            authority="verified_local",
+        )
+        detection.descriptor = lambda _manager: SimpleNamespace(
+            kind="managed",
+            filesystem_authority="verified_local",
+            models_root=root,
+            authorized_roots=(),
+        )
+        return detection
+
+    monkeypatch.setattr(main.model_setup, "_managed_process_owned", managed)
+    monkeypatch.setattr(main.model_setup.runtime_manager, "detect", detect)
+
+    with TestClient(main.app) as client:
+        body = client.get("/api/models/inventory").json()
+    folder = next(item for item in body["folders"] if item["path"] == str(reported))
+    assert folder["authority"] == "verified_local"
+    assert [(item["code"], item["path"]) for item in body["warnings"]] == [
+        ("reported_folder_unverified", str(outside))
+    ]
+
+
 def test_inventory_route_degrades_when_comfyui_detection_fails(
     temp_db_for_api,
     tmp_path,

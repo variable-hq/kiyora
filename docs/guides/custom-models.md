@@ -31,8 +31,10 @@ the profile's `requires_models` exists under `KIYORA_MODELS_DIR`.
   inspected when their resolved path is inside an authorized local models root,
   and symlinks inside a reported folder are only followed when their targets
   resolve inside those roots; unresolved or outside targets are skipped with a
-  warning. Warnings such as `.part` files, broken symlinks, search truncation or
-  a slow `/mnt/c` mount are informational.
+  warning. Kiyora's own `.kiyora-downloads` and `.kiyora-trash` folders and
+  ComfyUI's `custom_nodes` and `datasets` are left out. Warnings such as `.part`
+  files, broken symlinks, search truncation or a slow `/mnt/c` mount are
+  informational.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The

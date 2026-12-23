@@ -4772,6 +4772,25 @@ def _inventory_authorized_roots(detection: Any) -> list[Path]:
         roots.extend(
             Path(item) for item in (getattr(descriptor, "authorized_roots", ()) or ())
         )
+        if (
+            getattr(descriptor, "kind", "") == "managed"
+            and getattr(descriptor, "filesystem_authority", "") == "verified_local"
+        ):
+            # Managed ComfyUI runs with --base-directory at the data dir, so it
+            # also reports its models tree and output model folders there.
+            data_dir = getattr(model_setup.runtime_manager, "data_dir", None)
+            if data_dir is not None:
+                roots.append(Path(data_dir) / "models")
+                roots.extend(
+                    Path(data_dir) / "output" / name
+                    for name in (
+                        "checkpoints",
+                        "clip",
+                        "diffusion_models",
+                        "loras",
+                        "vae",
+                    )
+                )
     else:
         manager = model_setup.runtime_manager
         roots.extend(

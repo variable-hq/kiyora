@@ -174,6 +174,26 @@ def test_real_catalog_fallback_order_is_preserved_at_five_gib():
     ]
 
 
+@pytest.mark.parametrize(
+    ("total_mib", "variant_id", "verdict"),
+    [
+        (8188, "starter-image-sdxl-4step", "recommended"),
+        # Video 5B needs 8192 MiB minimum, so an 8 GB card must not need an override.
+        (8188, "starter-video-wan22-ti2v-5b", "runs_slower"),
+        (7680, "starter-image-sdxl-4step", "runs_slower"),
+    ],
+)
+def test_vram_thresholds_allow_the_driver_reporting_gap(total_mib, variant_id, verdict):
+    _, facts, _ = _fixture_case("catalog-sdxl-to-ssd1b-5gib")
+    facts["runtime"]["cuda"]["vram_total_mib"] = total_mib
+    facts["ram_total_mib"] = facts["ram_available_mib"] = 65536
+    facts["disk"]["destination_free_bytes"] = facts["disk"]["staging_free_bytes"] = 10**12
+
+    result = hardware.evaluate_fit(facts, variant_id, catalog=load_catalog(CATALOG_PATH))
+
+    assert result["verdict"] == verdict
+
+
 def test_available_memory_does_not_replace_total_capacity():
     _, facts, catalog = _fixture_case("recommended")
     facts["runtime"]["cuda"]["vram_free_mib"] = 1024
