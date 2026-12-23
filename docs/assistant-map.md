@@ -32,7 +32,7 @@ and [kira.md](guides/kira.md).
 | `app/media.py` | uploads, thumbnails, path safety |
 | `app/db.py` | SQLite schema and queries (`data/kiyora.db`) |
 | `app/stack.py` | start/stop/status for ComfyUI + prompt LLM |
-| `app/sysmon.py` | nvidia-smi + `/proc/meminfo` snapshot |
+| `app/sysmon.py` | nvidia-smi + `/proc/meminfo` (macOS: `vm_stat`) snapshot |
 | `app/setup_repair.py` | Read-only setup/repair detection and confirmed repair actions using existing setup flows |
 | `app/assistant_providers.py` | Inactive provider/capability contract, Qwen Local, OpenAI-compatible and OpenCode adapters |
 | `app/chat.py` | Kira identity, OpenCode model discovery/cache, streaming, modes, prompt rewrite |

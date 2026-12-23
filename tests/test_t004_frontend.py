@@ -82,7 +82,9 @@ def test_history_controls_support_first_page_twenty_results_and_inline_see_all()
     assert 'id="btn-see-all"' in history_bar
     assert "#btn-history-first" in js
     assert "HISTORY_PAGE_SIZES = [5, 10, 15, 20]" in js
-    assert ".pane.r" in css and "align-self: start" in css
+    pane = css[css.index(".pane.r {") :]
+    assert "align-self" not in pane[: pane.index("}")]
+    assert ".statusbar .hover-tip::after { box-sizing: border-box; top: auto; bottom:" in css
 
 
 def test_profile_helper_text_is_neutral_and_warnings_stay_amber():

@@ -1,6 +1,7 @@
 """Lightweight host resource sampling for the UI.
 
-Reads the GPU through ``nvidia-smi`` and memory through ``/proc/meminfo``.
+Reads the GPU through ``nvidia-smi`` and memory through ``/proc/meminfo``
+(``vm_stat`` and ``sysctl`` on macOS).
 Values are cached for a couple of seconds so the UI can poll without spawning
 a process on every request.
 """
@@ -11,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -77,8 +79,60 @@ def gpu_snapshot() -> dict[str, Any] | None:
     return parse_gpu_line(lines[0])
 
 
-def memory_snapshot(path: str | Path = "/proc/meminfo") -> dict[str, Any]:
-    """Return RAM and swap totals in MiB, treating MemAvailable as free."""
+def nvidia_gpu_expected() -> bool:
+    """Whether this host has NVIDIA tooling or a driver, so a failed read matters."""
+    return bool(shutil.which("nvidia-smi")) or any(
+        os.path.exists(path)
+        for path in ("/proc/driver/nvidia/version", "/usr/lib/wsl/lib/nvidia-smi")
+    )
+
+
+def _command_output(*command: str) -> str:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def _macos_meminfo() -> dict[str, int]:
+    """Express ``vm_stat`` and ``sysctl`` readings as ``/proc/meminfo`` keys (kB).
+
+    Used memory is counted as Activity Monitor does: app, wired and compressed.
+    """
+    total = _command_output("sysctl", "-n", "hw.memsize").strip()
+    vm_stat = _command_output("vm_stat")
+    page_size = re.search(r"page size of (\d+) bytes", vm_stat)
+    pages = {
+        key.strip('"'): int(value)
+        for key, value in re.findall(r"^(.+?):\s+(\d+)\.$", vm_stat, re.MULTILINE)
+    }
+    counted = (
+        "Anonymous pages",
+        "Pages purgeable",
+        "Pages wired down",
+        "Pages occupied by compressor",
+    )
+    if not total.isdigit() or not page_size or not all(key in pages for key in counted):
+        return {}
+    anonymous, purgeable, wired, compressed = (pages[key] for key in counted)
+    used = (anonymous - purgeable + wired + compressed) * int(page_size.group(1))
+    info = {
+        "MemTotal": int(total) // 1024,
+        "MemAvailable": max(0, int(total) - used) // 1024,
+    }
+    swap = re.search(
+        r"total = ([\d.]+)M\s+used = ([\d.]+)M",
+        _command_output("sysctl", "-n", "vm.swapusage"),
+    )
+    if swap:
+        swap_total, swap_used = (float(value) * 1024 for value in swap.groups())
+        info["SwapTotal"] = round(swap_total)
+        info["SwapFree"] = round(swap_total - swap_used)
+    return info
+
+
+def _linux_meminfo(path: str | Path) -> dict[str, int]:
     info: dict[str, int] = {}
     try:
         for line in Path(path).read_text(encoding="utf-8").splitlines():
@@ -87,7 +141,16 @@ def memory_snapshot(path: str | Path = "/proc/meminfo") -> dict[str, Any]:
             if bits and bits[0].isdigit():
                 info[key] = int(bits[0])
     except OSError:
-        info = {}
+        return {}
+    return info
+
+
+def memory_snapshot(path: str | Path | None = None) -> dict[str, Any]:
+    """Return RAM and swap totals in MiB, treating MemAvailable as free."""
+    if path is None and sys.platform == "darwin":
+        info = _macos_meminfo()
+    else:
+        info = _linux_meminfo(path or "/proc/meminfo")
 
     total = info.get("MemTotal", 0) / 1024
     available = info.get("MemAvailable", info.get("MemFree", 0)) / 1024
@@ -136,8 +199,13 @@ def snapshot(*, ttl: float = CACHE_TTL) -> dict[str, Any]:
         cached = _cache["data"]
         if cached is not None and now - _cache["at"] < ttl:
             return cached
+        gpu = gpu_snapshot()
         data = {
-            "gpu": gpu_snapshot(),
+            "gpu": gpu,
+            # "absent" is normal (no NVIDIA GPU); "error" is a GPU that should read.
+            "gpu_status": (
+                "ok" if gpu else "error" if nvidia_gpu_expected() else "absent"
+            ),
             "ram": memory_snapshot(),
             "cpu": _cpu_snapshot(),
             "sampled_at": time.time(),

@@ -5081,7 +5081,8 @@ function updateResultNav() {
       ? Number(state.historyPageSize)
       : HISTORY_PAGE_SIZE;
     const position = known ? state.historyPage * size + index + 1 : 0;
-    count.textContent = `${String(position).padStart(2, "0")} / ${state.historyTotal}`;
+    const shown = state.historyTotal ? String(position).padStart(2, "0") : "0";
+    count.textContent = `${shown} / ${state.historyTotal}`;
   }
   markHistorySelection();
 }
@@ -5581,7 +5582,7 @@ function resourceSampleAge(sampledAt) {
   return Math.max(0, Math.round(Date.now() / 1000 - sampled));
 }
 
-function renderResourceGrid(gpu, ram, sampledAt, unavailable = false) {
+function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
   const grid = $("#metrics-resources");
   if (!grid) return;
   grid.innerHTML = "";
@@ -5592,65 +5593,83 @@ function renderResourceGrid(gpu, ram, sampledAt, unavailable = false) {
     ? `stale · sampled ${age}s ago`
     : "stale";
   const rows = [];
+  // One sentence per meter, used for both the warning tip and the accessible label.
+  const liveRow = (label, util, head, summary, hot) => {
+    const text = `${label}: ${[stale && staleMessage, hot, summary].filter(Boolean).join(" · ")}`;
+    rows.push({
+      label,
+      util: util === null ? null : Math.max(0, Math.min(100, util)),
+      head,
+      text,
+      warning: stale || hot ? text : null,
+      hot: Boolean(hot),
+      state: stale ? "stale" : "live",
+    });
+  };
+  const unavailableRow = (label, detail) => {
+    const text = `${label}: Unavailable · ${detail}`;
+    rows.push({ label, util: null, head: "", text, warning: text, state: "unavailable" });
+  };
   const gpuTotal = resourceNumber(gpu?.vram_total_mb);
   const gpuUsed = resourceNumber(gpu?.vram_used_mb);
   const gpuUtil = resourceNumber(gpu?.util_pct);
   if (gpu && gpuTotal !== null && gpuTotal > 0 && gpuUsed !== null) {
-    const meta = `${gpu.name} · VRAM ${formatGB(gpu.vram_used_mb)} / ${formatGB(gpu.vram_total_mb)}` +
-      (gpu.temp_c != null ? ` · ${gpu.temp_c} °C` : "");
-    rows.push({
-      label: "GPU",
-      util: gpuUtil === null ? null : Math.max(0, Math.min(100, gpuUtil)),
-      head: gpuUtil !== null ? `${gpuUtil}%` : "available",
-      meta,
-      warning: stale ? `GPU: ${staleMessage} · ${meta}` : null,
-      warm: (Number(gpu.util_pct) || 0) >= 100 && gpuUtil !== null
-        || (resourceNumber(gpu.temp_c) ?? 0) >= 80,
-      state: stale ? "stale" : "live",
-    });
-  } else {
+    const temp = resourceNumber(gpu.temp_c);
+    liveRow(
+      "GPU",
+      gpuUtil,
+      gpuUtil !== null ? `${gpuUtil}%` : "available",
+      [
+        gpuUtil !== null ? `${gpuUtil}% utilization` : "utilization not reported",
+        gpu.name,
+        temp !== null ? `${temp} °C` : "",
+      ].filter(Boolean).join(" · "),
+      (temp ?? 0) >= 80 ? "running hot" : (gpuUtil ?? 0) >= 100 ? "fully busy" : "",
+    );
+    const vramPct = 100 * gpuUsed / gpuTotal;
+    liveRow(
+      "VRAM",
+      vramPct,
+      `${(gpuUsed / 1024).toFixed(1)} / ${formatGB(gpuTotal)}`,
+      `${formatGB(gpuUsed)} of ${formatGB(gpuTotal)} used`,
+      vramPct >= 90 ? "nearly full" : "",
+    );
+  } else if (gpuAbsent) {
     rows.push({
       label: "GPU",
       util: null,
-      head: "",
-      meta: "No readable GPU/VRAM sample",
-      warning: "GPU: Unavailable · No readable GPU/VRAM sample",
-      warm: false,
-      state: "unavailable",
+      head: "not available",
+      text: "GPU: not available on this machine",
+      state: "absent",
     });
+  } else {
+    unavailableRow("GPU", "No readable GPU sample");
+    unavailableRow("VRAM", "No readable VRAM sample");
   }
   const ramTotal = resourceNumber(ram?.total_mb);
   const ramUsed = resourceNumber(ram?.used_mb);
   const ramPct = resourceNumber(ram?.used_pct);
   if (ram && ramTotal !== null && ramTotal > 0 && ramUsed !== null) {
-    const meta = `${formatGB(ram.used_mb)} / ${formatGB(ram.total_mb)}` +
-      (ram.swap_used_mb ? ` · swap ${formatGB(ram.swap_used_mb)}` : "");
-    rows.push({
-      label: "RAM",
-      util: ramPct === null ? null : Math.max(0, Math.min(100, ramPct)),
-      head: ramPct !== null ? `${ramPct}%` : "available",
-      meta,
-      warning: stale ? `RAM: ${staleMessage} · ${meta}` : null,
-      warm: (ramPct ?? 0) >= 90,
-      state: stale ? "stale" : "live",
-    });
+    liveRow(
+      "RAM",
+      ramPct,
+      ramPct !== null ? `${ramPct}%` : "available",
+      `${formatGB(ramUsed)} of ${formatGB(ramTotal)} used` +
+        (ramPct !== null ? ` (${ramPct}%)` : "") +
+        (ram.swap_used_mb ? ` · swap ${formatGB(ram.swap_used_mb)}` : ""),
+      (ramPct ?? 0) >= 90 ? "nearly full" : "",
+    );
   } else {
-    rows.push({
-      label: "RAM",
-      util: null,
-      head: "",
-      meta: "No readable host RAM sample",
-      warning: "RAM: Unavailable · No readable host RAM sample",
-      warm: false,
-      state: "unavailable",
-    });
+    unavailableRow("RAM", "No readable host RAM sample");
   }
 
   for (const row of rows) {
     const wrap = document.createElement("div");
-    wrap.className = `resource ${row.state}`;
-    wrap.setAttribute("aria-label", `${row.label}: ${row.warning || row.head}. ${row.meta}`);
-    if (!row.warning) wrap.title = `${row.label}: ${row.head}. ${row.meta}`;
+    wrap.className = `resource ${row.state}${row.hot ? " hot" : ""}`;
+    wrap.setAttribute("role", "group");
+    // A warning icon already reads the sentence, so the group only names the meter.
+    wrap.setAttribute("aria-label", row.warning ? row.label : row.text);
+    if (!row.warning) wrap.title = row.text;
     const head = document.createElement("div");
     head.className = "resource-head";
     const name = document.createElement("span");
@@ -5667,18 +5686,16 @@ function renderResourceGrid(gpu, ram, sampledAt, unavailable = false) {
     const track = document.createElement("div");
     track.className = "resource-track";
     const fill = document.createElement("div");
-    fill.className = "resource-fill" + (row.warm ? " warm" : "");
+    fill.className = "resource-fill" + (row.hot ? " warm" : "");
     if (row.util !== null) fill.style.width = row.util + "%";
     track.appendChild(fill);
-    const meta = document.createElement("div");
-    meta.className = "resource-meta";
-    meta.textContent = row.meta;
-    wrap.append(head, track, meta);
+    wrap.append(head);
+    if (row.state !== "absent") wrap.append(track);
     grid.appendChild(wrap);
   }
 }
 
-function renderResourceLine(gpu, ram, sampledAt, unavailable = false) {
+function renderResourceLine(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
   const line = $("#progress-resources");
   if (!line) return;
   const bits = [];
@@ -5697,7 +5714,7 @@ function renderResourceLine(gpu, ram, sampledAt, unavailable = false) {
     bits.push(`GPU ${gpuUtil === null ? "utilization unavailable" : gpuUtil + "%"}`);
     bits.push(`VRAM ${formatGB(gpu.vram_used_mb)} / ${formatGB(gpu.vram_total_mb)}`);
     if (gpu.temp_c != null) bits.push(`${gpu.temp_c} °C`);
-  } else {
+  } else if (!gpuAbsent) {
     warnings.push("GPU unavailable", "VRAM unavailable");
   }
   if (validRam) {
@@ -5723,8 +5740,9 @@ function renderResourceLine(gpu, ram, sampledAt, unavailable = false) {
 function renderResources(data, { unavailable = false } = {}) {
   state.resources = data;
   const ram = data.ram || {};
-  renderResourceGrid(data.gpu, ram, data.sampled_at, unavailable);
-  renderResourceLine(data.gpu, ram, data.sampled_at, unavailable);
+  const options = { unavailable, gpuAbsent: data.gpu_status === "absent" };
+  renderResourceGrid(data.gpu, ram, data.sampled_at, options);
+  renderResourceLine(data.gpu, ram, data.sampled_at, options);
 }
 
 let lastResourcesAt = 0;

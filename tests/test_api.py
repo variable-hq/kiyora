@@ -931,7 +931,7 @@ def test_gpu_resource_meter_warns_when_fully_utilized(temp_db_for_api):
     from app import config
 
     js = (config.BASE_DIR / "static/app.js").read_text()
-    assert "warm: (Number(gpu.util_pct) || 0) >= 100" in js
+    assert '(gpuUtil ?? 0) >= 100 ? "fully busy"' in js
 
 
 def test_profile_labels_follow_the_model_convention(temp_db_for_api):

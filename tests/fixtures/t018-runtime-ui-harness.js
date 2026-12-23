@@ -427,6 +427,7 @@ vm.runInContext(
     + fs.readFileSync(studioPath, "utf8")
     + `
 const t018RealRenderJob = renderJob;
+const t018RealUpdateResultNav = updateResultNav;
 renderJobDetails = () => {};
 ensureRevise = () => {};
 updateReviseButton = () => {};
@@ -442,6 +443,7 @@ renderJob = (job) => { globalThis.__watchedJob = job; state.currentJob = job; };
 globalThis.t018UiHarness = {
   state,
   realRenderJob: t018RealRenderJob,
+  realUpdateResultNav: t018RealUpdateResultNav,
   renderResources,
   watchJob,
   openHistoryJob,
@@ -547,6 +549,47 @@ async function main() {
   assert.match(tooltips(bySelector("#metrics-resources")), /stale · sampled 30s ago/);
   assert.match(tooltips(bySelector("#progress-resources")), /stale · sampled 30s ago/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /stale/i);
+
+  const meters = () => bySelector("#metrics-resources").children;
+  const tips = (selector) => tooltips(bySelector(selector)).split(" | ").filter(Boolean);
+  harness.renderResources({
+    gpu: {
+      name: "Fixture GPU",
+      util_pct: 40,
+      vram_used_mb: 8110,
+      vram_total_mb: 8192,
+      temp_c: 60,
+    },
+    ram: { used_mb: 4096, total_mb: 16384, used_pct: 25 },
+    sampled_at: Date.now() / 1000,
+  });
+  assert.deepEqual(
+    [...meters()].map((meter) => meter.className),
+    ["resource live", "resource live hot", "resource live"],
+  );
+  assert.match(text(meters()[1]), /VRAM .*7\.9 \/ 8\.0 GB/);
+  assert.deepEqual(
+    tips("#metrics-resources"),
+    ["VRAM: nearly full · 7.9 GB of 8.0 GB used"],
+  );
+  assert.equal(meters()[1]["aria-label"], "VRAM");
+  assert.match(meters()[0]["aria-label"], /^GPU: 40% utilization/);
+
+  harness.renderResources({
+    gpu: null,
+    gpu_status: "absent",
+    ram: { used_mb: 4096, total_mb: 16384, used_pct: 25 },
+    sampled_at: Date.now() / 1000,
+  });
+  assert.equal(meters().length, 2);
+  assert.match(text(meters()[0]), /not available/);
+  assert.deepEqual(tips("#metrics-resources"), []);
+  assert.deepEqual(tips("#progress-resources"), []);
+
+  bySelector("#result-count");
+  harness.state.historyTotal = 0;
+  harness.realUpdateResultNav();
+  assert.equal(bySelector("#result-count").textContent, "0 / 0");
 
   bySelector("#result-media");
   bySelector("#result-empty");
