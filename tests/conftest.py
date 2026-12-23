@@ -67,6 +67,12 @@ def temp_db_for_api(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pin_app_version(monkeypatch):
+    """Download names carry the app version; keep assertions valid across releases."""
+    monkeypatch.setattr(config, "VERSION", "1.0.0")
+
+
+@pytest.fixture(autouse=True)
 def isolate_chat_model_discovery(monkeypatch):
     """Keep unit tests off the developer's real OpenCode service and catalog."""
     from app import chat
