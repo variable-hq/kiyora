@@ -19,6 +19,23 @@ def test_custom_models_markup_and_actions():
         "custom-models-warnings",
         "custom-models-missing",
         "custom-models-operations",
+        "custom-models-sources",
+        "models-source-list",
+        "models-detect-candidates",
+        "models-source-manual-form",
+        "models-source-path",
+        "models-source-category",
+        "models-source-preview",
+        "models-source-error",
+        "models-source-scan-status",
+        "models-inventory-progress",
+        "models-inventory-pager",
+        "btn-models-detect",
+        "btn-models-source-manual",
+        "btn-models-source-preview",
+        "btn-models-source-save",
+        "btn-models-source-cancel",
+        "btn-models-scan-cancel",
         "btn-custom-models-copy",
         "btn-custom-models-open",
         "btn-custom-models-reload",
@@ -34,10 +51,18 @@ def test_custom_models_markup_and_actions():
         "Read model guide",
         "Review workflow import",
         "Add your own model files",
+        "Model folders",
+        "Find existing models",
+        "Add model folder manually",
+        "Add source",
+        "Cancel scan",
     ):
         assert label in html
     assert 'id="profile-warnings"' in html
     assert '"/api/models/inventory"' in js
+    assert '"/api/models/sources"' in js
+    assert '"/api/models/sources/preview"' in js
+    assert '"/api/models/detect"' in js
     assert '"/api/models/open"' in js
     assert '"/api/profiles/reload"' in js
     assert "docs/guides/custom-models.md" in js

@@ -113,11 +113,11 @@ async def telegram_poller() -> None:
                     profile = settings.get("telegram_default_profile", "").strip()
                     if not profile:
                         profile = "flux3_edit" if kind == "image" else "wan_i2v"
-                    from .main import _make_job  # local import avoids a circular import
+                    from .main import _make_runtime_job  # local import avoids a circular import
                     from .schemas import JobCreate
 
                     try:
-                        job = _make_job(JobCreate(
+                        job = await _make_runtime_job(JobCreate(
                             profile=profile,
                             prompt=caption,
                             input_id=upload_id,

@@ -54,7 +54,8 @@ data/                runtime state: inputs, outputs, logs, SQLite (gitignored)
 ```
 
 A profile is available when every path in its manifest's `requires_models` exists
-under `KIYORA_MODELS_DIR`. Adding a profile needs only the two JSON files.
+under `KIYORA_MODELS_DIR` or an approved read-only source visible to the active
+local ComfyUI renderer. Adding a profile needs only the two JSON files.
 
 ## Invariants
 

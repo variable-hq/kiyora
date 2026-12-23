@@ -21,6 +21,7 @@ from . import (
     db,
     editor_inpaint,
     media,
+    model_sources,
     naming,
     notifiers,
     paid,
@@ -303,7 +304,21 @@ class JobManager:
                 job = {**job, "policy_rating": provenance[0], "policy_origin": provenance[1]}
             backend = self.backends.resolve(job.get("backend"))
             client = backend.client()
-            profile = self.registry.get(job["profile"], check_models=backend.check_models)
+            if backend.check_models and model_sources.has_extra_sources():
+                evidence = await model_sources.get_renderer_evidence(
+                    backend,
+                    fresh=True,
+                )
+                with model_sources.renderer_context(evidence):
+                    profile = self.registry.get(
+                        job["profile"],
+                        check_models=True,
+                    )
+            else:
+                profile = self.registry.get(
+                    job["profile"],
+                    check_models=backend.check_models,
+                )
             if profile.id == editor_inpaint.CANDIDATE_PROFILE:
                 if not backend.is_local:
                     raise WorkflowError("Profile sdxl_inpaint is local-only")

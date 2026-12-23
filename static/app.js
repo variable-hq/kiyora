@@ -35,6 +35,17 @@ const state = {
     reloading: false,
     lastLoadedAt: 0,
     status: "",
+    sources: [],
+    detectCandidates: [],
+    detectLoading: false,
+    detectReason: "",
+    detectChecked: [],
+    manualOpen: false,
+    sourceBusy: false,
+    sourceError: "",
+    sourcePreview: null,
+    scanRunning: false,
+    scanPolling: false,
   },
   setupRepair: {
     plan: null,
@@ -2145,10 +2156,17 @@ function renderCustomModelsInventoryFiles(inventory) {
   if (!box) return;
   const files = Array.isArray(inventory?.files) ? inventory.files : [];
   const capped = Boolean(inventory?.limits?.truncated);
+  const pagination = inventory?.pagination;
   if (summary) {
-    summary.textContent = inventory
-      ? `${files.length}${capped ? " shown; scan capped" : ""}`
-      : "";
+    if (!inventory) {
+      summary.textContent = "";
+    } else if (inventory.full_listing && pagination?.complete) {
+      summary.textContent = `${pagination.total_files ?? files.length} files`;
+    } else if (inventory.full_listing) {
+      summary.textContent = `${files.length} files loaded…`;
+    } else {
+      summary.textContent = `${files.length}${capped ? " shown; scan capped" : ""}`;
+    }
   }
   box.replaceChildren();
   if (!inventory) {
@@ -2163,9 +2181,7 @@ function renderCustomModelsInventoryFiles(inventory) {
     box.appendChild(customModelsEl("p", "tiny muted", "No model files found under the models root yet."));
     return;
   }
-  const maxRows = 200;
-  const shown = files.slice(0, maxRows);
-  for (const file of shown) {
+  for (const file of files) {
     const row = customModelsEl("div", "custom-models-file");
     const head = customModelsEl("div", "custom-models-row-head");
     head.appendChild(customModelsEl(
@@ -2177,6 +2193,14 @@ function renderCustomModelsInventoryFiles(inventory) {
     if (file.orphan) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "orphan"));
     if (file.partial) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "partial"));
     if (file.broken_symlink) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "broken symlink"));
+    if (file.shadowed) badges.appendChild(customModelsEl("span", "custom-models-badge warn", "shadowed"));
+    else if (file.visibility === "unresolved_shadow_risk") {
+      badges.appendChild(customModelsEl("span", "custom-models-badge warn", "shadow risk"));
+    } else if (file.visibility === "not_visible") {
+      badges.appendChild(customModelsEl("span", "custom-models-badge warn", "not visible"));
+    } else if (file.visibility === "effective") {
+      badges.appendChild(customModelsEl("span", "custom-models-badge", "effective"));
+    }
     if (badges.children.length) head.appendChild(badges);
     row.appendChild(head);
     const details = [];
@@ -2188,16 +2212,10 @@ function renderCustomModelsInventoryFiles(inventory) {
     } else if (!file.orphan) {
       details.push("not referenced by a profile");
     }
+    if (file.origin) details.push(`source: ${file.origin}`);
     if (file.path) details.push(file.path);
     row.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
     box.appendChild(row);
-  }
-  if (files.length > shown.length) {
-    box.appendChild(customModelsEl(
-      "p",
-      "tiny muted",
-      `Showing the first ${shown.length} of ${files.length} files.`,
-    ));
   }
 }
 
@@ -2278,6 +2296,538 @@ function renderCustomModelsOperations(inventory) {
   }
 }
 
+function modelSourceOriginLabel(origin) {
+  if (origin === "config") return "configured";
+  if (origin === "detected") return "ComfyUI runtime";
+  return "manual";
+}
+
+function modelSourceVisibilityLabel(source) {
+  if (source.visibility === "visible") return "visible to ComfyUI";
+  if (source.visibility === "partial") return "partially visible";
+  if (source.visibility === "not_visible") return "not visible to ComfyUI";
+  return "visibility unknown";
+}
+
+function renderModelSources() {
+  const box = $("#models-source-list");
+  if (!box) return;
+  const sources = Array.isArray(state.customModels.sources)
+    ? state.customModels.sources
+    : (Array.isArray(state.customModels.inventory?.sources)
+      ? state.customModels.inventory.sources
+      : []);
+  box.replaceChildren();
+  if (!sources.length) {
+    box.appendChild(customModelsEl(
+      "p",
+      "tiny muted",
+      "No extra model folders yet. Find existing models or add one manually.",
+    ));
+    return;
+  }
+  for (const source of sources) {
+    const row = customModelsEl("div", "custom-models-source");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl(
+      "code",
+      "custom-models-folder-name",
+      source.path || "model folder",
+    ));
+    const badges = customModelsEl("span", "custom-models-file-badges");
+    badges.appendChild(customModelsEl("span", "custom-models-badge", "read-only"));
+    badges.appendChild(customModelsEl(
+      "span",
+      "custom-models-badge",
+      modelSourceOriginLabel(source.origin),
+    ));
+    const visibility = source.visibility || "unknown";
+    const visibleBadge = customModelsEl(
+      "span",
+      "custom-models-badge" + (visibility === "visible" ? "" : " warn"),
+      modelSourceVisibilityLabel(source),
+    );
+    visibleBadge.title = source.reason
+      ? `Renderer: ${source.reason}`
+      : "Visibility for the selected ComfyUI renderer";
+    badges.appendChild(visibleBadge);
+    if (source.status && source.status !== "ready") {
+      badges.appendChild(customModelsEl(
+        "span",
+        "custom-models-badge warn",
+        source.status,
+      ));
+    }
+    head.appendChild(badges);
+    row.appendChild(head);
+    const categories = Object.keys(source.categories || {});
+    const details = [];
+    if (categories.length) details.push("categories: " + categories.join(", "));
+    if (source.status === "ready") details.push("ready");
+    row.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
+    for (const warning of source.warnings || []) {
+      if (warning?.message) {
+        row.appendChild(customModelsEl(
+          "p",
+          "tiny muted",
+          `${warning.code || "warning"}: ${warning.message}`,
+        ));
+      }
+    }
+    const actions = customModelsEl("div", "row wrap custom-models-actions");
+    actions.appendChild(customModelsButton(
+      "Open",
+      () => openModelSource(source),
+    ));
+    actions.appendChild(customModelsButton(
+      "Rescan",
+      () => rescanModelSource(source.id),
+    ));
+    if (!String(source.id || "").startsWith("config-")) {
+      actions.appendChild(customModelsButton(
+        "Remove",
+        () => removeModelSource(source.id),
+      ));
+    }
+    row.appendChild(actions);
+    box.appendChild(row);
+  }
+}
+
+function modelDetectReasonText(reason, detail = "") {
+  if (reason === "renderer_unavailable") {
+    return "ComfyUI could not be reached to read its model folders. Add a model folder manually, or retry."
+      + (detail ? ` (${detail})` : "");
+  }
+  if (reason === "renderer_unsupported") {
+    return "This ComfyUI endpoint does not report its model folders. Add a model folder manually.";
+  }
+  if (reason === "no_candidates") {
+    return "No existing model folders were found in ComfyUI or common locations. Add a model folder manually.";
+  }
+  return reason ? `Could not find existing models (${reason}). Add a model folder manually.` : "";
+}
+
+function renderModelDetectCandidates() {
+  const box = $("#models-detect-candidates");
+  if (!box) return;
+  box.replaceChildren();
+  const loading = state.customModels.detectLoading;
+  const candidates = state.customModels.detectCandidates || [];
+  box.classList.toggle("hidden", !loading && !candidates.length);
+  if (loading) {
+    box.appendChild(customModelsEl("p", "tiny muted", "Looking for model folders…"));
+    return;
+  }
+  if (!candidates.length) return;
+  let usable = 0;
+  for (const candidate of candidates) {
+    const row = customModelsEl("div", "custom-models-candidate");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = candidate.usable && candidate.selected !== false;
+    checkbox.disabled = !candidate.usable;
+    checkbox.addEventListener("change", () => {
+      candidate.selected = Boolean(checkbox.checked);
+    });
+    row.appendChild(checkbox);
+    const body = customModelsEl("div", "custom-models-candidate-body");
+    const head = customModelsEl("div", "custom-models-row-head");
+    head.appendChild(customModelsEl("code", "custom-models-folder-name", candidate.path));
+    const badges = customModelsEl("span", "custom-models-file-badges");
+    badges.appendChild(customModelsEl(
+      "span",
+      "custom-models-badge",
+      candidate.origin || "detected",
+    ));
+    const status = candidate.status || (candidate.usable ? "available" : "rejected");
+    badges.appendChild(customModelsEl(
+      "span",
+      "custom-models-badge" + (candidate.usable ? "" : " warn"),
+      status,
+    ));
+    head.appendChild(badges);
+    body.appendChild(head);
+    const categories = Object.keys(candidate.categories || {});
+    const details = [];
+    if (categories.length) details.push("categories: " + categories.join(", "));
+    if (candidate.reason) details.push(candidate.reason);
+    if (candidate.message) details.push(candidate.message);
+    body.appendChild(customModelsEl("p", "tiny muted", details.join(" · ")));
+    row.appendChild(body);
+    box.appendChild(row);
+    if (candidate.usable) usable += 1;
+  }
+  if (usable) {
+    const actions = customModelsEl("div", "row wrap custom-models-actions");
+    const addButton = customModelsButton(
+      "Add selected",
+      addDetectedModelSources,
+      "primary small",
+    );
+    addButton.id = "btn-models-detect-add";
+    actions.appendChild(addButton);
+    actions.appendChild(customModelsButton(
+      "Clear candidates",
+      () => {
+        state.customModels.detectCandidates = [];
+        renderCustomModels();
+      },
+    ));
+    box.appendChild(actions);
+  }
+}
+
+function renderModelSourceManual() {
+  const form = $("#models-source-manual-form");
+  if (!form) return;
+  form.classList.toggle("hidden", !state.customModels.manualOpen);
+  const errorBox = $("#models-source-error");
+  if (errorBox) {
+    errorBox.textContent = state.customModels.sourceError || "";
+    errorBox.classList.toggle("hidden", !state.customModels.sourceError);
+  }
+  const previewBox = $("#models-source-preview");
+  if (previewBox) {
+    previewBox.textContent = "";
+    const preview = state.customModels.sourcePreview;
+    if (preview) {
+      const categories = Object.entries(preview.categories || {})
+        .map(([name, path]) => `${name}: ${path}`)
+        .join(" · ");
+      previewBox.textContent = `Read-only source: ${preview.path}`
+        + (categories ? ` — ${categories}` : "");
+    }
+  }
+  const detectStatus = $("#models-detect-status");
+  if (detectStatus) {
+    detectStatus.textContent = state.customModels.detectLoading
+      ? "Searching ComfyUI and common model locations…"
+      : modelDetectReasonText(
+        state.customModels.detectReason,
+        state.customModels.detectDetail || "",
+      );
+  }
+}
+
+function renderModelScanStatus() {
+  const scan = state.customModels.inventory?.scan || null;
+  const status = $("#models-source-scan-status");
+  const cancel = $("#btn-models-scan-cancel");
+  const progress = $("#models-inventory-progress");
+  const pager = $("#models-inventory-pager");
+  const running = scan?.state === "running" || state.customModels.scanRunning;
+  if (status) {
+    if (running) {
+      const seen = Number(scan?.scanned_entries) || 0;
+      status.textContent = seen
+        ? `Scanning model folders… ${seen} entries visited`
+        : "Scanning model folders…";
+    } else if (scan?.state === "complete") {
+      status.textContent = `Model scan complete: ${scan.total_files || 0} files.`;
+    } else if (scan?.state === "cancelled") {
+      status.textContent = "Model scan cancelled. Refresh inventory to scan again.";
+    } else if (scan?.state === "failed") {
+      status.textContent = `Model scan failed: ${scan.error || "unknown error"}`;
+    } else {
+      status.textContent = "";
+    }
+  }
+  if (cancel) cancel.classList.toggle("hidden", !running);
+  if (progress) {
+    progress.textContent = running
+      ? "Scanning every approved model folder to build the complete list…"
+      : "";
+  }
+  if (pager) {
+    const pagination = state.customModels.inventory?.pagination;
+    if (state.customModels.inventory?.full_listing && pagination?.complete) {
+      pager.textContent = `Showing all ${pagination.total_files ?? (state.customModels.inventory.files || []).length} files.`;
+    } else if (state.customModels.inventory?.full_listing) {
+      pager.textContent = "Loading all inventory pages…";
+    } else {
+      pager.textContent = "";
+    }
+  }
+}
+
+function openModelSourceManual({ focus = false } = {}) {
+  state.customModels.manualOpen = true;
+  renderModelSourceManual();
+  if (focus && typeof $("#models-source-path")?.focus === "function") {
+    $("#models-source-path").focus();
+  }
+}
+
+function closeModelSourceManual() {
+  state.customModels.manualOpen = false;
+  state.customModels.sourceError = "";
+  state.customModels.sourcePreview = null;
+  const slowWrap = $("#models-source-slow-wrap");
+  if (slowWrap) slowWrap.classList.add("hidden");
+  const slow = $("#models-source-confirm-slow");
+  if (slow) slow.checked = false;
+  renderCustomModels();
+}
+
+function modelSourceManualPayload() {
+  const payload = {
+    path: $("#models-source-path")?.value || "",
+    confirm_slow_mount: Boolean($("#models-source-confirm-slow")?.checked),
+  };
+  const category = $("#models-source-category")?.value || "";
+  if (category) payload.category = category;
+  return payload;
+}
+
+function handleModelSourceError(error) {
+  const code = error?.code || apiErrorDetail(error?.data).code;
+  const message = error?.message || "Could not validate the model folder.";
+  state.customModels.sourceError = message;
+  state.customModels.sourcePreview = null;
+  if (code === "SLOW_MOUNT_CONFIRM_REQUIRED") {
+    const slowWrap = $("#models-source-slow-wrap");
+    if (slowWrap) slowWrap.classList.remove("hidden");
+  }
+  renderCustomModels();
+}
+
+async function previewModelSource() {
+  if (state.customModels.sourceBusy) return null;
+  state.customModels.sourceBusy = true;
+  state.customModels.sourceError = "";
+  renderCustomModels();
+  try {
+    const preview = await api("/api/models/sources/preview", {
+      method: "POST",
+      json: modelSourceManualPayload(),
+    });
+    state.customModels.sourcePreview = preview;
+    const slowWrap = $("#models-source-slow-wrap");
+    if (slowWrap && (preview.warnings || []).some((item) => item.code === "slow_mount")) {
+      slowWrap.classList.remove("hidden");
+    }
+    return preview;
+  } catch (error) {
+    handleModelSourceError(error);
+    return null;
+  } finally {
+    state.customModels.sourceBusy = false;
+    renderCustomModels();
+  }
+}
+
+async function saveModelSource() {
+  if (state.customModels.sourceBusy) return null;
+  state.customModels.sourceBusy = true;
+  state.customModels.sourceError = "";
+  renderCustomModels();
+  try {
+    const result = await api("/api/models/sources", {
+      method: "POST",
+      json: modelSourceManualPayload(),
+    });
+    state.customModels.manualOpen = false;
+    state.customModels.sourcePreview = null;
+    state.customModels.sourceError = "";
+    state.customModels.status = "Model folder added as read-only; scanning files…";
+    if (Array.isArray(result?.sources)) {
+      state.customModels.sources = result.sources;
+    }
+    const pathInput = $("#models-source-path");
+    if (pathInput) pathInput.value = "";
+    toast("Model folder added (read-only).", "ok");
+    await loadModelInventory();
+    return result;
+  } catch (error) {
+    handleModelSourceError(error);
+    return null;
+  } finally {
+    state.customModels.sourceBusy = false;
+    renderCustomModels();
+  }
+}
+
+async function detectModelSources() {
+  if (state.customModels.detectLoading) return null;
+  state.customModels.detectLoading = true;
+  state.customModels.detectCandidates = [];
+  state.customModels.detectReason = "";
+  state.customModels.detectDetail = "";
+  renderCustomModels();
+  try {
+    const result = await api("/api/models/detect", { method: "POST", json: {} });
+    const candidates = Array.isArray(result?.candidates) ? result.candidates : [];
+    state.customModels.detectCandidates = candidates.map((item) => ({
+      ...item,
+      selected: Boolean(item.usable),
+    }));
+    state.customModels.detectReason = result?.reason || "";
+    state.customModels.detectDetail = result?.detail || "";
+    state.customModels.detectChecked = Array.isArray(result?.checked_paths)
+      ? result.checked_paths
+      : [];
+    const usable = candidates.some((item) => item.usable);
+    if (!usable) {
+      openModelSourceManual({ focus: true });
+    }
+    return result;
+  } catch (error) {
+    state.customModels.detectReason = "detect_failed";
+    state.customModels.detectDetail = error?.message || "";
+    openModelSourceManual({ focus: true });
+    return null;
+  } finally {
+    state.customModels.detectLoading = false;
+    renderCustomModels();
+  }
+}
+
+async function addDetectedModelSources() {
+  if (state.customModels.sourceBusy) return;
+  const selected = (state.customModels.detectCandidates || []).filter(
+    (item) => item.usable && item.selected !== false,
+  );
+  if (!selected.length) {
+    toast("Select at least one detected model folder.", "warn");
+    return;
+  }
+  state.customModels.sourceBusy = true;
+  state.customModels.status = "Adding detected model folders…";
+  renderCustomModels();
+  const failures = [];
+  let added = 0;
+  try {
+    for (const candidate of selected) {
+      try {
+        const result = await api("/api/models/sources", {
+          method: "POST",
+          json: {
+            path: candidate.path,
+            categories: candidate.categories,
+            origin: "detected",
+          },
+        });
+        added += 1;
+        if (Array.isArray(result?.sources)) {
+          state.customModels.sources = result.sources;
+        }
+      } catch (error) {
+        failures.push(`${candidate.path}: ${error?.message || "failed"}`);
+      }
+    }
+    if (added) {
+      state.customModels.detectCandidates = [];
+      state.customModels.status = added === 1
+        ? "Detected model folder added as read-only; scanning files…"
+        : `${added} detected model folders added as read-only; scanning files…`;
+      await loadModelInventory();
+    }
+    if (failures.length) {
+      state.customModels.detectReason = "add_failed";
+      state.customModels.detectDetail = failures.join("; ");
+      state.customModels.status = failures.join("; ");
+    }
+    toast(
+      added
+        ? `Added ${added} model folder${added === 1 ? "" : "s"}.`
+        : failures[0] || "No model folders were added.",
+      added ? "ok" : "error",
+    );
+  } finally {
+    state.customModels.sourceBusy = false;
+    renderCustomModels();
+  }
+}
+
+async function openModelSource(source) {
+  try {
+    const result = await api("/api/models/open", {
+      method: "POST",
+      json: { source_id: source?.id },
+    });
+    toast(`Opened model folder: ${result?.path || source?.path || "source"}`, "ok");
+    return result;
+  } catch (error) {
+    toast(error?.message || "Could not open the model folder.", "error");
+    return null;
+  }
+}
+
+async function rescanModelSource(sourceId) {
+  if (state.customModels.sourceBusy) return null;
+  state.customModels.sourceBusy = true;
+  state.customModels.status = "Starting model folder scan…";
+  renderCustomModels();
+  try {
+    const result = await api(
+      `/api/models/sources/${encodeURIComponent(sourceId)}/rescan`,
+      { method: "POST" },
+    );
+    if (Array.isArray(result?.sources)) {
+      state.customModels.sources = result.sources;
+    }
+    await loadModelInventory();
+    return result;
+  } catch (error) {
+    state.customModels.status = error?.message || "Could not rescan the model folder.";
+    toast(state.customModels.status, "error");
+    return null;
+  } finally {
+    state.customModels.sourceBusy = false;
+    renderCustomModels();
+  }
+}
+
+async function removeModelSource(sourceId) {
+  if (state.customModels.sourceBusy) return null;
+  state.customModels.sourceBusy = true;
+  state.customModels.status = "Removing model folder source…";
+  renderCustomModels();
+  try {
+    await api(`/api/models/sources/${encodeURIComponent(sourceId)}`, {
+      method: "DELETE",
+    });
+    state.customModels.sources = (state.customModels.sources || []).filter(
+      (item) => item.id !== sourceId,
+    );
+    state.customModels.status = "Model folder source removed; rescanning inventory…";
+    await loadModelInventory();
+    return true;
+  } catch (error) {
+    state.customModels.status = error?.message || "Could not remove the model folder.";
+    toast(state.customModels.status, "error");
+    return null;
+  } finally {
+    state.customModels.sourceBusy = false;
+    renderCustomModels();
+  }
+}
+
+async function cancelModelScan() {
+  const scan = state.customModels.inventory?.scan || null;
+  if (!scan?.scan_id) return null;
+  try {
+    const result = await api(
+      `/api/models/scans/${encodeURIComponent(scan.scan_id)}/cancel`,
+      { method: "POST" },
+    );
+    state.customModels.scanRunning = false;
+    if (state.customModels.inventory) {
+      state.customModels.inventory = {
+        ...state.customModels.inventory,
+        scan: result,
+      };
+    }
+    state.customModels.status = "Model scan cancelled.";
+    renderCustomModels();
+    return result;
+  } catch (error) {
+    toast(error?.message || "Could not cancel the model scan.", "error");
+    return null;
+  }
+}
+
 function renderCustomModels() {
   const card = $("#custom-models-card");
   if (!card) return;
@@ -2329,6 +2879,10 @@ function renderCustomModels() {
     statusEl.textContent = state.customModels.status
       || (loading ? "Refreshing model inventory…" : "");
   }
+  renderModelSources();
+  renderModelDetectCandidates();
+  renderModelSourceManual();
+  renderModelScanStatus();
   renderCustomModelsFolders(inventory);
   renderCustomModelsWarnings(inventory);
   renderCustomModelsMissing(inventory);
@@ -2337,19 +2891,73 @@ function renderCustomModels() {
   renderCustomModelsOperations(inventory);
 }
 
-async function loadModelInventory() {
+const CUSTOM_MODELS_INVENTORY_URL = "/api/models/inventory";
+
+function scheduleModelScanPolling() {
+  if (state.customModels.scanPolling) return;
+  state.customModels.scanPolling = true;
+  const timer = setTimeout(() => {
+    state.customModels.scanPolling = false;
+    if (state.customModels.scanRunning) loadModelInventory();
+  }, 300);
+  if (timer && typeof timer.unref === "function") timer.unref();
+}
+
+async function loadModelInventory({ rescan = false } = {}) {
   const version = ++state.customModels.version;
   state.customModels.loading = true;
   state.customModels.error = "";
   renderCustomModels();
   try {
-    const inventory = await api("/api/models/inventory");
-    if (version !== state.customModels.version) return null;
-    state.customModels.inventory = inventory;
-    state.customModels.lastLoadedAt = Date.now();
-    state.customModels.loading = false;
-    renderCustomModels();
-    return inventory;
+    let cursor = null;
+    let firstRequest = true;
+    let collected = [];
+    for (let pageIndex = 0; pageIndex < 10000; pageIndex += 1) {
+      let url = `${CUSTOM_MODELS_INVENTORY_URL}?full=1`;
+      if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
+      if (rescan && firstRequest) url += "&rescan=1";
+      firstRequest = false;
+      const page = await api(url);
+      if (version !== state.customModels.version) return null;
+      if (Array.isArray(page?.sources)) {
+        state.customModels.sources = page.sources;
+      }
+      if (page?.scan?.state === "running") {
+        state.customModels.inventory = page;
+        state.customModels.scanRunning = true;
+        state.customModels.loading = false;
+        state.customModels.status = "Scanning model folders…";
+        renderCustomModels();
+        scheduleModelScanPolling();
+        return page;
+      }
+      if (page?.scan && ["cancelled", "failed"].includes(page.scan.state)) {
+        state.customModels.scanRunning = false;
+        state.customModels.loading = false;
+        state.customModels.inventory = page;
+        state.customModels.status = page.scan.state === "failed"
+          ? `Model scan failed: ${page.scan.error || "unknown error"}`
+          : "Model scan cancelled.";
+        renderCustomModels();
+        return page;
+      }
+      state.customModels.scanRunning = false;
+      const pageFiles = Array.isArray(page?.files) ? page.files : [];
+      if (page?.full_listing) collected = collected.concat(pageFiles);
+      const next = page?.pagination?.next_cursor;
+      if (next) {
+        cursor = next;
+        continue;
+      }
+      if (page?.full_listing) page.files = collected;
+      state.customModels.inventory = page;
+      state.customModels.loading = false;
+      state.customModels.status = "";
+      state.customModels.lastLoadedAt = Date.now();
+      renderCustomModels();
+      return page;
+    }
+    throw new Error("The model inventory returned too many pages.");
   } catch (error) {
     if (version !== state.customModels.version) return null;
     state.customModels.loading = false;
@@ -2359,8 +2967,8 @@ async function loadModelInventory() {
   }
 }
 
-function refreshCustomModels({ profiles = true } = {}) {
-  const tasks = [loadModelInventory()];
+function refreshCustomModels({ profiles = true, rescan = false } = {}) {
+  const tasks = [loadModelInventory({ rescan })];
   if (profiles) tasks.push(refreshModelProfiles());
   return Promise.all(tasks);
 }
@@ -9949,8 +10557,17 @@ function bind() {
   $("#btn-refresh-models").addEventListener("click", loadModels);
   $("#btn-custom-models-refresh").addEventListener(
     "click",
-    () => refreshCustomModels({ profiles: true }),
+    () => refreshCustomModels({ profiles: true, rescan: true }),
   );
+  $("#btn-models-detect").addEventListener("click", detectModelSources);
+  $("#btn-models-source-manual").addEventListener(
+    "click",
+    () => openModelSourceManual({ focus: true }),
+  );
+  $("#btn-models-source-save").addEventListener("click", saveModelSource);
+  $("#btn-models-source-preview").addEventListener("click", previewModelSource);
+  $("#btn-models-source-cancel").addEventListener("click", closeModelSourceManual);
+  $("#btn-models-scan-cancel").addEventListener("click", cancelModelScan);
   $("#btn-custom-models-copy").addEventListener("click", () => {
     const root = customModelsRootPath();
     if (!root) {

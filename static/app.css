@@ -2524,6 +2524,42 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
   text-transform: uppercase;
   color: var(--faint);
 }
+.custom-models-sources,
+.custom-models-source-list,
+.custom-models-candidates,
+.custom-models-manual { display: grid; gap: 8px; }
+.custom-models-source,
+.custom-models-candidate {
+  display: grid;
+  gap: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+}
+.custom-models-candidate {
+  grid-template-columns: auto 1fr;
+  align-items: flex-start;
+}
+.custom-models-candidate > input { margin-top: 3px; }
+.custom-models-candidate-body { display: grid; gap: 4px; min-width: 0; }
+.custom-models-source p,
+.custom-models-candidate p { margin: 0; overflow-wrap: anywhere; }
+.custom-models-manual {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+}
+.custom-models-manual .field { margin: 0; }
+.custom-models-preview { overflow-wrap: anywhere; }
+.custom-models-scan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .custom-models-folders,
 .custom-models-warnings,
 .custom-models-missing,

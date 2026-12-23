@@ -380,6 +380,13 @@ const mock = {
   paidProfiles: [],
   inventoryHandler: null,
   openHandler: null,
+  detectHandler: null,
+  previewHandler: null,
+  addSourceHandler: null,
+  rescanHandler: null,
+  deleteHandler: null,
+  cancelScanHandler: null,
+  scanCanceled: false,
   fetchCalls: [],
   inventoryGets: 0,
   profileReloads: 0,
@@ -403,15 +410,106 @@ const fetch = async (url, options = {}) => {
   const method = (options.method || "GET").toUpperCase();
   const body = options.body ? JSON.parse(options.body) : null;
   mock.fetchCalls.push({ url, pathname, method, body });
-  if (url === "/api/models/inventory") {
+  if (pathname === "/api/models/inventory") {
     mock.inventoryGets += 1;
     if (mock.inventoryHandler) {
-      const response = mock.inventoryHandler(mock.inventoryGets);
+      const response = mock.inventoryHandler(mock.inventoryGets, parsed);
       if (response) return response;
     }
     return jsonResponse(clone(mock.inventory));
   }
-  if (url === "/api/models") {
+  if (pathname === "/api/models/detect" && method === "POST") {
+    if (mock.detectHandler) {
+      const response = mock.detectHandler(body || {});
+      if (response) return response;
+    }
+    return jsonResponse({
+      state: "ok",
+      detail: null,
+      candidates: [],
+      skipped: [],
+      checked_paths: [],
+      reason: "no_candidates",
+    });
+  }
+  if (pathname === "/api/models/sources/preview" && method === "POST") {
+    if (mock.previewHandler) {
+      const response = mock.previewHandler(body || {});
+      if (response) return response;
+    }
+    return jsonResponse({
+      path: body?.path || "/mnt/extra",
+      mode: "read_only",
+      origin: "manual",
+      categories: {"checkpoints": `${body?.path || "/mnt/extra"}/checkpoints`},
+      warnings: [],
+    });
+  }
+  if (pathname === "/api/models/sources" && method === "POST") {
+    if (mock.addSourceHandler) {
+      const response = mock.addSourceHandler(body || {});
+      if (response) return response;
+    }
+    const sourceId = `src-${mock.fetchCalls.length}`;
+    const source = {
+      id: sourceId,
+      path: body?.path || "/mnt/extra",
+      mode: "read_only",
+      origin: body?.origin || "manual",
+      read_only: true,
+      categories: body?.categories || {},
+      status: "ready",
+      visibility: "visible",
+      visible: true,
+      visible_categories: Object.keys(body?.categories || {}),
+      warnings: [],
+    };
+    return jsonResponse({
+      source,
+      sources: [source],
+      scan: {
+        scan_id: "scan-1",
+        state: "complete",
+        total_files: 0,
+        scanned_entries: 0,
+      },
+    });
+  }
+  if (/^\/api\/models\/sources\/[^/]+\/rescan$/.test(pathname) && method === "POST") {
+    if (mock.rescanHandler) {
+      const response = mock.rescanHandler(pathname);
+      if (response) return response;
+    }
+    return jsonResponse({
+      scan: {
+        scan_id: "scan-2",
+        state: "running",
+        total_files: 0,
+        scanned_entries: 0,
+      },
+      sources: [],
+    });
+  }
+  if (/^\/api\/models\/sources\/[^/]+$/.test(pathname) && method === "DELETE") {
+    if (mock.deleteHandler) {
+      const response = mock.deleteHandler(pathname);
+      if (response) return response;
+    }
+    return jsonResponse({ removed: true });
+  }
+  if (/^\/api\/models\/scans\/[^/]+\/cancel$/.test(pathname) && method === "POST") {
+    if (mock.cancelScanHandler) {
+      const response = mock.cancelScanHandler(pathname);
+      if (response) return response;
+    }
+    return jsonResponse({
+      scan_id: "scan-1",
+      state: "cancelled",
+      total_files: 0,
+      scanned_entries: 0,
+    });
+  }
+  if (pathname === "/api/models") {
     return jsonResponse({
       hardware: {},
       runtime: { ready: true, blocked: false },
@@ -486,7 +584,10 @@ vm.runInContext(
     + "askKira, askKiraWithContext, buildAskKiraContext, "
     + "loadModelInventory, renderCustomModels, loadModels, loadProfiles, "
     + "renderProfileFields, reloadModelProfiles, openModelsFolder, "
-    + "openModelGuide, renderModelOperations, customModelsRootPath};",
+    + "openModelGuide, renderModelOperations, customModelsRootPath, "
+    + "detectModelSources, openModelSourceManual, closeModelSourceManual, "
+    + "previewModelSource, saveModelSource, addDetectedModelSources, "
+    + "rescanModelSource, removeModelSource, cancelModelScan};",
   context,
   { filename: appPath },
 );
@@ -559,6 +660,12 @@ const resetUi = () => {
   mock.inventoryGets = 0;
   mock.inventoryHandler = null;
   mock.openHandler = null;
+  mock.detectHandler = null;
+  mock.previewHandler = null;
+  mock.addSourceHandler = null;
+  mock.rescanHandler = null;
+  mock.deleteHandler = null;
+  mock.cancelScanHandler = null;
   mock.fetchCalls.length = 0;
   mock.inventory = clone(baseInventory);
   mock.localProfiles = [clone(missingProfile)];
@@ -588,6 +695,24 @@ const resetUi = () => {
   harness.state.customModels.loading = false;
   harness.state.customModels.reloading = false;
   harness.state.customModels.status = "";
+  harness.state.customModels.sources = [];
+  harness.state.customModels.detectCandidates = [];
+  harness.state.customModels.detectLoading = false;
+  harness.state.customModels.detectReason = "";
+  harness.state.customModels.detectDetail = "";
+  harness.state.customModels.detectChecked = [];
+  harness.state.customModels.manualOpen = false;
+  harness.state.customModels.sourceBusy = false;
+  harness.state.customModels.sourceError = "";
+  harness.state.customModels.sourcePreview = null;
+  harness.state.customModels.scanRunning = false;
+  harness.state.customModels.scanPolling = false;
+  bySelector("#models-source-path").value = "";
+  bySelector("#models-source-category").value = "";
+  bySelector("#models-source-confirm-slow").checked = false;
+  bySelector("#models-source-slow-wrap").classList.add("hidden");
+  bySelector("#models-source-manual-form").classList.add("hidden");
+  bySelector("#models-detect-candidates").replaceChildren();
   harness.state.modelManager.operations.clear();
   harness.state.profiles = [];
   harness.state.allProfiles = [];
@@ -910,6 +1035,230 @@ async function main() {
   assert.equal(widthInput.value, "1280");
   const refreshedRow = bySelector("#lora-panel").children[0];
   assert.equal(refreshedRow.children[0].checked, true);
+
+  // --- Model folders: auto-detect, manual fallback, preview, save, pagination ---
+  resetUi();
+  harness.bind();
+  mock.detectHandler = () => jsonResponse({
+    state: "unavailable",
+    detail: "ConnectError",
+    candidates: [],
+    skipped: [],
+    checked_paths: ["/opt/ComfyUI/models"],
+    reason: "renderer_unavailable",
+  });
+  await harness.detectModelSources();
+  assert.equal(harness.state.customModels.manualOpen, true);
+  assert.equal(
+    bySelector("#models-source-manual-form").classList.contains("hidden"),
+    false,
+  );
+  assert.equal(document.activeElement, bySelector("#models-source-path"));
+  assert.match(textOf(bySelector("#models-detect-status")), /could not be reached/i);
+  assert.match(textOf(bySelector("#models-detect-status")), /ConnectError/);
+
+  bySelector("#models-source-path").value = "/mnt/extra";
+  bySelector("#models-source-category").value = "checkpoints";
+  mock.previewHandler = () => jsonResponse({
+    detail: {
+      code: "SLOW_MOUNT_CONFIRM_REQUIRED",
+      message: "Confirm before reading this slow mount.",
+    },
+  }, 409);
+  await harness.previewModelSource();
+  assert.match(textOf(bySelector("#models-source-error")), /slow mount/i);
+  assert.equal(
+    bySelector("#models-source-slow-wrap").classList.contains("hidden"),
+    false,
+  );
+  bySelector("#models-source-confirm-slow").checked = true;
+  mock.previewHandler = () => jsonResponse({
+    path: "/mnt/extra",
+    mode: "read_only",
+    origin: "manual",
+    categories: {checkpoints: "/mnt/extra"},
+    warnings: [{code: "slow_mount", message: "slow"}],
+  });
+  await harness.previewModelSource();
+  assert.match(textOf(bySelector("#models-source-preview")), /Read-only source: \/mnt\/extra/);
+  assert.match(textOf(bySelector("#models-source-preview")), /checkpoints/);
+  assert.deepEqual(
+    mock.fetchCalls.filter((call) => call.pathname === "/api/models/sources/preview").at(-1).body,
+    {
+      path: "/mnt/extra",
+      category: "checkpoints",
+      confirm_slow_mount: true,
+    },
+  );
+
+  let savedPayload = null;
+  mock.addSourceHandler = (payload) => {
+    savedPayload = payload;
+    const source = {
+      id: "src-manual",
+      path: payload.path,
+      mode: "read_only",
+      origin: "manual",
+      read_only: true,
+      categories: {checkpoints: payload.path},
+      status: "ready",
+      visibility: "visible",
+      visible: true,
+      visible_categories: ["checkpoints"],
+      warnings: [],
+    };
+    return jsonResponse({
+      source,
+      sources: [source],
+      scan: {scan_id: "scan-manual", state: "complete", total_files: 0, scanned_entries: 0},
+    });
+  };
+  await harness.saveModelSource();
+  assert.deepEqual(savedPayload, {
+    path: "/mnt/extra",
+    category: "checkpoints",
+    confirm_slow_mount: true,
+  });
+  assert.equal(harness.state.customModels.manualOpen, false);
+  assert.match(textOf(bySelector("#toasts")), /read-only/i);
+  assert.ok(
+    mock.fetchCalls.some(
+      (call) => call.pathname === "/api/models/inventory"
+        && call.url.includes("full=1"),
+    ),
+  );
+
+  // Auto-detect success: candidate rendered, selected and added as detected.
+  resetUi();
+  harness.bind();
+  mock.detectHandler = () => jsonResponse({
+    state: "ok",
+    detail: null,
+    candidates: [{
+      path: "/mnt/ai/ComfyUI/models",
+      origin: "ComfyUI runtime",
+      status: "available",
+      reason: null,
+      message: null,
+      categories: {
+        checkpoints: "/mnt/ai/ComfyUI/models/checkpoints",
+        vae: "/mnt/ai/ComfyUI/models/vae",
+      },
+      warnings: [],
+      usable: true,
+    }],
+    skipped: [],
+    checked_paths: [],
+    reason: null,
+  });
+  await harness.detectModelSources();
+  const candidateBox = bySelector("#models-detect-candidates");
+  assert.match(textOf(candidateBox), /\/mnt\/ai\/ComfyUI\/models/);
+  assert.match(textOf(candidateBox), /ComfyUI runtime/);
+  assert.match(textOf(candidateBox), /checkpoints/);
+  const addSelected = findButton(candidateBox, "Add selected");
+  await addSelected.click();
+  const addedCall = mock.fetchCalls.find(
+    (call) => call.pathname === "/api/models/sources" && call.method === "POST",
+  );
+  assert.equal(addedCall.body.origin, "detected");
+  assert.deepEqual(addedCall.body.categories, {
+    checkpoints: "/mnt/ai/ComfyUI/models/checkpoints",
+    vae: "/mnt/ai/ComfyUI/models/vae",
+  });
+
+  // Source rows expose read-only, visibility and action controls.
+  resetUi();
+  harness.bind();
+  harness.state.customModels.sources = [{
+    id: "src-1",
+    path: "/data/old-models",
+    mode: "read_only",
+    origin: "manual",
+    categories: {checkpoints: "/data/old-models/checkpoints"},
+    status: "ready",
+    visibility: "not_visible",
+    visible: false,
+    visible_categories: [],
+    warnings: [],
+  }];
+  harness.renderCustomModels();
+  const sourceList = bySelector("#models-source-list");
+  assert.match(textOf(sourceList), /\/data\/old-models/);
+  assert.match(textOf(sourceList), /read-only/);
+  assert.match(textOf(sourceList), /not visible to ComfyUI/);
+  for (const label of ["Open", "Rescan", "Remove"]) {
+    assert.ok(findButton(sourceList, label), `source button ${label}`);
+  }
+  mock.deleteHandler = () => jsonResponse({ removed: true });
+  await harness.removeModelSource("src-1");
+  assert.ok(
+    mock.fetchCalls.some(
+      (call) => call.method === "DELETE"
+        && call.pathname === "/api/models/sources/src-1",
+    ),
+  );
+
+  // Full pagination follows every page and renders the complete list.
+  resetUi();
+  harness.bind();
+  mock.inventoryHandler = (_gets, parsed) => {
+    const cursor = parsed.searchParams.get("cursor");
+    if (!cursor) {
+      return jsonResponse({
+        ...clone(baseInventory),
+        full_listing: true,
+        files: [clone(baseInventory.files[0])],
+        pagination: {
+          next_cursor: "1",
+          complete: false,
+          total_files: 2,
+          full_listing: true,
+        },
+        scan: {scan_id: "scan-page", state: "complete", total_files: 2},
+      });
+    }
+    return jsonResponse({
+      ...clone(baseInventory),
+      full_listing: true,
+      files: [clone(baseInventory.files[1])],
+      pagination: {
+        next_cursor: null,
+        complete: true,
+        total_files: 2,
+        full_listing: true,
+      },
+      scan: {scan_id: "scan-page", state: "complete", total_files: 2},
+    });
+  };
+  const paged = await harness.loadModelInventory();
+  assert.equal(paged.files.length, 2);
+  assert.equal(bySelector("#custom-models-inventory").children.length, 2);
+  assert.match(textOf(bySelector("#models-inventory-pager")), /Showing all 2 files/);
+  assert.equal(mock.inventoryGets, 2);
+
+  // Running scan status exposes cancel.
+  harness.state.customModels.inventory = {
+    ...clone(baseInventory),
+    full_listing: true,
+    files: [],
+    scan: {scan_id: "scan-running", state: "running", scanned_entries: 12},
+  };
+  harness.state.customModels.scanRunning = true;
+  harness.renderCustomModels();
+  assert.match(textOf(bySelector("#models-source-scan-status")), /Scanning model folders/);
+  assert.equal(
+    bySelector("#btn-models-scan-cancel").classList.contains("hidden"),
+    false,
+  );
+  await harness.cancelModelScan();
+  assert.match(textOf(bySelector("#models-source-scan-status")), /cancelled/i);
+  assert.ok(
+    mock.fetchCalls.some(
+      (call) => call.pathname === "/api/models/scans/scan-running/cancel"
+        && call.method === "POST",
+    ),
+  );
 
   // --- Failed model-operation cards offer Ask Kira with error context ---
   resetUi();

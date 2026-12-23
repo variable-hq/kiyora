@@ -25,7 +25,8 @@ and [kira.md](guides/kira.md).
 | `app/comfy.py` | minimal ComfyUI HTTP/WebSocket client, including remote input uploads |
 | `app/backends.py` | backend registry: `backends.json`, Local/Paid routing, probes |
 | `app/workflows.py` | profile registry; `manifest.json` + `workflow.json` templating |
-| `app/model_inventory.py` | read-only model folder inventory, near-miss matching, warnings, bounded chat snapshot |
+| `app/model_inventory.py` | read-only model folder inventory, near-miss matching, warnings, bounded chat snapshot, paged complete scans |
+| `app/model_sources.py` | read-only extra model source registry, auto-detect candidates, renderer evidence and exact requirement resolution |
 | `app/presets.py` | quality / aspect / creativity → concrete params |
 | `app/loras.py`, `app/lora_cli.py` | LoRA catalogue, selection, graph insertion, `kiyora lora` |
 | `app/media.py` | uploads, thumbnails, path safety |
@@ -71,7 +72,11 @@ and [kira.md](guides/kira.md).
 - Setup/models: `GET /api/setup`, `POST /api/setup/preview`, `POST /api/setup`,
   `GET /api/setup/repair` (read-only detection), `POST /api/setup/repair`
   (requires `confirmed: true` and the current `plan_token`), `GET /api/models`,
-  `GET /api/models/inventory` (read-only model folder inventory),
+  `GET /api/models/inventory` (read-only model folder inventory; `?full=1&cursor=`
+  pages the complete listing), `/api/models/sources`,
+  `/api/models/sources/preview`, `/api/models/detect`,
+  `/api/models/sources/{id}/rescan`, `/api/models/scans/{id}` and
+  `/api/models/scans/{id}/cancel` (read-only extra-source management and scans),
   `POST /api/models/open` (reveal the configured models root or a known model
   folder), `POST /api/models/operations`, and the setup/model operation status
   and control routes under `/api/setup/llm/operations` and
@@ -177,7 +182,15 @@ and [kira.md](guides/kira.md).
     `#custom-models-folders`, warnings `#custom-models-warnings`, missing
     profiles `#custom-models-missing`, inventory `#custom-models-inventory`,
     near misses `#custom-models-near-misses`, operations
-    `#custom-models-operations`) with **Copy path**
+    `#custom-models-operations`, extra source section `#custom-models-sources`
+    (`#models-source-list`, `#btn-models-detect`, `#btn-models-source-manual`,
+    `#models-detect-candidates`, `#models-source-manual-form`,
+    `#models-source-path`, `#models-source-category`,
+    `#models-source-preview`, `#models-source-error`,
+    `#btn-models-source-preview`, `#btn-models-source-save`,
+    `#models-source-scan-status`, `#btn-models-scan-cancel`) and full inventory
+    progress/pager (`#models-inventory-progress`, `#models-inventory-pager`)
+    with **Copy path**
     (`#btn-custom-models-copy`), **Open folder**
     (`#btn-custom-models-open`), **Reload profiles**
     (`#btn-custom-models-reload`), **Read model guide**
@@ -283,8 +296,9 @@ Image: `sdxl_fast` (SDXL Fast), `sdxl_photo` (SDXL Juggernaut),
 `wan_t2v`, `wan_i2v`,
 `wan_t2v_paid`, `wan_i2v_paid`, `wan_t2v_paid_fast`, `wan_i2v_paid_fast`,
 `vace_edit`. Utility:
-`remove_bg`, `upscale`. A profile is available only when every path in its
-`requires_models` exists under `KIYORA_MODELS_DIR` (`/mnt/ai`). The model
+`remove_bg`, `upscale`. A profile is available when every path in its
+`requires_models` exists under `KIYORA_MODELS_DIR` (`/mnt/ai`) or an approved
+read-only source visible to the active local ComfyUI renderer. The model
 inventory is read-only: ComfyUI-reported folders are display context and never
 become write targets, and near-misses only suggest file moves or symlinks. Paid
 profiles omit `requires_models` because the remote host owns its model files. The Paid
@@ -302,9 +316,13 @@ disabled remote stub and `docs/guides/paid-backend.md` is the setup guide.
   no Python change. Reload with `POST /api/profiles/reload`.
 - **Change presets:** `app/presets.py`; dimensions preview via
   `POST /api/profiles/{id}/resolve`.
-- **Change model inventory/onboarding:** `app/model_inventory.py`, the
-  `/api/models/inventory` and `/api/models/open` routes in `app/main.py`, the
+- **Change model inventory/onboarding:** `app/model_inventory.py`,
+  `app/model_sources.py`, the `/api/models/*` routes in `app/main.py`, the
   four model tools in `app/agent_tools.py`, and `docs/guides/custom-models.md`.
+- **Change model-source detection or availability:** `app/model_sources.py`,
+  `app/config.py` (`KIYORA_MODEL_PATHS`), renderer evidence calls in
+  `app/main.py` / `app/jobs.py`, and read-only write precedence in
+  `app/comfy_runtime.py`.
 - **Add an API route:** `app/main.py`; reuse `event()` logging and the
   `HTTPException`/`WorkflowError` handlers.
 - **Change job behaviour:** `app/jobs.py` (`JobManager` worker, ComfyUI polling).

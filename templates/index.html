@@ -1071,6 +1071,68 @@
           <div class="custom-models-status tiny" id="custom-models-status"
                role="status" aria-live="polite"></div>
           <div class="field-error hidden" id="custom-models-error" role="alert"></div>
+          <div class="custom-models-section" id="custom-models-sources-section">
+            <h5>Model folders</h5>
+            <div class="custom-models-sources" id="custom-models-sources">
+              <div class="custom-models-source-list" id="models-source-list"></div>
+            </div>
+            <div class="row wrap custom-models-actions">
+              <button class="ghost small" id="btn-models-detect" type="button">
+                Find existing models
+              </button>
+              <button class="ghost small" id="btn-models-source-manual" type="button">
+                Add model folder manually
+              </button>
+            </div>
+            <p class="tiny muted" id="models-detect-status" role="status"></p>
+            <div class="custom-models-candidates hidden" id="models-detect-candidates"></div>
+            <div class="custom-models-manual hidden" id="models-source-manual-form">
+              <label class="field">
+                <span class="micro">Folder path</span>
+                <input id="models-source-path" type="text"
+                       placeholder="/mnt/ai/models" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="micro">Folder type</span>
+                <select id="models-source-category">
+                  <option value="">Models root (standard subfolders)</option>
+                  <option value="checkpoints">checkpoints</option>
+                  <option value="diffusion_models">diffusion_models</option>
+                  <option value="text_encoders">text_encoders</option>
+                  <option value="vae">vae</option>
+                  <option value="loras">loras</option>
+                  <option value="upscale_models">upscale_models</option>
+                  <option value="controlnet">controlnet</option>
+                  <option value="clip_vision">clip_vision</option>
+                  <option value="embeddings">embeddings</option>
+                </select>
+              </label>
+              <label class="check hidden" id="models-source-slow-wrap">
+                <input type="checkbox" id="models-source-confirm-slow">
+                <span>I understand this is a slow Windows mount</span>
+              </label>
+              <div class="custom-models-preview tiny muted" id="models-source-preview"></div>
+              <div class="field-error hidden" id="models-source-error" role="alert"></div>
+              <div class="row wrap custom-models-actions">
+                <button class="primary small" id="btn-models-source-save" type="button">
+                  Add source
+                </button>
+                <button class="ghost small" id="btn-models-source-preview" type="button">
+                  Preview
+                </button>
+                <button class="ghost small" id="btn-models-source-cancel" type="button">
+                  Cancel
+                </button>
+              </div>
+            </div>
+            <div class="custom-models-scan-row">
+              <div class="custom-models-status tiny" id="models-source-scan-status"
+                   role="status" aria-live="polite"></div>
+              <button class="ghost small hidden" id="btn-models-scan-cancel" type="button">
+                Cancel scan
+              </button>
+            </div>
+          </div>
           <div class="custom-models-section">
             <h5>Folders</h5>
             <div class="custom-models-folders" id="custom-models-folders"></div>
@@ -1085,7 +1147,10 @@
           </div>
           <div class="custom-models-section">
             <h5>Model files <span class="tiny muted" id="custom-models-inventory-summary"></span></h5>
+            <div class="custom-models-status tiny" id="models-inventory-progress"
+                 role="status" aria-live="polite"></div>
             <div class="custom-models-inventory" id="custom-models-inventory"></div>
+            <div class="tiny muted" id="models-inventory-pager"></div>
           </div>
           <div class="custom-models-section hidden" id="custom-models-near-misses-wrap">
             <h5>Near misses</h5>

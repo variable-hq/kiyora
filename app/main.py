@@ -57,6 +57,7 @@ from . import (
     exports,
     media,
     model_inventory,
+    model_sources,
     naming,
     notifiers,
     output_capabilities,
@@ -1691,7 +1692,22 @@ async def _ensure_runtime_ready(profile) -> None:
 
 async def _make_runtime_job(data: JobCreate) -> dict:
     await _ensure_runtime_ready(registry.profiles.get(data.profile))
-    return _make_job(data)
+    if not model_sources.has_extra_sources():
+        return _make_job(data)
+    profile = registry.get(data.profile, check_models=False)
+    backend = _resolve_job_backend(profile, data.backend)
+    if profile.utility:
+        backend = next(
+            (item for item in backends.backends.values() if item.is_local),
+            backend,
+        )
+    evidence = (
+        await model_sources.get_renderer_evidence(backend)
+        if backend.check_models
+        else None
+    )
+    with model_sources.renderer_context(evidence):
+        return _make_job(data)
 
 
 def _registered_output_path(relative_path: str) -> Path | None:
@@ -2909,16 +2925,152 @@ def _recent_model_operations() -> list[dict]:
         return []
 
 
-def _chat_models_block(max_files: int) -> dict:
-    """Build the bounded models block for Kira's chat snapshots."""
+async def _detect_model_runtime():
+    detection = None
     try:
-        inventory = model_inventory.build_inventory(
-            profiles=_inventory_profiles(),
-            models_root=config.MODELS_DIR,
-            operations=_recent_model_operations(),
-            max_files=max_files,
+        managed = await model_setup._managed_process_owned()
+        detection = await asyncio.wait_for(
+            model_setup.runtime_manager.detect(managed_process_owned=managed),
+            timeout=2.0,
         )
-        return model_inventory.chat_models_snapshot(inventory, max_files=max_files)
+    except Exception as exc:
+        log.warning(
+            "models_inventory_detection_failed error=%s",
+            exc.__class__.__name__,
+        )
+    return detection
+
+
+def _local_renderer_backend() -> Backend:
+    try:
+        default = backends.resolve(None)
+    except KeyError:
+        default = next(iter(backends.backends.values()))
+    if default.is_local:
+        return default
+    local = next(
+        (item for item in backends.backends.values() if item.enabled and item.is_local),
+        None,
+    )
+    return local or default
+
+
+def _requested_backend(backend_id: str | None) -> Backend:
+    try:
+        return backends.resolve(backend_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc.args[0])) from exc
+
+
+async def _renderer_evidence(backend: Backend, *, fresh: bool = False):
+    if not model_sources.has_extra_sources():
+        return None
+    return await model_sources.get_renderer_evidence(backend, fresh=fresh)
+
+
+def _renderer_evidence_sync():
+    if not model_sources.has_extra_sources():
+        return None
+    current = model_sources.current_renderer_evidence()
+    if current is not None:
+        return current
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            return asyncio.run(_renderer_evidence(_local_renderer_backend()))
+        except Exception as exc:
+            log.warning(
+                "chat_renderer_evidence_failed error=%s",
+                exc.__class__.__name__,
+            )
+    return None
+
+
+def _source_public_list(
+    *,
+    evidence,
+    detection,
+) -> list[dict[str, Any]]:
+    write_roots = _inventory_authorized_roots(detection)
+    return [
+        model_sources.public_source(
+            source,
+            write_roots=write_roots,
+            evidence=evidence,
+        )
+        for source in model_sources.list_sources()
+    ]
+
+
+def _scannable_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        source for source in sources if source.get("status") == "ready" and source.get("categories")
+    ]
+
+
+def _profile_missing_map(profiles: list, evidence) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for profile in profiles:
+        profile_id = getattr(profile, "id", None) or (
+            profile.get("id") if isinstance(profile, dict) else None
+        )
+        if not profile_id:
+            continue
+        if isinstance(profile, dict):
+            requires = profile.get("requires_models") or ()
+        else:
+            requires = getattr(profile, "requires_models", ()) or ()
+        result[str(profile_id)] = model_sources.missing_for_requirements(
+            [str(item) for item in requires],
+            evidence=evidence,
+        )
+    return result
+
+
+def _flat_missing_requirements(missing: dict[str, list[str]]) -> list[str]:
+    result: list[str] = []
+    for paths in missing.values():
+        for path in paths:
+            if path not in result:
+                result.append(path)
+    return result
+
+
+def _chat_extra_sources(evidence) -> list[dict[str, Any]]:
+    sources: list[dict[str, Any]] = []
+    for source in model_sources.list_sources():
+        public = model_sources.public_source(source, evidence=evidence)
+        if public.get("status") != "ready":
+            continue
+        sources.append(
+            {
+                "id": source.id,
+                "path": str(source.path),
+                "origin": source.origin,
+                "status": "ready",
+                "categories": source.category_map(),
+            }
+        )
+    return sources
+
+
+def _chat_models_block(max_files: int, *, evidence=None) -> dict:
+    """Build the bounded models block for Kira's chat snapshots."""
+    if evidence is None:
+        evidence = _renderer_evidence_sync()
+    try:
+        with model_sources.renderer_context(evidence):
+            profiles = _inventory_profiles()
+            inventory = model_inventory.build_inventory(
+                profiles=profiles,
+                models_root=config.MODELS_DIR,
+                extra_sources=_chat_extra_sources(evidence),
+                profile_missing=_profile_missing_map(profiles, evidence),
+                operations=_recent_model_operations(),
+                max_files=max_files,
+            )
+            return model_inventory.chat_models_snapshot(inventory, max_files=max_files)
     except Exception as exc:
         log.warning(
             "chat_models_snapshot_failed error=%s",
@@ -2927,12 +3079,14 @@ def _chat_models_block(max_files: int) -> dict:
         return model_inventory.empty_chat_models_snapshot(config.MODELS_DIR)
 
 
-def _write_chat_catalog() -> Path:
-    """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
-    payload = {
+def _chat_catalog_payload(evidence) -> dict[str, Any]:
+    return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "profiles": registry.public_list(),
-        "models": _chat_models_block(model_inventory.CHAT_CATALOG_MAX_FILES),
+        "models": _chat_models_block(
+            model_inventory.CHAT_CATALOG_MAX_FILES,
+            evidence=evidence,
+        ),
         "loras": lora_registry.public_list(),
         "recipes": _allowed_recipes(),
         "studio_templates": [
@@ -2963,8 +3117,15 @@ def _write_chat_catalog() -> Path:
             for project in db.list_projects(limit=40)
             if _studio_project_allowed(project)
         ][:12],
-
     }
+
+
+def _write_chat_catalog(evidence=None) -> Path:
+    """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
+    if evidence is None:
+        evidence = _renderer_evidence_sync()
+    with model_sources.renderer_context(evidence):
+        payload = _chat_catalog_payload(evidence)
     path = config.CHAT_DIR / "catalog.json"
     temp_path: Path | None = None
     try:
@@ -3268,18 +3429,20 @@ def _assistant_browser_state(ui: dict | None) -> dict:
 
 
 async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
-    await asyncio.to_thread(_write_chat_catalog)
+    evidence = await _renderer_evidence(_local_renderer_backend())
+    await asyncio.to_thread(_write_chat_catalog, evidence)
     stack_state = await stack_manager.all_status()
-    profiles = [
-        {
-            "id": profile["id"],
-            "name": profile.get("name"),
-            "kind": profile.get("kind"),
-            "available": profile.get("available"),
-            "missing_models": profile.get("missing_models") or [],
-        }
-        for profile in registry.public_list()
-    ]
+    with model_sources.renderer_context(evidence):
+        profiles = [
+            {
+                "id": profile["id"],
+                "name": profile.get("name"),
+                "kind": profile.get("kind"),
+                "available": profile.get("available"),
+                "missing_models": profile.get("missing_models") or [],
+            }
+            for profile in registry.public_list()
+        ]
     recent = []
     for job in (
         item
@@ -3310,6 +3473,7 @@ async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
         "models": await asyncio.to_thread(
             _chat_models_block,
             model_inventory.CHAT_UI_MAX_FILES,
+            evidence=evidence,
         ),
         "recent_jobs": recent,
         "counts": counts,
@@ -3699,7 +3863,7 @@ async def probe_backend(backend_id: str):
 
 
 @app.get("/api/profiles")
-async def profiles(mode: str | None = None):
+async def profiles(mode: str | None = None, backend: str | None = None):
     refresh = getattr(model_setup, "refresh_profile_gate", None)
     if refresh is not None:
         try:
@@ -3710,7 +3874,14 @@ async def profiles(mode: str | None = None):
                 code=exc.code,
                 message=exc.message[:300],
             )
-    return {"profiles": _profiles_public(mode)}
+    resolved_backend = _requested_backend(backend)
+    evidence = await _renderer_evidence(resolved_backend)
+    with model_sources.renderer_context(evidence):
+        items = _profiles_public(mode)
+    payload: dict[str, Any] = {"profiles": items}
+    if evidence is not None:
+        payload["renderer"] = evidence.as_dict()
+    return payload
 
 
 def _profiles_public(mode: str | None = None) -> list[dict]:
@@ -3748,6 +3919,8 @@ def _profiles_public(mode: str | None = None) -> list[dict]:
 async def reload_profiles(mode: str | None = None):
     registry.reload()
     lora_registry.load()
+    model_sources.invalidate_evidence_cache()
+    model_inventory.invalidate_inventory_scans()
     refresh = getattr(model_setup, "refresh_profile_gate", None)
     if refresh is not None:
         try:
@@ -3759,7 +3932,13 @@ async def reload_profiles(mode: str | None = None):
                 message=exc.message[:300],
             )
     await asyncio.to_thread(_write_chat_catalog)
-    return {"profiles": _profiles_public(mode)}
+    evidence = await _renderer_evidence(_local_renderer_backend())
+    with model_sources.renderer_context(evidence):
+        items = _profiles_public(mode)
+    payload: dict[str, Any] = {"profiles": items}
+    if evidence is not None:
+        payload["renderer"] = evidence.as_dict()
+    return payload
 
 
 @app.get("/api/loras")
@@ -3786,7 +3965,13 @@ async def _preflight_editor_job(data: JobCreate) -> None:
         if not backend.is_local:
             raise WorkflowError("Profile sdxl_inpaint is local-only")
         if backend.check_models:
-            missing = profile.missing_models()
+            evidence = (
+                await model_sources.get_renderer_evidence(backend)
+                if model_sources.has_extra_sources()
+                else None
+            )
+            with model_sources.renderer_context(evidence):
+                missing = profile.missing_models()
             if missing:
                 raise WorkflowError(
                     f"Profile {profile.id} is missing model files: "
@@ -4803,21 +4988,13 @@ def _inventory_authorized_roots(detection: Any) -> list[Path]:
     return roots
 
 
-@app.get("/api/models/inventory")
-async def models_inventory():
-    """Read-only inventory of configured and ComfyUI-reported model folders."""
-    detection = None
-    try:
-        managed = await model_setup._managed_process_owned()
-        detection = await asyncio.wait_for(
-            model_setup.runtime_manager.detect(managed_process_owned=managed),
-            timeout=2.0,
-        )
-    except Exception as exc:
-        log.warning(
-            "models_inventory_detection_failed error=%s",
-            exc.__class__.__name__,
-        )
+async def _build_base_model_inventory(
+    *,
+    profiles: list,
+    detection: Any,
+    evidence: Any,
+    sources_public: list[dict[str, Any]],
+) -> dict[str, Any]:
     reported = (
         detection.model_folders
         if detection is not None and getattr(detection, "reachable", False)
@@ -4828,25 +5005,425 @@ async def models_inventory():
         if detection is not None
         else "unknown"
     )
-    return await asyncio.to_thread(
+    profile_missing = _profile_missing_map(profiles, evidence)
+    inventory = await asyncio.to_thread(
         model_inventory.build_inventory,
-        profiles=_inventory_profiles(),
+        profiles=profiles,
         models_root=config.MODELS_DIR,
         reported_folders=reported,
         reported_authority=authority,
         authorized_roots=_inventory_authorized_roots(detection),
+        extra_sources=_scannable_sources(sources_public),
+        profile_missing=profile_missing,
         operations=_recent_model_operations(),
     )
+    inventory["sources"] = sources_public
+    if evidence is not None:
+        inventory["renderer"] = evidence.as_dict()
+    return inventory
+
+
+def _start_model_inventory_scan(
+    *,
+    profiles: list,
+    sources_public: list[dict[str, Any]],
+    evidence: Any,
+) -> dict[str, Any]:
+    missing = _profile_missing_map(profiles, evidence)
+    return model_inventory.start_inventory_scan(
+        models_root=config.MODELS_DIR,
+        extra_sources=_scannable_sources(sources_public),
+        profiles=profiles,
+        evidence=evidence,
+        missing_requirements=_flat_missing_requirements(missing),
+    )
+
+
+def _full_inventory_warnings(warnings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        warning
+        for warning in warnings
+        if warning.get("code") != "inventory_truncated"
+    ]
+
+
+def _merge_full_inventory_folders(
+    base_folders: list[dict[str, Any]],
+    scan_folders: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_path: dict[str, dict[str, Any]] = {}
+    for folder in scan_folders:
+        if isinstance(folder, dict):
+            key = os.path.normpath(str(folder.get("path") or ""))
+            by_path[key] = folder
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for folder in base_folders:
+        if not isinstance(folder, dict):
+            merged.append(folder)
+            continue
+        key = os.path.normpath(str(folder.get("path") or ""))
+        scanned = by_path.get(key)
+        if scanned is None:
+            merged.append(dict(folder))
+        else:
+            combined = {**folder, **scanned}
+            sources = [
+                *(folder.get("sources") or []),
+                *(scanned.get("sources") or []),
+            ]
+            if sources:
+                combined["sources"] = list(dict.fromkeys(sources))
+            merged.append(combined)
+        seen.add(key)
+    for folder in scan_folders:
+        if not isinstance(folder, dict):
+            continue
+        key = os.path.normpath(str(folder.get("path") or ""))
+        if key in seen:
+            continue
+        merged.append(dict(folder))
+        seen.add(key)
+    return merged
+
+
+def _source_error_http(exc: model_sources.SourceError) -> HTTPException:
+    return HTTPException(
+        exc.status_code,
+        {"code": exc.code, "message": exc.message},
+    )
+
+
+def _payload_dict(payload: Any, *, field: str = "request") -> dict[str, Any]:
+    if payload is None:
+        return {}
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            400,
+            {
+                "code": "INVALID_REQUEST",
+                "message": f"The {field} body must be an object.",
+            },
+        )
+    return payload
+
+
+@app.get("/api/models/sources")
+async def list_model_sources(backend: str | None = None):
+    detection = await _detect_model_runtime()
+    backend_obj = _requested_backend(backend) if backend else _local_renderer_backend()
+    evidence = await _renderer_evidence(backend_obj, fresh=False)
+    sources_public = _source_public_list(evidence=evidence, detection=detection)
+    latest = model_inventory.latest_inventory_scan()
+    return {
+        "models_root": {
+            "path": str(config.MODELS_DIR),
+            "exists": model_inventory.safe_is_dir(config.MODELS_DIR),
+            "writable": (
+                model_inventory.safe_writable(config.MODELS_DIR)
+                if model_inventory.safe_is_dir(config.MODELS_DIR)
+                else False
+            ),
+        },
+        "sources": sources_public,
+        "renderer": evidence.as_dict() if evidence is not None else None,
+        "scan": latest.public() if latest is not None else None,
+    }
+
+
+@app.post("/api/models/detect")
+async def detect_model_sources(payload: dict | None = None):
+    body = _payload_dict(payload)
+    backend_id = body.get("backend")
+    if backend_id is not None and not isinstance(backend_id, str):
+        raise HTTPException(
+            400, {"code": "INVALID_BACKEND", "message": "backend must be a string."}
+        )
+    backend_obj = _requested_backend(backend_id) if backend_id else _local_renderer_backend()
+    evidence = await model_sources.fetch_renderer_evidence(backend_obj)
+    detection = await _detect_model_runtime()
+    result = model_sources.detect_candidates(
+        evidence,
+        write_roots=_inventory_authorized_roots(detection),
+    )
+    result["renderer"] = evidence.as_dict()
+    return result
+
+
+@app.post("/api/models/sources/preview")
+async def preview_model_source(payload: dict | None = None):
+    body = _payload_dict(payload)
+    detection = await _detect_model_runtime()
+    try:
+        return model_sources.preview_source(
+            body.get("path") or "",
+            categories=body.get("categories"),
+            category=body.get("category"),
+            write_roots=_inventory_authorized_roots(detection),
+            confirm_slow_mount=bool(body.get("confirm_slow_mount")),
+        )
+    except model_sources.SourceError as exc:
+        raise _source_error_http(exc) from exc
+
+
+@app.post("/api/models/sources")
+async def add_model_source(payload: dict | None = None):
+    body = _payload_dict(payload)
+    detection = await _detect_model_runtime()
+    try:
+        source = await asyncio.to_thread(
+            model_sources.add_source,
+            body.get("path") or "",
+            categories=body.get("categories"),
+            category=body.get("category"),
+            write_roots=_inventory_authorized_roots(detection),
+            confirm_slow_mount=bool(body.get("confirm_slow_mount")),
+            origin=str(body.get("origin") or "manual"),
+        )
+    except model_sources.SourceError as exc:
+        raise _source_error_http(exc) from exc
+    model_inventory.invalidate_inventory_scans()
+    evidence = await _renderer_evidence(_local_renderer_backend(), fresh=True)
+    sources_public = _source_public_list(evidence=evidence, detection=detection)
+    public = next(
+        (item for item in sources_public if item["id"] == source.id),
+        model_sources.public_source(
+            source,
+            write_roots=_inventory_authorized_roots(detection),
+            evidence=evidence,
+        ),
+    )
+    profiles = _inventory_profiles()
+    scan = _start_model_inventory_scan(
+        profiles=profiles,
+        sources_public=sources_public,
+        evidence=evidence,
+    )
+    event(
+        "model_source_added",
+        source_id=source.id,
+        path=str(source.path),
+        read_only=True,
+    )
+    return {"source": public, "scan": scan, "sources": sources_public}
+
+
+@app.delete("/api/models/sources/{source_id}")
+async def delete_model_source(source_id: str):
+    try:
+        await asyncio.to_thread(model_sources.remove_source, source_id)
+    except model_sources.SourceError as exc:
+        raise _source_error_http(exc) from exc
+    model_inventory.invalidate_inventory_scans()
+    event("model_source_removed", source_id=source_id)
+    return {"removed": True, "id": source_id}
+
+
+@app.post("/api/models/sources/{source_id}/rescan")
+async def rescan_model_source(source_id: str):
+    if not any(source.id == source_id for source in model_sources.list_sources()):
+        raise HTTPException(
+            404,
+            {"code": "SOURCE_NOT_FOUND", "message": "Model folder source not found."},
+        )
+    model_inventory.invalidate_inventory_scans()
+    detection = await _detect_model_runtime()
+    backend_obj = _local_renderer_backend()
+    evidence = await _renderer_evidence(backend_obj, fresh=True)
+    sources_public = _source_public_list(evidence=evidence, detection=detection)
+    profiles = _inventory_profiles()
+    scan = _start_model_inventory_scan(
+        profiles=profiles,
+        sources_public=sources_public,
+        evidence=evidence,
+    )
+    return {"scan": scan, "sources": sources_public}
+
+
+@app.get("/api/models/scans/{scan_id}")
+async def get_model_scan(scan_id: str):
+    scan = model_inventory.get_inventory_scan(scan_id)
+    if scan is None:
+        raise HTTPException(
+            404,
+            {"code": "SCAN_NOT_FOUND", "message": "Model inventory scan not found."},
+        )
+    return scan
+
+
+@app.post("/api/models/scans/{scan_id}/cancel")
+async def cancel_model_scan(scan_id: str):
+    scan = model_inventory.cancel_inventory_scan(scan_id)
+    if scan is None:
+        raise HTTPException(
+            404,
+            {"code": "SCAN_NOT_FOUND", "message": "Model inventory scan not found."},
+        )
+    return scan
+
+
+@app.get("/api/models/inventory")
+async def models_inventory(
+    full: bool = False,
+    cursor: str | None = None,
+    backend: str | None = None,
+    rescan: bool = False,
+):
+    """Read-only inventory of configured, reported and approved extra model folders."""
+    detection = await _detect_model_runtime()
+    profiles = _inventory_profiles()
+    backend_obj = _requested_backend(backend) if backend else _local_renderer_backend()
+    evidence = await _renderer_evidence(
+        backend_obj,
+        fresh=bool(full and rescan),
+    )
+    sources_public = _source_public_list(evidence=evidence, detection=detection)
+
+    if not full:
+        inventory = await _build_base_model_inventory(
+            profiles=profiles,
+            detection=detection,
+            evidence=evidence,
+            sources_public=sources_public,
+        )
+        latest = model_inventory.latest_inventory_scan()
+        if latest is not None:
+            inventory["scan"] = latest.public()
+        return inventory
+
+    if rescan:
+        model_inventory.invalidate_inventory_scans()
+    latest = model_inventory.latest_inventory_scan()
+    if latest is None or latest.state == "failed":
+        _start_model_inventory_scan(
+            profiles=profiles,
+            sources_public=sources_public,
+            evidence=evidence,
+        )
+        latest = model_inventory.latest_inventory_scan()
+    public_scan = model_inventory.get_inventory_scan(latest.id) if latest is not None else None
+    if public_scan is None or public_scan["state"] != "complete":
+        base = await _build_base_model_inventory(
+            profiles=profiles,
+            detection=detection,
+            evidence=evidence,
+            sources_public=sources_public,
+        )
+        base["files"] = []
+        base["warnings"] = _full_inventory_warnings(base.get("warnings") or [])
+        base["full_listing"] = True
+        base["scan"] = public_scan
+        base["pagination"] = {
+            "next_cursor": None,
+            "complete": False,
+            "offset": 0,
+            "page_size": model_inventory.FULL_SCAN_PAGE_SIZE,
+            "total_files": 0,
+            "full_listing": True,
+        }
+        return base
+    try:
+        page = model_inventory.page_inventory_scan(
+            latest.id,
+            cursor=cursor,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            400,
+            {"code": "INVALID_CURSOR", "message": str(exc)},
+        ) from exc
+    if page is None:
+        raise HTTPException(
+            409,
+            {"code": "SCAN_INCOMPLETE", "message": "The model scan is not complete."},
+        )
+    base = await _build_base_model_inventory(
+        profiles=profiles,
+        detection=detection,
+        evidence=evidence,
+        sources_public=sources_public,
+    )
+    base["files"] = page["files"]
+    base["folders"] = _merge_full_inventory_folders(
+        base.get("folders") or [],
+        page["folders"],
+    )
+    base["warnings"] = model_inventory._dedupe_warnings(
+        [
+            *_full_inventory_warnings(base.get("warnings") or []),
+            *(page["warnings"] or []),
+        ]
+    )
+    base["near_misses"] = page["near_misses"]
+    base["sources"] = sources_public
+    base["full_listing"] = True
+    base["scan"] = page["scan"]
+    base["pagination"] = {
+        "next_cursor": page["next_cursor"],
+        "complete": page["complete"],
+        "offset": page["offset"],
+        "page_size": page["page_size"],
+        "total_files": page["total_files"],
+        "full_listing": True,
+    }
+    base["limits"] = {
+        **(base.get("limits") or {}),
+        "truncated": False,
+        "complete": page["complete"],
+        "total_files": page["total_files"],
+    }
+    return base
 
 
 @app.post("/api/models/open")
 async def open_models_folder(payload: dict | None = None):
-    """Open the configured models root or one known model folder."""
+    """Open the configured models root, a known folder or an approved source."""
     if payload is not None and not isinstance(payload, dict):
         raise HTTPException(
             400,
             {"code": "INVALID_FOLDER", "message": "The request body must be an object."},
         )
+    source_id = payload.get("source_id") if isinstance(payload, dict) else None
+    if source_id:
+        source = next(
+            (item for item in model_sources.list_sources() if item.id == str(source_id)),
+            None,
+        )
+        if source is None:
+            raise HTTPException(
+                404,
+                {"code": "SOURCE_NOT_FOUND", "message": "Model folder source not found."},
+            )
+        raw_category = payload.get("category") if isinstance(payload, dict) else None
+        requested_path = source.categories.get(str(raw_category)) if raw_category else source.path
+        if requested_path is None:
+            raise HTTPException(
+                400,
+                {"code": "INVALID_CATEGORY", "message": "Unknown source category."},
+            )
+        if not model_inventory.safe_is_dir(requested_path):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "code": "SOURCE_PATH_MISSING",
+                    "message": "The model source folder does not exist.",
+                    "path": str(requested_path),
+                },
+            )
+        _spawn_folder(requested_path)
+        event(
+            "models_folder_opened",
+            path=str(requested_path),
+            source_id=source.id,
+            read_only=True,
+        )
+        return {
+            "opened": True,
+            "path": str(requested_path),
+            "requested_path": str(requested_path),
+            "source_id": source.id,
+            "read_only": True,
+        }
     raw = payload.get("folder") if isinstance(payload, dict) else None
     try:
         folder = model_inventory.validate_folder_name(raw)
@@ -5770,7 +6347,18 @@ async def _studio_job(
     if requested_profile is not None and not isinstance(requested_profile, str):
         raise HTTPException(400, "profile must be a string")
     profile_id = _studio_profile_id(project, requested_profile, produce=produce)
-    profile = registry.get(profile_id)
+    if model_sources.has_extra_sources():
+        preliminary = registry.get(profile_id, check_models=False)
+        backend = _resolve_job_backend(preliminary, None)
+        evidence = (
+            await model_sources.get_renderer_evidence(backend)
+            if backend.check_models
+            else None
+        )
+        with model_sources.renderer_context(evidence):
+            profile = registry.get(profile_id)
+    else:
+        profile = registry.get(profile_id)
     _studio_check_profile(project, profile)
     merged_item = {
         **item,
@@ -6120,7 +6708,19 @@ async def _studio_preflight(project_id: str, payload: dict, *, produce: bool = T
     requested = payload.get("profile")
     if requested is not None and not isinstance(requested, str):
         raise HTTPException(400, "profile must be a string")
-    profile = registry.get(_studio_profile_id(project, requested, produce=produce))
+    profile_id = _studio_profile_id(project, requested, produce=produce)
+    if model_sources.has_extra_sources():
+        preliminary = registry.get(profile_id, check_models=False)
+        backend = _resolve_job_backend(preliminary, None)
+        evidence = (
+            await model_sources.get_renderer_evidence(backend)
+            if backend.check_models
+            else None
+        )
+        with model_sources.renderer_context(evidence):
+            profile = registry.get(profile_id)
+    else:
+        profile = registry.get(profile_id)
     _studio_check_profile(project, profile)
     _require_agent_scope(profile)
     await _ensure_runtime_ready(profile)
