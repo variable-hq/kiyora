@@ -2968,6 +2968,25 @@ async def _renderer_evidence(backend: Backend, *, fresh: bool = False):
     return await model_sources.get_renderer_evidence(backend, fresh=fresh)
 
 
+def _renderer_evidence_sync():
+    if not model_sources.has_extra_sources():
+        return None
+    current = model_sources.current_renderer_evidence()
+    if current is not None:
+        return current
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            return asyncio.run(_renderer_evidence(_local_renderer_backend()))
+        except Exception as exc:
+            log.warning(
+                "chat_renderer_evidence_failed error=%s",
+                exc.__class__.__name__,
+            )
+    return None
+
+
 def _source_public_list(
     *,
     evidence,
@@ -3018,16 +3037,40 @@ def _flat_missing_requirements(missing: dict[str, list[str]]) -> list[str]:
     return result
 
 
-def _chat_models_block(max_files: int) -> dict:
-    """Build the bounded models block for Kira's chat snapshots."""
-    try:
-        inventory = model_inventory.build_inventory(
-            profiles=_inventory_profiles(),
-            models_root=config.MODELS_DIR,
-            operations=_recent_model_operations(),
-            max_files=max_files,
+def _chat_extra_sources(evidence) -> list[dict[str, Any]]:
+    sources: list[dict[str, Any]] = []
+    for source in model_sources.list_sources():
+        public = model_sources.public_source(source, evidence=evidence)
+        if public.get("status") != "ready":
+            continue
+        sources.append(
+            {
+                "id": source.id,
+                "path": str(source.path),
+                "origin": source.origin,
+                "status": "ready",
+                "categories": source.category_map(),
+            }
         )
-        return model_inventory.chat_models_snapshot(inventory, max_files=max_files)
+    return sources
+
+
+def _chat_models_block(max_files: int, *, evidence=None) -> dict:
+    """Build the bounded models block for Kira's chat snapshots."""
+    if evidence is None:
+        evidence = _renderer_evidence_sync()
+    try:
+        with model_sources.renderer_context(evidence):
+            profiles = _inventory_profiles()
+            inventory = model_inventory.build_inventory(
+                profiles=profiles,
+                models_root=config.MODELS_DIR,
+                extra_sources=_chat_extra_sources(evidence),
+                profile_missing=_profile_missing_map(profiles, evidence),
+                operations=_recent_model_operations(),
+                max_files=max_files,
+            )
+            return model_inventory.chat_models_snapshot(inventory, max_files=max_files)
     except Exception as exc:
         log.warning(
             "chat_models_snapshot_failed error=%s",
@@ -3036,12 +3079,14 @@ def _chat_models_block(max_files: int) -> dict:
         return model_inventory.empty_chat_models_snapshot(config.MODELS_DIR)
 
 
-def _write_chat_catalog() -> Path:
-    """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
-    payload = {
+def _chat_catalog_payload(evidence) -> dict[str, Any]:
+    return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "profiles": registry.public_list(),
-        "models": _chat_models_block(model_inventory.CHAT_CATALOG_MAX_FILES),
+        "models": _chat_models_block(
+            model_inventory.CHAT_CATALOG_MAX_FILES,
+            evidence=evidence,
+        ),
         "loras": lora_registry.public_list(),
         "recipes": _allowed_recipes(),
         "studio_templates": [
@@ -3072,8 +3117,15 @@ def _write_chat_catalog() -> Path:
             for project in db.list_projects(limit=40)
             if _studio_project_allowed(project)
         ][:12],
-
     }
+
+
+def _write_chat_catalog(evidence=None) -> Path:
+    """Write the live profile/LoRA/recipe/studio catalogue for Kira."""
+    if evidence is None:
+        evidence = _renderer_evidence_sync()
+    with model_sources.renderer_context(evidence):
+        payload = _chat_catalog_payload(evidence)
     path = config.CHAT_DIR / "catalog.json"
     temp_path: Path | None = None
     try:
@@ -3377,18 +3429,20 @@ def _assistant_browser_state(ui: dict | None) -> dict:
 
 
 async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
-    await asyncio.to_thread(_write_chat_catalog)
+    evidence = await _renderer_evidence(_local_renderer_backend())
+    await asyncio.to_thread(_write_chat_catalog, evidence)
     stack_state = await stack_manager.all_status()
-    profiles = [
-        {
-            "id": profile["id"],
-            "name": profile.get("name"),
-            "kind": profile.get("kind"),
-            "available": profile.get("available"),
-            "missing_models": profile.get("missing_models") or [],
-        }
-        for profile in registry.public_list()
-    ]
+    with model_sources.renderer_context(evidence):
+        profiles = [
+            {
+                "id": profile["id"],
+                "name": profile.get("name"),
+                "kind": profile.get("kind"),
+                "available": profile.get("available"),
+                "missing_models": profile.get("missing_models") or [],
+            }
+            for profile in registry.public_list()
+        ]
     recent = []
     for job in (
         item
@@ -3419,6 +3473,7 @@ async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
         "models": await asyncio.to_thread(
             _chat_models_block,
             model_inventory.CHAT_UI_MAX_FILES,
+            evidence=evidence,
         ),
         "recent_jobs": recent,
         "counts": counts,
@@ -4984,6 +5039,46 @@ def _start_model_inventory_scan(
     )
 
 
+def _merge_full_inventory_folders(
+    base_folders: list[dict[str, Any]],
+    scan_folders: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_path: dict[str, dict[str, Any]] = {}
+    for folder in scan_folders:
+        if isinstance(folder, dict):
+            key = os.path.normpath(str(folder.get("path") or ""))
+            by_path[key] = folder
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for folder in base_folders:
+        if not isinstance(folder, dict):
+            merged.append(folder)
+            continue
+        key = os.path.normpath(str(folder.get("path") or ""))
+        scanned = by_path.get(key)
+        if scanned is None:
+            merged.append(dict(folder))
+        else:
+            combined = {**folder, **scanned}
+            sources = [
+                *(folder.get("sources") or []),
+                *(scanned.get("sources") or []),
+            ]
+            if sources:
+                combined["sources"] = list(dict.fromkeys(sources))
+            merged.append(combined)
+        seen.add(key)
+    for folder in scan_folders:
+        if not isinstance(folder, dict):
+            continue
+        key = os.path.normpath(str(folder.get("path") or ""))
+        if key in seen:
+            continue
+        merged.append(dict(folder))
+        seen.add(key)
+    return merged
+
+
 def _source_error_http(exc: model_sources.SourceError) -> HTTPException:
     return HTTPException(
         exc.status_code,
@@ -5191,7 +5286,7 @@ async def models_inventory(
     if rescan:
         model_inventory.invalidate_inventory_scans()
     latest = model_inventory.latest_inventory_scan()
-    if latest is None or latest.state in {"failed", "cancelled"}:
+    if latest is None or latest.state == "failed":
         _start_model_inventory_scan(
             profiles=profiles,
             sources_public=sources_public,
@@ -5240,9 +5335,13 @@ async def models_inventory(
         sources_public=sources_public,
     )
     base["files"] = page["files"]
-    if page["folders"]:
-        base["folders"] = page["folders"]
-    base["warnings"] = page["warnings"]
+    base["folders"] = _merge_full_inventory_folders(
+        base.get("folders") or [],
+        page["folders"],
+    )
+    base["warnings"] = model_inventory._dedupe_warnings(
+        [*(base.get("warnings") or []), *(page["warnings"] or [])]
+    )
     base["near_misses"] = page["near_misses"]
     base["sources"] = sources_public
     base["full_listing"] = True

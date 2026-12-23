@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import model_sources
+
 SCHEMA_VERSION = 1
 KNOWN_FOLDERS = (
     "checkpoints",
@@ -1081,6 +1083,7 @@ def empty_chat_models_snapshot(models_root: Path) -> dict[str, Any]:
 
 
 FULL_SCAN_PAGE_SIZE = 500
+MAX_RETAINED_SCANS = 2
 
 
 @dataclass
@@ -1131,7 +1134,11 @@ def _full_scan_entries(
     if safe_is_dir(root):
         try:
             with os.scandir(root) as iterator:
-                names = sorted(dirent.name for dirent in iterator if safe_is_dir(Path(dirent.path)))
+                names = sorted(
+                    dirent.name
+                    for dirent in iterator
+                    if dirent.name not in INTERNAL_DIRS and safe_is_dir(Path(dirent.path))
+                )
         except _STAT_ERRORS:
             names = []
             warnings.append(
@@ -1166,6 +1173,8 @@ def _full_scan_entries(
             category_value = categories.get(name)
             if not isinstance(name, str) or not isinstance(category_value, str):
                 continue
+            if Path(category_value).name in INTERNAL_DIRS:
+                continue
             entries.append(
                 {
                     "name": name,
@@ -1197,13 +1206,14 @@ def _scan_full_entry(
     """
     path = Path(entry["path"])
     metadata = _source_metadata(entry)
+    exists = safe_is_dir(path)
     folder = {
         "name": entry["name"],
         "path": str(path),
         "sources": [entry["source"]],
         "authority": "verified_local",
-        "exists": safe_is_dir(path),
-        "writable": False,
+        "exists": exists,
+        "writable": bool(exists and not entry.get("read_only") and safe_writable(path)),
         "file_count": 0,
         "truncated": False,
         **metadata,
@@ -1336,6 +1346,8 @@ def _scan_full_entry(
                             )
                         continue
                     if stat.S_ISDIR(target.st_mode):
+                        if dirent.name in INTERNAL_DIRS:
+                            continue
                         stack.append((file_path, relative_path))
                         continue
                     if not stat.S_ISREG(target.st_mode):
@@ -1454,12 +1466,29 @@ def _annotate_file_visibility(
         state = "effective"
         shadowed = False
         effective = True
-        for _resolved_dir, approved in ordered[:index]:
+        relative = str(item.get("relative_path") or "")
+        folder_prefix = category + "/"
+        relative_inside = (
+            relative[len(folder_prefix):]
+            if category and relative.startswith(folder_prefix)
+            else relative
+        )
+        for resolved_dir, approved in ordered[:index]:
             if approved is None:
-                state = "unresolved_shadow_risk"
-                effective = False
-                break
-            if file_lookup.get((os.path.normpath(approved), str(item.get("relative_path") or ""))):
+                if resolved_dir is None:
+                    state = "unresolved_shadow_risk"
+                    effective = False
+                    break
+                contains = model_sources.contains_model_file(
+                    Path(resolved_dir),
+                    relative_inside,
+                )
+                if contains is None or contains:
+                    state = "unresolved_shadow_risk"
+                    effective = False
+                    break
+                continue
+            if file_lookup.get((os.path.normpath(approved), relative)):
                 state = "shadowed"
                 shadowed = True
                 effective = False
@@ -1576,9 +1605,23 @@ def start_inventory_scan(
         started_at=_now_iso(),
     )
     with _SCANS_LOCK:
+        for existing in _SCANS.values():
+            if existing.state == "running":
+                existing.cancel_event.set()
+                existing.state = "cancelled"
+                existing.finished_at = _now_iso()
+                existing.files = []
+                existing.folders = []
+                existing.near_misses = []
+                existing.total_files = 0
         _SCANS[scan.id] = scan
         global _LATEST_SCAN_ID
         _LATEST_SCAN_ID = scan.id
+        while len(_SCANS) > MAX_RETAINED_SCANS:
+            oldest = next(iter(_SCANS))
+            if oldest == scan.id:
+                break
+            _SCANS.pop(oldest, None)
     thread = threading.Thread(
         target=_run_inventory_scan,
         kwargs={
@@ -1640,6 +1683,7 @@ def invalidate_inventory_scans(*, cancel_running: bool = True) -> None:
                     scan.near_misses = []
                     scan.total_files = 0
         _LATEST_SCAN_ID = None
+        _SCANS.clear()
 
 
 def page_inventory_scan(

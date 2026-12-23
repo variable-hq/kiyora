@@ -640,7 +640,7 @@ def _candidate(path_value: str | Path, authorized_roots: tuple[Path, ...]) -> Fo
 
         overlaps_read_only = model_sources.path_overlaps_read_only_source(path)
     except Exception:
-        overlaps_read_only = False
+        overlaps_read_only = True
     if overlaps_read_only:
         return FolderCandidate(
             path=str(path),

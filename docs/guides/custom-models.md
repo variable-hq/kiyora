@@ -22,10 +22,12 @@ sources.
   alias.
 - **Auto-detect existing models.** **Find existing models** asks the active local
   ComfyUI for its model folder paths (`/internal/folder_paths`) and checks a
-  small fixed list of common local install locations. Detected folders are shown
-  as candidates with category hints and are not recursively scanned until
-  approved. A fresh Kiyora instance with an empty primary models root uses the
-  same machine/runtime signals; it does not need another Kiyora's saved state.
+  small fixed list of common local install locations. Reported categories whose
+  folders do not exist, and non-model folders such as `custom_nodes` and
+  `datasets`, are ignored. Detected folders are shown as candidates with
+  category hints and are not recursively scanned until approved. A fresh Kiyora
+  instance with an empty primary models root uses the same machine/runtime
+  signals; it does not need another Kiyora's saved state.
 - **Manual fallback is always available.** **Add model folder manually** accepts
   a `~` or absolute path, for a models root with standard subfolders or a single
   category folder. Preview validates the path, category mapping and overlaps
@@ -36,11 +38,14 @@ sources.
 - **Renderer visibility and search order.** An extra source satisfies a profile
   only when the active local ComfyUI renderer for that job reports the source's
   category folder and the required file is the effective match in ComfyUI's
-  folder search order. Duplicate filenames are reported as shadowed, and an
-  earlier unapproved/unreadable folder is reported as unresolved shadow risk.
-  When ComfyUI is offline or does not expose folder paths, existing primary-root
-  checks keep working but extra sources do not count as available. Remote
-  renderers never trigger local filesystem detection.
+  folder search order. Duplicate filenames are reported as shadowed. An earlier
+  unapproved folder blocks resolution only when it contains the requested file
+  or cannot be checked; missing files in earlier folders are skipped, and
+  unapproved folders that contain the file or cannot be checked are reported as
+  unresolved shadow risk. When ComfyUI is offline or does not expose folder
+  paths, existing primary-root checks keep working but extra sources do not
+  count as available. Remote renderers never trigger local filesystem
+  detection.
 - **Complete inventory listing.** Approved sources and the models root are
   listed in full through bounded pages and a cancellable read-only scan; the
   legacy 2000-file single-shot cap applies only to bounded chat/context

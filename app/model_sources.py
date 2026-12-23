@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import time
 import uuid
@@ -48,6 +49,9 @@ ROOT_CATEGORIES = (
     "model_patches",
 )
 SLOW_MOUNT_PREFIXES = ("/mnt/c", "/mnt/d", "/mnt/e")
+NON_MODEL_CATEGORIES = frozenset(
+    {"custom_nodes", "datasets", "output", "temp", "input", "previews"}
+)
 FIXED_DETECT_PATHS = (
     Path.home() / "ComfyUI" / "models",
     Path.home() / "comfyui" / "models",
@@ -871,8 +875,14 @@ def _resolve_requirement(
             break
         approved = _approved_directory_for(resolved_dir, category, sources)
         if approved is None:
-            reason = "unresolved_shadow_risk"
-            break
+            contains = contains_model_file(resolved_dir, rel_path)
+            if contains is None:
+                reason = "unresolved_shadow_risk"
+                break
+            if contains:
+                reason = "unresolved_shadow_risk"
+                break
+            continue
         candidate = resolved_dir.joinpath(*rel_path.parts)
         resolved_candidate = _safe_resolve(candidate)
         if resolved_candidate is None:
@@ -883,7 +893,7 @@ def _resolve_requirement(
             break
         try:
             info = candidate.stat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         except _STAT_ERRORS:
             reason = "unreadable"
@@ -911,9 +921,26 @@ def _resolve_requirement(
 
 
 def _is_regular(mode: int) -> bool:
-    import stat
-
     return stat.S_ISREG(mode)
+
+
+def contains_model_file(directory: Path, relative: PurePosixPath | str) -> bool | None:
+    """Check one candidate path in a folder without enumerating the folder.
+
+    Returns True when a regular file exists at the relative path, False when it
+    does not, and None when the check itself failed or was unreadable.
+    """
+    rel = PurePosixPath(str(relative).replace("\\", "/"))
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
+        return None
+    candidate = Path(directory).joinpath(*rel.parts)
+    try:
+        info = candidate.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except _STAT_ERRORS:
+        return None
+    return _is_regular(info.st_mode)
 
 
 def resolve_requirements(
@@ -1102,7 +1129,21 @@ def detect_candidates(
 
     if evidence.state == "ok":
         for category, dirs in evidence.folders.items():
+            if str(category) in NON_MODEL_CATEGORIES:
+                continue
             for raw_dir in dirs:
+                if _is_slow_raw(raw_dir):
+                    add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
+                    continue
+                try:
+                    candidate_path = Path(str(raw_dir)).expanduser()
+                except (TypeError, ValueError):
+                    add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
+                    continue
+                if candidate_path.is_absolute():
+                    info = _safe_stat(candidate_path)
+                    if info is None or not stat.S_ISDIR(info.st_mode):
+                        continue
                 add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
 
     # Fixed candidate roots are a secondary signal and remain strictly bounded.
