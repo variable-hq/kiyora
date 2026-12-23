@@ -85,6 +85,12 @@ class FakeComfyClient:
         self.calls.append("comfy:interrupt")
         self.queue_running = []
 
+    async def interrupt_prompt(self, prompt_id: str) -> None:
+        self.calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+        self.queue_running = [
+            row for row in self.queue_running if row[1] != prompt_id
+        ]
+
     async def remove_from_queue(
         self,
         prompt_ids: list[str],
@@ -1145,56 +1151,61 @@ async def test_finished_or_unknown_prompt_is_not_interrupted():
 
 
 @pytest.mark.asyncio
-async def test_running_owned_prompt_is_not_globally_interrupted():
+async def test_running_owned_prompt_is_interrupted_without_a_global_interrupt():
     client = FakeComfyClient([])
-    client.queue_running = [[1, "owned", {}, {}, []]]
+    client.queue_running = [
+        [1, "owned", {}, {}, []],
+        [2, "other", {}, {}, []],
+    ]
     worker = JobManager(None, None)  # type: ignore[arg-type]
 
     result = await worker._cancel_owned_prompt(
-        client, "owned", timeout_s=0.01
+        client, "owned", timeout_s=0.2
     )
 
-    assert result["confirmed"] is False
-    assert result["running_interrupted"] is False
-    assert client.calls == []
-    assert "no prompt-scoped" in result["reason"]
+    assert result["confirmed"] is True
+    assert result["running_interrupted"] is True
+    assert client.calls == ["comfy:interrupt-prompt:owned"]
+    assert [row[1] for row in client.queue_running] == ["other"]
 
 
 @pytest.mark.asyncio
-async def test_pending_prompt_that_becomes_running_is_not_globally_interrupted():
+async def test_pending_prompt_that_becomes_running_is_interrupted():
     client = FakeComfyClient([])
-    client.queue_pending = [[1, "owned", {}, {}, []]]
-    states = 0
+    removed = False
+    interrupted = False
 
     async def moving_queue(*, checked=False):
-        nonlocal states
-        states += 1
-        if states == 1:
-            return {
-                "queue_pending": [[1, "owned", {}, {}, []]],
-                "queue_running": [],
-            }
         return {
-            "queue_pending": [],
-            "queue_running": [[1, "owned", {}, {}, []]],
+            "queue_pending": [] if removed else [[1, "owned", {}, {}, []]],
+            "queue_running": (
+                [] if interrupted or not removed else [[1, "owned", {}, {}, []]]
+            ),
         }
 
     async def remove(prompt_ids, *, checked=False):
+        nonlocal removed
         client.calls.append("comfy:remove")
+        removed = True
 
-    monkeypatch_queue = moving_queue
-    client.queue = monkeypatch_queue
+    async def interrupt_prompt(prompt_id):
+        nonlocal interrupted
+        client.calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+        interrupted = True
+
+    client.queue = moving_queue
     client.remove_from_queue = remove
+    client.interrupt_prompt = interrupt_prompt
     worker = JobManager(None, None)  # type: ignore[arg-type]
 
     result = await worker._cancel_owned_prompt(
-        client, "owned", timeout_s=0.01
+        client, "owned", timeout_s=0.2
     )
 
     assert result["pending_removed"] is True
-    assert result["confirmed"] is False
-    assert client.calls == ["comfy:remove"]
-    assert "moved to running" in result["reason"]
+    assert result["running_interrupted"] is True
+    assert result["confirmed"] is True
+    assert client.calls == ["comfy:remove", "comfy:interrupt-prompt:owned"]
 
 
 @pytest.mark.parametrize(
@@ -2081,7 +2092,7 @@ def test_comfy_client_surfaces_unload_failure():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["queue", "remove"])
+@pytest.mark.parametrize("method", ["queue", "remove", "interrupt"])
 async def test_comfy_client_checked_cancel_rejects_http_failure(method):
     from app.comfy import ComfyClient, ComfyError
 
@@ -2095,13 +2106,43 @@ async def test_comfy_client_checked_cancel_rejects_http_failure(method):
         transport=httpx.MockTransport(handler),
     )
     try:
-        with pytest.raises(ComfyError, match="failed"):
+        match = "interrupt" if method == "interrupt" else "failed"
+        with pytest.raises(ComfyError, match=match):
             if method == "queue":
                 await client.queue(checked=True)
-            else:
+            elif method == "remove":
                 await client.remove_from_queue(["prompt"], checked=True)
+            else:
+                await client.interrupt_prompt("prompt")
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_comfy_client_interrupt_prompt_targets_one_prompt():
+    from app.comfy import ComfyClient
+
+    seen: dict[str, object] = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200)
+
+    client = ComfyClient(base_url="https://gpu.example")
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(
+        base_url="https://gpu.example",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        await client.interrupt_prompt("prompt-1")
+    finally:
+        await client.close()
+    assert seen == {
+        "path": "/interrupt",
+        "body": {"prompt_id": "prompt-1"},
+    }
 
 
 @pytest.mark.asyncio

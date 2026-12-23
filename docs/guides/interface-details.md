@@ -46,8 +46,9 @@ Live progress, the output, and actions. The header keeps **Download**,
 result arrows; **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),
 compare and **Stop** (running) or **Remove from queue** (queued) sit centered
-under the media. A selected recipe's name appears beside the Result heading and
-in Details. Finished jobs get a folded **Revise** section.
+under the media. **Stop** interrupts the running ComfyUI prompt so the render
+ends, then confirms cleanup. A selected recipe's name appears beside the Result
+heading and in Details. Finished jobs get a folded **Revise** section.
 
 While a job runs, a live **GPU / VRAM / RAM** line sits under the progress bar.
 After the sampler finishes, the bar switches to **decoding / finalizing** and

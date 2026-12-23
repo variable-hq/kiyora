@@ -192,6 +192,21 @@ class ComfyClient:
     async def interrupt(self) -> None:
         await self._client.post("/interrupt")
 
+    async def interrupt_prompt(self, prompt_id: str) -> None:
+        """Ask ComfyUI to interrupt one specific running prompt."""
+        prompt_id = str(prompt_id or "").strip()
+        if not prompt_id:
+            raise ComfyError("A prompt id is required to interrupt a prompt")
+        response = await self._client.post(
+            "/interrupt", json={"prompt_id": prompt_id}
+        )
+        if not response.is_success:
+            raise ComfyError(
+                "ComfyUI did not accept the prompt interrupt",
+                status_code=response.status_code,
+                detail=response.text[:500],
+            )
+
     async def free_models(
         self,
         *,

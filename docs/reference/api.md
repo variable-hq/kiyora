@@ -29,7 +29,7 @@ set, send it as `X-API-Token`.
 | GET | `/api/jobs` | list (`limit`, `offset`, `status`) |
 | GET | `/api/jobs/{id}` | one job |
 | GET | `/api/jobs/{id}/events` | SSE live progress |
-| POST | `/api/jobs/{id}/cancel` | stop a running job (queued jobs are marked cancelled) |
+| POST | `/api/jobs/{id}/cancel` | stop a running job (interrupts its ComfyUI prompt; queued jobs are marked cancelled) |
 | POST | `/api/jobs/{id}/retry` | re-queue; optional `{"revision":"…"}` adds a direction |
 | DELETE | `/api/jobs/{id}` | delete a queued/finished job; outputs too unless `?keep_files=true` |
 | GET | `/api/jobs/{id}/error` | error artifact |
