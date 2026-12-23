@@ -129,11 +129,12 @@ variables below; a repository `.env` is not loaded implicitly.
 
 The UI stores the selected engine, adopted path and optional backend in SQLite
 settings (`engine`, `engine_path_<engine>`, `engine_backend_<engine>`). A
-confirmed `/api/engines/probe` also records verification metadata (path, version,
-SHA-256, contract and backend). Configuration env/TOML previews the same engine
-names (`comfyui`, `stable_diffusion_cpp`). Requirements, selection policy,
-discovery and probe security are in
-[local-engines.md](../reference/local-engines.md).
+confirmed `/api/engines/probe` also records verification metadata (path, binary,
+version, SHA-256, contract and backend); changing the stored path or backend
+clears it, and an adopted binary launches only when that exact path and hash pass
+the probe. Configuration env/TOML previews the same engine names (`comfyui`,
+`stable_diffusion_cpp`). Requirements, selection policy, discovery and probe
+security are in [local-engines.md](../reference/local-engines.md).
 
 ### ComfyUI and models
 

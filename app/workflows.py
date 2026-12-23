@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import random
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -35,6 +36,69 @@ def engine_context(engine_id: str | None):
 
 def current_engine() -> str:
     return _ENGINE_CONTEXT.get()
+
+
+def sidecar_qualification(sidecar: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Live-qualification state for an engine sidecar profile.
+
+    Pinned-build profiles stay experimental until a recorded live run on the
+    pinned release exists; an explicit ``qualification.status == "qualified"``
+    with ``live: true`` is required to clear the experimental marker.
+    """
+    if not isinstance(sidecar, Mapping) or not sidecar:
+        return {"status": "qualified", "experimental": False, "live": True, "note": None}
+    raw = sidecar.get("qualification")
+    data = raw if isinstance(raw, Mapping) else {}
+    live = bool(data.get("live"))
+    status = str(data.get("status") or "experimental").strip().lower()
+    if status == "qualified" and live:
+        experimental = False
+    else:
+        experimental = True
+        if status == "qualified":
+            status = "experimental"
+    return {
+        "status": status,
+        "experimental": experimental,
+        "live": live,
+        "note": str(data.get("note") or "").strip() or None,
+    }
+
+
+def sidecar_model_options(sidecar: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Alternative model bundles that can each satisfy a sidecar profile."""
+    if not isinstance(sidecar, Mapping) or not sidecar:
+        return []
+    raw_options = sidecar.get("model_options")
+    options: list[dict[str, Any]] = []
+    if isinstance(raw_options, list):
+        for index, item in enumerate(raw_options):
+            if not isinstance(item, Mapping):
+                continue
+            requirements = item.get("requires_models")
+            if not isinstance(requirements, list):
+                requirements = sidecar.get("requires_models")
+            if not isinstance(requirements, list):
+                requirements = []
+            option = {
+                "id": str(item.get("id") or f"option-{index}"),
+                "requires_models": [str(value) for value in requirements],
+            }
+            for key in ("model", "recipe", "models", "defaults", "lora", "notes"):
+                if key in item:
+                    option[key] = item[key]
+            options.append(option)
+    if options:
+        return options
+    requirements = sidecar.get("requires_models")
+    return [
+        {
+            "id": "default",
+            "requires_models": (
+                [str(item) for item in requirements] if isinstance(requirements, list) else []
+            ),
+        }
+    ]
 
 
 def _category(manifest: dict[str, Any], utility: str | None, kind: str) -> str:
@@ -102,12 +166,67 @@ class Profile:
         engine = str(engine_id or current_engine()).strip().lower()
         return engine in self.supported_engines()
 
+    def model_options_for_engine(
+        self,
+        engine_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        engine = str(engine_id or current_engine()).strip().lower()
+        if engine == "stable_diffusion_cpp" and self.sdcpp:
+            return sidecar_model_options(self.sdcpp)
+        if engine == "stable_diffusion_cpp":
+            return []
+        return [
+            {
+                "id": "default",
+                "requires_models": [str(item) for item in self.requires_models],
+            }
+        ]
+
+    def selected_model_option(
+        self,
+        engine_id: str | None = None,
+        *,
+        evidence=None,
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        options = self.model_options_for_engine(engine_id)
+        if not options:
+            return None, []
+        best: tuple[dict[str, Any], list[str]] | None = None
+        for option in options:
+            requirements = [str(item) for item in option.get("requires_models") or []]
+            resolutions = model_sources.resolve_requirements(
+                requirements,
+                evidence=evidence,
+            )
+            missing = [
+                requirement
+                for requirement in requirements
+                if not resolutions[str(requirement)].resolved
+            ]
+            if not missing:
+                return option, []
+            if best is None or len(missing) < len(best[1]):
+                best = (option, missing)
+        return best if best is not None else (None, [])
+
+    def qualification_for_engine(
+        self,
+        engine_id: str | None = None,
+    ) -> dict[str, Any]:
+        engine = str(engine_id or current_engine()).strip().lower()
+        if engine == "stable_diffusion_cpp" and self.sdcpp:
+            return sidecar_qualification(self.sdcpp)
+        return sidecar_qualification(None)
+
     def requirements_for_engine(self, engine_id: str | None = None) -> list[str]:
         engine = str(engine_id or current_engine()).strip().lower()
         if engine == "stable_diffusion_cpp" and self.sdcpp:
             sidecar_requirements = self.sdcpp.get("requires_models")
             if isinstance(sidecar_requirements, list):
                 return [str(item) for item in sidecar_requirements]
+            options = sidecar_model_options(self.sdcpp)
+            if options:
+                return [str(item) for item in options[0].get("requires_models") or []]
         return list(self.requires_models)
 
     def missing_models(
@@ -119,13 +238,10 @@ class Profile:
         engine = str(engine_id or current_engine()).strip().lower()
         if not self.supports_engine(engine):
             return []
-        requirements = self.requirements_for_engine(engine)
-        if not requirements:
+        if engine == "stable_diffusion_cpp" and self.utility == "remove_bg":
             return []
-        return model_sources.missing_for_requirements(
-            requirements,
-            evidence=evidence,
-        )
+        _option, missing = self.selected_model_option(engine, evidence=evidence)
+        return missing
 
     def available(self, engine_id: str | None = None) -> bool:
         engine = str(engine_id or current_engine()).strip().lower()
@@ -163,15 +279,26 @@ class Profile:
         availability: dict[str, Any] = {}
         for candidate in engines:
             with engine_context(candidate):
+                selected_option, missing = self.selected_model_option(candidate)
                 availability[candidate] = {
                     "supported": True,
                     "available": self.available(),
-                    "missing_models": self.missing_models(),
+                    "missing_models": missing,
                     "requires_models": self.requirements_for_engine(candidate),
+                    "selected_option": (selected_option.get("id") if selected_option else None),
+                    "model_options": [
+                        {
+                            "id": option.get("id"),
+                            "requires_models": list(option.get("requires_models") or []),
+                        }
+                        for option in self.model_options_for_engine(candidate)
+                    ],
+                    **self.qualification_for_engine(candidate),
                 }
         with engine_context(engine):
             active_available = self.available()
             active_missing = self.missing_models()
+        qualification = self.qualification_for_engine(engine)
         return {
             "id": self.id,
             "name": self.name,
@@ -192,6 +319,8 @@ class Profile:
             and self.utility != "remove_bg",
             "engine": engine,
             "engine_availability": availability,
+            "experimental": qualification.get("experimental", False),
+            "qualification": qualification,
             "notes": self.notes,
             "utility": self.utility,
             "prompt_optional": self.prompt_optional,

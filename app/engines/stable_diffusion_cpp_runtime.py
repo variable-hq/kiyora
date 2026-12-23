@@ -699,6 +699,98 @@ def installed_runtime(base: str | Path | None = None) -> dict[str, Any] | None:
     }
 
 
+def clear_probe_settings(engine_id: str = "stable_diffusion_cpp") -> dict[str, str]:
+    """Settings keys that invalidate a recorded manual engine probe."""
+    return {
+        f"engine_probe_verified_{engine_id}": "",
+        "engine_probe_path": "",
+        "engine_probe_binary": "",
+        f"engine_probe_version_{engine_id}": "",
+        f"engine_probe_sha256_{engine_id}": "",
+        f"engine_probe_contract_{engine_id}": "",
+        f"engine_probe_backend_{engine_id}": "",
+    }
+
+
+def _same_target_path(left: str | Path, right: str | Path) -> bool:
+    left_text = str(left or "").strip()
+    right_text = str(right or "").strip()
+    if not left_text or not right_text:
+        return False
+    try:
+        if (
+            Path(left_text).expanduser().resolve()
+            == Path(right_text).expanduser().resolve()
+        ):
+            return True
+    except OSError:
+        pass
+    return os.path.normpath(
+        os.path.abspath(os.path.expanduser(left_text))
+    ) == os.path.normpath(os.path.abspath(os.path.expanduser(right_text)))
+
+
+def probe_covers_path(
+    raw_path: str | Path,
+    settings: Mapping[str, str] | None = None,
+    *,
+    engine_id: str = "stable_diffusion_cpp",
+) -> bool:
+    stored = settings or {}
+    if str(stored.get(f"engine_probe_verified_{engine_id}") or "").strip() != "1":
+        return False
+    probe_path = str(stored.get("engine_probe_path") or "").strip()
+    probe_binary = str(stored.get("engine_probe_binary") or "").strip()
+    return bool(
+        (probe_path and _same_target_path(raw_path, probe_path))
+        or (probe_binary and _same_target_path(raw_path, probe_binary))
+    )
+
+
+def _probe_verified(
+    adopted: Mapping[str, Any],
+    stored: Mapping[str, str],
+    *,
+    engine_id: str = "stable_diffusion_cpp",
+) -> bool:
+    if str(stored.get(f"engine_probe_verified_{engine_id}") or "").strip() != "1":
+        return False
+    probe_path = str(stored.get("engine_probe_path") or "").strip()
+    probe_binary = str(stored.get("engine_probe_binary") or "").strip()
+    binary = str(adopted.get("binary") or "")
+    resolved_path = str(adopted.get("path") or "")
+    path_matches = (
+        probe_binary and _same_target_path(probe_binary, binary)
+    ) or (
+        probe_path
+        and (
+            _same_target_path(probe_path, resolved_path)
+            or _same_target_path(probe_path, binary)
+        )
+    )
+    if not path_matches:
+        return False
+    expected_sha = str(
+        stored.get(f"engine_probe_sha256_{engine_id}") or ""
+    ).strip().lower()
+    if expected_sha:
+        try:
+            if sha256_file(Path(binary)) != expected_sha:
+                return False
+        except OSError:
+            return False
+    expected_backend = str(
+        stored.get(f"engine_probe_backend_{engine_id}") or ""
+    ).strip().lower()
+    selected_backend = str(adopted.get("backend") or "").strip().lower()
+    if expected_backend and selected_backend and selected_backend != expected_backend:
+        return False
+    contract = str(
+        stored.get(f"engine_probe_contract_{engine_id}") or ""
+    ).strip()
+    return not (contract and contract != API_CONTRACT)
+
+
 def status(
     hardware_facts: Mapping[str, Any] | None = None,
     *,
@@ -725,15 +817,7 @@ def status(
                 slow_mount_confirmed=True,
             ).public()
             adopted["backend"] = backend_hint
-            probe_verified = (
-                str(
-                    stored.get("engine_probe_verified_stable_diffusion_cpp")
-                    or ""
-                ).strip()
-                == "1"
-                and str(stored.get("engine_probe_path") or "").strip()
-                == str(adopted_raw).strip()
-            )
+            probe_verified = _probe_verified(adopted, stored)
             adopted["contract_verified"] = probe_verified
             adopted["verified"] = probe_verified
         except RuntimeError_ as exc:
@@ -750,6 +834,13 @@ def status(
         ownership = "managed"
         selected_binary = str(managed["binary"])
         selected_backend = managed["asset"].backend
+    selected_verified = (
+        bool(adopted.get("verified"))
+        if ownership == "adopted"
+        else bool(managed and managed["verified"])
+        if ownership == "managed"
+        else False
+    )
     reasons: list[dict[str, Any]] = []
     if not selection.get("ok"):
         reasons.append({
@@ -783,10 +874,7 @@ def status(
         "binary": selected_binary,
         "backend": selected_backend,
         "version": None,
-        "verified": bool(
-            (managed and managed["verified"])
-            or (adopted is not None and adopted.get("verified") is True)
-        ),
+        "verified": selected_verified,
         "capabilities": {
             "img_gen": True,
             "vid_gen": True,
@@ -827,8 +915,11 @@ def run_plan(
         settings=settings,
     )
     asset_info = current.get("asset")
-    if current["ownership"] == "adopted":
+    if current["ownership"] == "adopted" and current.get("verified"):
         state, action = "ready", "reuse_adopted"
+        install_bytes = 0
+    elif current["ownership"] == "adopted":
+        state, action = "blocked", "none"
         install_bytes = 0
     elif current["ownership"] == "managed" and current["managed"]["verified"]:
         state, action = "ready", "reuse_managed"
@@ -843,10 +934,11 @@ def run_plan(
     if current["ownership"] == "adopted" and not current.get("verified"):
         reasons.append({
             "code": "adopted_contract_unverified",
-            "blocking": False,
+            "blocking": True,
             "message": (
-                "The adopted stable-diffusion.cpp binary has no recorded "
-                "version, hash or contract probe result; run Check before relying on it."
+                "The adopted stable-diffusion.cpp binary has not passed a "
+                "confirmed probe for this exact path and hash; use Check in "
+                "Settings → Models before relying on it."
             ),
         })
     if current["ownership"] == "managed" and not current["managed"]["verified"]:
@@ -1003,6 +1095,7 @@ __all__ = [
     "RuntimeError_",
     "asset_for_host",
     "asset_with_id",
+    "clear_probe_settings",
     "download_asset",
     "ensure_api_key",
     "extract_archive",
@@ -1014,6 +1107,7 @@ __all__ = [
     "launch_command",
     "model_root_preflight",
     "parse_endpoint",
+    "probe_covers_path",
     "resolve_adopted_path",
     "run_plan",
     "runtime_root",

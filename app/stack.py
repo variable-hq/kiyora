@@ -502,17 +502,15 @@ class StackManager:
     def _sdcpp_launch_service(self, service: Service) -> Service | None:
         settings = db.all_settings()
         runtime_status = sdcpp_runtime.status(settings=settings)
+        ownership = str(runtime_status.get("ownership") or "none")
+        if ownership == "adopted" and runtime_status.get("verified") is not True:
+            raise StackError(
+                "The adopted stable-diffusion.cpp binary has not passed a "
+                "confirmed probe for this exact path and hash. Use Check in "
+                "Settings → Models before starting it."
+            )
         binary: Path | None = None
-        if (
-            (
-                runtime_status.get("ownership") == "managed"
-                and runtime_status.get("managed", {}).get("verified")
-            )
-            or (
-                runtime_status.get("ownership") == "adopted"
-                and runtime_status.get("binary")
-            )
-        ):
+        if runtime_status.get("verified") is True and runtime_status.get("binary"):
             binary = Path(str(runtime_status["binary"]))
         if binary is None or not binary.is_file():
             return None

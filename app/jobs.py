@@ -40,6 +40,7 @@ from .engines.base import (
 )
 from .engines.stable_diffusion_cpp import (
     StableDiffusionCppAdapter,
+    confirm_cancellation,
     data_url_for_file,
     decode_media_result,
     request_for_job,
@@ -83,6 +84,7 @@ class RuntimeRecovery:
     runtime: JobRuntimeState
     attempts: int = 0
     last_result: dict[str, Any] = field(default_factory=dict)
+    engine: str = engine_setup.COMFYUI
 
 
 class OutputCleanupError(RuntimeError):
@@ -96,11 +98,14 @@ class JobManager:
         backends: BackendRegistry,
         loras: Any = None,
         assistant_provider: Any = None,
+        *,
+        stack_manager: Any = None,
     ) -> None:
         self.registry = registry
         self.backends = backends
         self.loras = loras
         self.assistant_provider = assistant_provider
+        self.stack_manager = stack_manager
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
@@ -884,11 +889,27 @@ class JobManager:
             )
             delay = 0.05 if recovery.attempts <= 6 else 0.5
             await asyncio.sleep(delay)
-            result = await self._cancel_owned_prompt(
-                client,
-                recovery.prompt_id,
-                timeout_s=0.5,
-            )
+            if recovery.engine == engine_setup.STABLE_DIFFUSION_CPP:
+                if recovery.prompt_id:
+                    result = await self._cancel_sdcpp_job(
+                        recovery.prompt_id,
+                        client=client,
+                        timeout=0.5,
+                    )
+                else:
+                    result = {
+                        "confirmed": True,
+                        "pending_removed": False,
+                        "running_interrupted": False,
+                        "verified": True,
+                        "reason": "No job was submitted.",
+                    }
+            else:
+                result = await self._cancel_owned_prompt(
+                    client,
+                    recovery.prompt_id,
+                    timeout_s=0.5,
+                )
             recovery.last_result = result
             self._record_runtime_recovery(
                 job_id,
@@ -1182,6 +1203,37 @@ class JobManager:
             )
         return "ComfyOutOfMemory", message
 
+    async def _stop_sdcpp_before_comfy(
+        self,
+        job_id: str,
+        runtime: JobRuntimeState,
+    ) -> None:
+        if self.stack_manager is None:
+            return
+        self._set_runtime(job_id, phase="stopping_sdcpp")
+        try:
+            outcome = await self.stack_manager.stop("stable_diffusion_cpp")
+            runtime.metrics["sdcpp_stop"] = {
+                "managed_stopped": bool(outcome.get("managed_stopped")),
+                "state": outcome.get("state"),
+            }
+            event(
+                "sdcpp_stopped_before_comfy",
+                job_id=job_id,
+                managed_stopped=bool(outcome.get("managed_stopped")),
+                state=outcome.get("state"),
+            )
+        except Exception as exc:
+            runtime.metrics["sdcpp_stop"] = {
+                "managed_stopped": False,
+                "error": str(exc)[:300],
+            }
+            log.warning(
+                "sdcpp_stop_before_comfy_failed job=%s error=%s",
+                job_id,
+                exc,
+            )
+
     async def _prepare_runtime(
         self,
         job_id: str,
@@ -1196,6 +1248,7 @@ class JobManager:
         if not acquired:
             return
         runtime.local_gpu_lease = True
+        await self._stop_sdcpp_before_comfy(job_id, runtime)
         self._set_runtime(job_id, phase="unloading_assistant")
         provider = self.assistant_provider
         capabilities = getattr(provider, "capabilities", None)
@@ -1243,6 +1296,7 @@ class JobManager:
                     outcome_data["outcome"],
                     outcome_data["warning"],
                 )
+        self._last_local_engine = engine_setup.COMFYUI
 
     async def _acquire_local_job(self, job_id: str) -> bool:
         async with self._runtime_condition:
@@ -1323,34 +1377,42 @@ class JobManager:
         await asyncio.to_thread(postprocess.remove_background, source, destination)
         return [str(destination.relative_to(config.OUTPUT_DIR))]
 
-    async def _cancel_sdcpp_job(self, engine_job_id: str) -> dict[str, Any]:
-        client = StableDiffusionCppAdapter().client()
+    async def _cancel_sdcpp_job(
+        self,
+        engine_job_id: str,
+        *,
+        client: Any = None,
+        timeout: float = 5.0,
+    ) -> dict[str, Any]:
+        owned_client = client is None
+        if client is None:
+            client = StableDiffusionCppAdapter().client()
         try:
-            await client.cancel(engine_job_id, timeout=3.0)
+            result = await confirm_cancellation(
+                client,
+                engine_job_id,
+                timeout=timeout,
+                poll_interval=0.2,
+            )
         except Exception as exc:
             log.warning(
                 "sdcpp_cancel_failed job=%s error=%s",
                 engine_job_id,
                 exc,
             )
-            return {
+            result = {
                 "confirmed": False,
                 "pending_removed": False,
                 "running_interrupted": False,
                 "verified": False,
                 "reason": str(exc)[:500],
-                "recovering": False,
-                "attempts": 0,
             }
         finally:
-            with contextlib.suppress(Exception):
-                await client.close()
+            if owned_client:
+                with contextlib.suppress(Exception):
+                    await client.close()
         return {
-            "confirmed": True,
-            "pending_removed": True,
-            "running_interrupted": True,
-            "verified": True,
-            "reason": "Cancellation accepted by stable-diffusion.cpp.",
+            **result,
             "recovering": False,
             "attempts": 0,
         }
@@ -1370,27 +1432,26 @@ class JobManager:
         if not acquired:
             return
         runtime.local_gpu_lease = True
-        # Switching local engines frees the previous engine's resident weights
-        # best-effort before the new engine runs.
-        if self._last_local_engine == engine_setup.COMFYUI:
-            self._set_runtime(job_id, phase="freeing_comfy")
-            try:
-                local_backends = [
-                    item for item in self.backends.backends.values()
-                    if item.is_local and item.enabled
-                ]
-                if local_backends:
-                    outcome = await local_backends[0].client().free_models(
-                        deadline_s=1.5,
-                        cancelled=lambda: self._job_cancelled(job_id),
-                    )
-                    runtime.metrics["comfy_unload"] = asdict(outcome)
-            except Exception as exc:
-                log.warning(
-                    "comfy_unload_before_sdcpp_failed job=%s error=%s",
-                    job_id,
-                    exc,
+        # Switching local engines frees ComfyUI's resident weights best-effort
+        # before the new engine runs.
+        self._set_runtime(job_id, phase="freeing_comfy")
+        try:
+            local_backends = [
+                item for item in self.backends.backends.values()
+                if item.is_local and item.enabled
+            ]
+            if local_backends:
+                outcome = await local_backends[0].client().free_models(
+                    deadline_s=1.5,
+                    cancelled=lambda: self._job_cancelled(job_id),
                 )
+                runtime.metrics["comfy_unload"] = asdict(outcome)
+        except Exception as exc:
+            log.warning(
+                "comfy_unload_before_sdcpp_failed job=%s error=%s",
+                job_id,
+                exc,
+            )
         self._set_runtime(job_id, phase="unloading_assistant")
         provider = self.assistant_provider
         capabilities = getattr(provider, "capabilities", None)
@@ -1412,6 +1473,7 @@ class JobManager:
                 job_id=job_id,
                 provider=getattr(provider, "provider_id", "unknown"),
             )
+        self._last_local_engine = engine_setup.STABLE_DIFFUSION_CPP
 
     async def _write_sdcpp_outputs(
         self,
@@ -1556,7 +1618,13 @@ class JobManager:
                 if self._job_cancelled(job_id):
                     return
                 capabilities = await adapter.client().capabilities(timeout=3.0)
-                kind, payload = request_for_job(profile, job, input_urls)
+                with model_sources.renderer_context(evidence):
+                    kind, payload = request_for_job(
+                        profile,
+                        job,
+                        input_urls,
+                        capabilities=capabilities,
+                    )
                 supported_modes = capabilities.get("supported_modes") or []
                 if supported_modes and kind not in supported_modes:
                     raise EngineContractError(
@@ -1767,16 +1835,55 @@ class JobManager:
                 self._clear_preview_reference(job_id)
             else:
                 cleanup_error = None
-            await self._wait_cancel_operation(job_id)
-            recovery_error = await self._recover_runtime(job_id, runtime)
-            if runtime.local_gpu_lease:
-                await self._release_local_job(job_id)
+            cancellation = await self._wait_cancel_operation(job_id)
+            prompt_id = str((current or {}).get("comfy_prompt_id") or "").strip()
+            if (
+                current is not None
+                and current.get("status") == "cancelled"
+                and prompt_id
+                and cancellation is None
+            ):
+                cancellation = await self._cancel_sdcpp_job(
+                    prompt_id,
+                    client=adapter.client(),
+                )
+            cancellation_unresolved = (
+                current is not None
+                and current.get("status") == "cancelled"
+                and cancellation is not None
+                and not cancellation.get("confirmed")
+            )
+            if (
+                current is not None
+                and current.get("status") in {"cancelled", "failed"}
+                and cancellation is not None
+                and not cancellation.get("confirmed")
+                and prompt_id
+            ):
+                self._runtime_recoveries[job_id] = RuntimeRecovery(
+                    job_id=job_id,
+                    client=adapter.client(),
+                    prompt_id=prompt_id,
+                    runtime=runtime,
+                    last_result=cancellation,
+                    engine=engine_setup.STABLE_DIFFUSION_CPP,
+                )
+                cancellation_unresolved = True
+            recovery_error = None
+            if cancellation_unresolved:
+                self._start_runtime_recovery(job_id)
+            else:
+                recovery_error = await self._recover_runtime(job_id, runtime)
+                if runtime.local_gpu_lease:
+                    await self._release_local_job(job_id)
             current = db.get_job(job_id)
             if current is not None and (
-                runtime.metrics or recovery_error or cleanup_error
+                runtime.metrics or recovery_error or cleanup_error or cancellation is not None
             ):
                 current_metrics = dict(current.get("metrics") or {})
                 current_metrics.update(runtime.metrics)
+                if cancellation is not None:
+                    current_metrics.update(self._cancellation_metrics(cancellation))
                 if recovery_error:
                     current_metrics["runtime_recovery_error"] = recovery_error
                 if cleanup_error:

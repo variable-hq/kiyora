@@ -89,6 +89,15 @@ Windows mounts require separate confirmation. A manual path is accepted only for
 one of the two supported engines; model folders from other tools go through
 read-only model sources, not a hidden frontend adapter.
 
+Probe verification is bound to the selected binary: Kiyora records the resolved
+path and binary path, SHA-256, contract and backend. An adopted binary launches
+or enters setup only when that exact path/hash passed the confirmed probe.
+Saving or changing `engine_path` or `engine_backend`, or a probe failure for the
+stored path, clears the old verification; the UI hides **Use checked path** after
+a failed probe. Setup preview/confirm and setup repair reject an unverified
+adopted path with `ENGINE_PROBE_REQUIRED`, and the Services start path refuses to
+launch it.
+
 ## Managed runtime
 
 A Kiyora-managed stable-diffusion.cpp runtime is installed under
@@ -129,9 +138,33 @@ Shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`, `flux3_klein`,
 and Paid profiles stay ComfyUI-only.
 
 `GET /api/profiles` reports `engines`, `engine`, `supported`,
-`requires_comfyui` and per-engine availability/missing files. A profile is still
-one picker entry; engine support is explicit and never inferred from a ComfyUI
-graph.
+`requires_comfyui`, `experimental`, `qualification` and per-engine
+availability/missing files. A profile is still one picker entry; engine support
+is explicit and never inferred from a ComfyUI graph.
+
+All eight shipped stable-diffusion.cpp sidecars are marked `experimental`
+(`qualification: {status: "experimental", live: false}`) because no live run on
+the pinned build has been recorded. The API exposes the fields, the picker labels
+the profile **experimental**, and selecting it shows a warning that it is not yet
+live-qualified; a sidecar must record `qualification: {status: "qualified",
+live: true}` to clear the marker. `sdxl_fast` offers two model options: the
+default SDXL base plus required Lightning LoRA, and the quantized
+`sdxl-lightning-gguf` option that maps to
+`checkpoints/sdxl_lightning_4step.q4_0.gguf` with no Lightning LoRA. The
+`starter-image-sdxl-4step-sdcpp` catalog variant installs only that GGUF file and
+makes `sdxl_fast` available on stable-diffusion.cpp.
+
+Native requests resolve LoRA IDs against the server's `/sdcpp/v1/capabilities`
+`loras` list, matching primary-root relative paths and `@<root-id>/...` IDs from
+extra roots. Required sidecar LoRAs stay in place and user-selected LoRAs are
+appended; an unknown LoRA fails with `lora_unavailable`.
+
+Samplers and schedulers match the ComfyUI graphs where upstream supports them:
+`sdxl_fast`/`sdxl_edit` use `euler`/`sgm_uniform`, `sdxl_photo` uses
+`dpm++2m_sde`/`karras`, `flux3_klein` uses `er_sde`/`simple`, and `flux3_edit`
+uses `euler`/`simple`. Wan and VACE use `euler`/`simple` intentionally because
+upstream has no `uni_pc`; Wan profiles keep the ComfyUI 24 fps (25 frames) and
+VACE keeps 16 fps (33 frames).
 
 Model files reuse the existing read-only sources:
 
@@ -170,7 +203,14 @@ detected hardware, discovery, runtime status and service state.
 `/api/settings` accepts `engine`, `engine_path` and `engine_backend`.
 `/api/health` and `/api/stack` include engine-aware readiness and a
 `stable_diffusion_cpp` service. Before a stable-diffusion.cpp job starts,
-ComfyUI's resident weights are freed best-effort.
+ComfyUI's resident weights are freed best-effort; before a local ComfyUI job
+starts, Kiyora stops an owned stable-diffusion.cpp service so both engines do not
+hold memory at once. On restart, interrupted jobs are routed by engine and a
+running native stable-diffusion.cpp job is cancelled through `/sdcpp/v1`.
+Cancellation is confirmed only from a terminal job status, with brief status
+poll failures retried; if cancellation remains unconfirmed, the local GPU lease
+stays held by runtime recovery until the job becomes terminal or the service
+stops.
 
 Settings: `KIYORA_ENGINE` / `[engine].id` (`auto`, `comfyui`,
 `stable_diffusion_cpp`), `KIYORA_SDCPP_URL`, `KIYORA_SDCPP_COMMAND`,

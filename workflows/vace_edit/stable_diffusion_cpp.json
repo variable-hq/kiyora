@@ -18,13 +18,13 @@
       }
     },
     "sample_params": {
-      "scheduler": "discrete",
+      "scheduler": "simple",
       "sample_method": "euler",
       "flow_shift": 16.0,
       "guidance": {"txt_cfg": 5.0}
     },
     "fps": 16,
-    "video_frames": 25,
+    "video_frames": 33,
     "vace_strength": 1.0,
     "output_format": "webm"
   },
@@ -41,5 +41,11 @@
   },
   "supports_loras": true,
   "features": ["lora", "control_frames", "vace", "flow_shift"],
-  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  },
+  "notes": "Upstream lacks uni_pc, so simple/euler is used intentionally; FPS and frames match the ComfyUI graph."
 }

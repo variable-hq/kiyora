@@ -14,8 +14,8 @@
       }
     },
     "sample_params": {
-      "scheduler": "discrete",
-      "sample_method": "euler",
+      "scheduler": "karras",
+      "sample_method": "dpm++2m_sde",
       "guidance": {"txt_cfg": 5.0, "img_cfg": 7.0}
     },
     "output_format": "png",
@@ -32,5 +32,10 @@
   },
   "supports_loras": true,
   "features": ["lora", "vae_tiling"],
-  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  }
 }

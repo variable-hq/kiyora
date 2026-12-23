@@ -2226,8 +2226,8 @@ async function probeEnginePath() {
       json: { engine: engineId, path, confirmed: true },
     });
     state.engines.probeResult = result;
-    state.engines.checkedPath = path;
-    state.engines.checkedEngine = engineId;
+    state.engines.checkedPath = result.ok === true ? (result.path || path) : "";
+    state.engines.checkedEngine = result.ok === true ? engineId : "";
     if (statusEl) {
       const parts = [
         result.ok ? "Probe passed" : "Probe needs review",
@@ -2237,7 +2237,10 @@ async function probeEnginePath() {
       ].filter(Boolean);
       statusEl.textContent = parts.join(" · ");
     }
-    if (useButton) useButton.classList.remove("hidden");
+    if (useButton) {
+      if (result.ok === true) useButton.classList.remove("hidden");
+      else useButton.classList.add("hidden");
+    }
     const errors = Array.isArray(result.errors) ? result.errors : [];
     if (errors.length && errorEl) {
       errorEl.textContent = errors.map((item) => item.message || item.code).join("; ");
@@ -3853,7 +3856,8 @@ function appendProfileOptions(select, profiles, { withTier = true, hideT2V = tru
       option.value = profile.id;
       const unavailable = !profile.available;
       const paid = withTier && profile.tier === "paid" ? " · paid" : "";
-      option.textContent = profileOptionName(profile) + paid + (unavailable ? " · unavailable" : "");
+      const experimental = profile.experimental ? " · experimental" : "";
+      option.textContent = profileOptionName(profile) + paid + experimental + (unavailable ? " · unavailable" : "");
       option.disabled = unavailable;
       optgroup.appendChild(option);
     }
@@ -3871,7 +3875,8 @@ function appendProfileOptions(select, profiles, { withTier = true, hideT2V = tru
       let suffix = "";
       if (unavailable) suffix = " · unavailable";
       else if (noPaidBackend) suffix = " · no paid backend";
-      option.textContent = profileOptionName(profile) + suffix;
+      const experimental = profile.experimental ? " · experimental" : "";
+      option.textContent = profileOptionName(profile) + experimental + suffix;
       option.disabled = unavailable || noPaidBackend;
       optgroup.appendChild(option);
     }
@@ -4027,6 +4032,11 @@ function renderProfileWarnings(profile) {
     );
   } else if (!profile.available && !missingModels.length) {
     warnings.push("Missing models: ");
+  }
+  if (profile.experimental) {
+    warnings.push(
+      "Experimental on stable-diffusion.cpp: not yet live-qualified on the pinned build.",
+    );
   }
   if (profile.requires_input && !state.uploads.length) {
     warnings.push(

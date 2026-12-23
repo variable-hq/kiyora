@@ -294,6 +294,7 @@ class StableDiffusionCppClient:
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         cancelled: Callable[[], bool] | None = None,
         cancel_timeout: float = 5.0,
+        poll_retries: int = 3,
     ) -> dict[str, Any]:
         deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
         poll = max(0.05, float(poll_interval))
@@ -305,7 +306,12 @@ class StableDiffusionCppClient:
                 cancel_deadline = time.monotonic() + max(0.1, cancel_timeout)
                 with contextlib.suppress(EngineError):
                     await self.cancel(job_id, timeout=min(3.0, cancel_timeout))
-            status = await self.job(job_id)
+            status = await _job_with_retries(
+                self,
+                job_id,
+                attempts=max(1, int(poll_retries)),
+                retry_delay=poll,
+            )
             if on_progress is not None:
                 with contextlib.suppress(Exception):
                     on_progress(status)
@@ -349,6 +355,117 @@ class StableDiffusionCppClient:
             ),
             "capabilities": capability_summary(capabilities),
         }
+
+
+async def _job_with_retries(
+    client: StableDiffusionCppClient,
+    job_id: str,
+    *,
+    attempts: int = 3,
+    retry_delay: float = 0.1,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    last_error: EngineError | None = None
+    for index in range(max(1, attempts)):
+        try:
+            return await client.job(job_id, timeout=timeout)
+        except EngineError as exc:
+            if isinstance(exc, EngineContractError):
+                raise
+            if not isinstance(exc, EngineUnavailable) and (
+                exc.status_code is None or exc.status_code < 500
+            ):
+                raise
+            last_error = exc
+        if index + 1 < attempts:
+            await asyncio.sleep(min(max(0.01, retry_delay) * (index + 1), 0.5))
+    assert last_error is not None
+    raise last_error
+
+
+async def confirm_cancellation(
+    client: StableDiffusionCppClient,
+    job_id: str,
+    *,
+    timeout: float = 5.0,
+    poll_interval: float = 0.2,
+    request_timeout: float = 3.0,
+) -> dict[str, Any]:
+    """Request cancellation and confirm it only from a terminal job status."""
+    engine_job_id = str(job_id or "").strip()
+    if not engine_job_id:
+        return {
+            "confirmed": True,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": True,
+            "reason": "No job was submitted.",
+            "state": None,
+        }
+    duration = max(0.05, float(timeout))
+    poll = max(0.05, float(poll_interval))
+    request_cap = max(0.05, float(request_timeout))
+    cancel_error: str | None = None
+    try:
+        await client.cancel(
+            engine_job_id,
+            timeout=min(request_cap, duration),
+        )
+    except Exception as exc:
+        cancel_error = str(exc)[:500]
+    deadline = time.monotonic() + duration
+    last_error = cancel_error
+    last_state: str | None = None
+    while True:
+        remaining = max(0.05, deadline - time.monotonic())
+        status: Mapping[str, Any] | None = None
+        try:
+            payload = await client.job(
+                engine_job_id,
+                timeout=min(request_cap, remaining),
+            )
+            status = payload if isinstance(payload, Mapping) else None
+        except EngineError as exc:
+            last_error = str(exc)[:500]
+        if status is not None:
+            state = str(status.get("status") or "").strip()
+            last_state = state or last_state
+            if state in TERMINAL_STATES:
+                if state == "cancelled":
+                    return {
+                        "confirmed": True,
+                        "pending_removed": True,
+                        "running_interrupted": True,
+                        "verified": True,
+                        "reason": "Cancellation confirmed by the terminal cancelled status.",
+                        "state": state,
+                    }
+                return {
+                    "confirmed": True,
+                    "pending_removed": False,
+                    "running_interrupted": False,
+                    "verified": True,
+                    "reason": f"Job already reached terminal status: {state}.",
+                    "state": state,
+                }
+            last_error = None
+        if time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+    reason = (
+        "stable-diffusion.cpp did not reach a terminal status before the "
+        "cancellation deadline."
+    )
+    if last_error:
+        reason = f"{reason} {last_error}"
+    return {
+        "confirmed": False,
+        "pending_removed": False,
+        "running_interrupted": False,
+        "verified": False,
+        "reason": reason[:500],
+        "state": last_state,
+    }
 
 
 def decode_media_result(
@@ -453,19 +570,177 @@ def _get_dotted(source: Mapping[str, Any], path: str, default: Any = None) -> An
 
 
 def _lora_path(entry: Mapping[str, Any]) -> str:
-    raw = str(
-        entry.get("file")
-        or entry.get("filename")
-        or entry.get("path")
-        or entry.get("name")
-        or entry.get("id")
-        or ""
-    ).strip().replace("\\", "/")
+    return (
+        str(
+            entry.get("file")
+            or entry.get("filename")
+            or entry.get("path")
+            or entry.get("name")
+            or entry.get("id")
+            or ""
+        )
+        .strip()
+        .replace("\\", "/")
+    )
+
+
+def _deep_merge(
+    base: Mapping[str, Any],
+    override: Mapping[str, Any],
+) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def resolve_lora_path(
+    raw_path: str,
+    capabilities: Mapping[str, Any] | None,
+) -> str:
+    """Map a model relative LoRA path to the pinned server's opaque path ID."""
+    raw = str(raw_path or "").strip().replace("\\", "/")
     if not raw:
-        return ""
-    if "/" not in raw:
-        return f"loras/{raw}"
-    return raw
+        raise EngineError(
+            "A selected LoRA has no file path.",
+            code="lora_unavailable",
+        )
+    relative = raw
+    for prefix in ("loras/", "lora/"):
+        if relative.lower().startswith(prefix):
+            relative = relative[len(prefix):]
+            break
+    relative = relative.lstrip("/")
+    if not isinstance(capabilities, Mapping) or "loras" not in capabilities:
+        return relative
+    raw_entries = capabilities.get("loras")
+    entries = [
+        item for item in raw_entries or [] if isinstance(item, Mapping)
+    ] if isinstance(raw_entries, list) else []
+    if raw.startswith("@"):
+        for entry in entries:
+            if str(entry.get("path") or "") == raw:
+                return raw
+        raise EngineError(
+            f"LoRA {raw} is not available on the stable-diffusion.cpp server.",
+            code="lora_unavailable",
+            detail={"path": raw},
+        )
+    for entry in entries:
+        if str(entry.get("path") or "") == raw:
+            return raw
+    for entry in entries:
+        if str(entry.get("path") or "") == relative:
+            return relative
+    display_matches = [
+        entry for entry in entries
+        if str(entry.get("display_path") or "") == relative
+    ]
+    if len(display_matches) == 1:
+        path = str(display_matches[0].get("path") or "")
+        if path:
+            return path
+    suffix_paths = list(dict.fromkeys(
+        str(entry.get("path") or "")
+        for entry in entries
+        if str(entry.get("path") or "")
+        and (
+            str(entry.get("path") or "") == relative
+            or str(entry.get("path") or "").endswith("/" + relative)
+        )
+    ))
+    if len(suffix_paths) == 1:
+        return suffix_paths[0]
+    raise EngineError(
+        f"LoRA {raw} is not available on the stable-diffusion.cpp server.",
+        code="lora_unavailable",
+        detail={
+            "path": raw,
+            "available": [
+                str(entry.get("path") or "") for entry in entries
+            ][:40],
+        },
+    )
+
+
+def _effective_sidecar(
+    profile: Any,
+    sidecar: Mapping[str, Any],
+) -> dict[str, Any]:
+    effective = dict(sidecar)
+    from ..workflows import sidecar_model_options
+
+    options = sidecar_model_options(sidecar)
+    if not options or (
+        len(options) == 1 and options[0].get("id") == "default"
+    ):
+        return effective
+    selected: Mapping[str, Any] | None = None
+    missing: list[str] = []
+    selector = getattr(profile, "selected_model_option", None)
+    if callable(selector):
+        option, missing = selector("stable_diffusion_cpp")
+        selected = option if isinstance(option, Mapping) else None
+    else:
+        best: tuple[Mapping[str, Any], list[str]] | None = None
+        for option in options:
+            requirements = [
+                str(item) for item in option.get("requires_models") or []
+            ]
+            absent = model_sources.missing_for_requirements(requirements)
+            if not absent:
+                selected, missing = option, []
+                break
+            if best is None or len(absent) < len(best[1]):
+                best = (option, absent)
+        if selected is None and best is not None:
+            selected, missing = best
+    if selected is None:
+        raise EngineError(
+            f"No installed model option satisfies {getattr(profile, 'id', 'profile')}.",
+            code="missing_models",
+            detail={"missing": missing},
+        )
+    if missing:
+        raise EngineError(
+            f"Profile {getattr(profile, 'id', 'profile')} is missing model files: "
+            + ", ".join(missing),
+            code="missing_models",
+            detail={"missing": missing},
+        )
+    defaults = dict(sidecar.get("defaults") or {})
+    option_defaults = selected.get("defaults")
+    if isinstance(option_defaults, Mapping):
+        defaults = _deep_merge(defaults, option_defaults)
+    if "lora" in selected:
+        defaults["lora"] = selected.get("lora") or []
+    effective["defaults"] = defaults
+    base_model = sidecar.get("model")
+    if not isinstance(base_model, Mapping):
+        base_model = defaults.get("model")
+    base_model = {} if not isinstance(base_model, Mapping) else dict(base_model)
+    option_model = selected.get("model")
+    if isinstance(option_model, Mapping):
+        merged_model = _deep_merge(base_model, option_model)
+        defaults["model"] = merged_model
+        effective["model"] = merged_model
+        pinned_slots = option_model.get("models")
+        if isinstance(pinned_slots, Mapping) and pinned_slots:
+            model_fields = dict(sidecar.get("model_fields") or {})
+            effective["model_fields"] = {
+                key: slot
+                for key, slot in model_fields.items()
+                if str(slot) not in pinned_slots
+            }
+    elif option_model is not None:
+        effective["model"] = option_model
+    for key in ("recipe", "models"):
+        if key in selected:
+            effective[key] = selected.get(key)
+    return effective
 
 
 def build_sdcpp_request(
@@ -477,8 +752,10 @@ def build_sdcpp_request(
     negative: str,
     params: Mapping[str, Any],
     input_data_urls: Sequence[str] = (),
+    capabilities: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Map a Kiyora profile/job to the pinned native request body."""
+    sidecar = _effective_sidecar(profile, sidecar)
     kind = str(sidecar.get("mode") or ("vid_gen" if profile.kind == "video" else "img_gen"))
     if kind not in {"img_gen", "vid_gen"}:
         raise EngineError(
@@ -631,6 +908,26 @@ def build_sdcpp_request(
             )
 
     # LoRAs: structured native entries only, never prompt-embedded tags.
+    # Required sidecar LoRAs stay in place; user picks are appended.
+    entries: list[dict[str, Any]] = []
+    raw_base_loras = request.get("lora")
+    if isinstance(raw_base_loras, list):
+        for item in raw_base_loras:
+            if not isinstance(item, Mapping):
+                continue
+            raw_path = str(
+                item.get("path") or item.get("file") or ""
+            ).strip()
+            if not raw_path:
+                continue
+            resolved = resolve_lora_path(raw_path, capabilities)
+            entry = dict(item)
+            entry["path"] = resolved
+            try:
+                entry["multiplier"] = float(entry.get("multiplier", 1.0))
+            except (TypeError, ValueError):
+                entry["multiplier"] = 1.0
+            entries.append(entry)
     selected = list(params.get("loras") or []) if isinstance(params, Mapping) else []
     if selected:
         if not sidecar.get("supports_loras", bool(profile.lora_base)):
@@ -638,13 +935,13 @@ def build_sdcpp_request(
                 f"Profile {profile.id} does not support LoRAs on stable-diffusion.cpp.",
                 code="lora_unsupported",
             )
-        entries: list[dict[str, Any]] = []
         for item in selected:
             if not isinstance(item, Mapping):
                 continue
-            path = _lora_path(item)
-            if not path:
+            raw_path = _lora_path(item)
+            if not raw_path:
                 continue
+            path = resolve_lora_path(raw_path, capabilities)
             multiplier = item.get("weight", item.get("strength", item.get("multiplier", 1.0)))
             try:
                 multiplier = float(multiplier)
@@ -654,9 +951,10 @@ def build_sdcpp_request(
             if item.get("is_high_noise"):
                 entry["is_high_noise"] = True
             entries.append(entry)
+    if entries:
         request["lora"] = entries
     elif kind == "img_gen":
-        request.setdefault("lora", [])
+        request["lora"] = []
 
     if kind == "vid_gen":
         request.setdefault("video_frames", int(sidecar.get("video_frames", 25)))
@@ -670,6 +968,8 @@ def request_for_job(
     profile: Any,
     job: Mapping[str, Any],
     input_data_urls: Sequence[str] = (),
+    *,
+    capabilities: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     sidecar = getattr(profile, "sdcpp", None)
     if not isinstance(sidecar, Mapping):
@@ -685,6 +985,7 @@ def request_for_job(
         negative=str(job.get("negative") or ""),
         params=dict(job.get("params") or {}),
         input_data_urls=input_data_urls,
+        capabilities=capabilities,
     )
 
 
@@ -1057,6 +1358,7 @@ __all__ = [
     "StableDiffusionCppClient",
     "build_sdcpp_request",
     "capability_summary",
+    "confirm_cancellation",
     "data_url_for_file",
     "decode_media_result",
     "evidence_from_model_files",
@@ -1064,6 +1366,7 @@ __all__ = [
     "probe_capabilities",
     "renderer_evidence",
     "request_for_job",
+    "resolve_lora_path",
     "result_outputs",
     "validate_capabilities",
 ]

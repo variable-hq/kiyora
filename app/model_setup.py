@@ -15,6 +15,7 @@ import httpx
 
 from . import (
     config,
+    db,
     engine_discovery,
     engine_setup,
     hardware,
@@ -1691,6 +1692,20 @@ class ModelSetupCoordinator:
                     exc.message,
                     status_code=exc.status_code,
                 ) from exc
+            status = sdcpp_runtime.status(
+                plan.get("hardware") or {},
+                adopted_path=validated.get("path"),
+                adopted_backend=backend,
+                settings=db.all_settings(),
+            )
+            if status.get("verified") is not True:
+                raise SetupModelError(
+                    "ENGINE_PROBE_REQUIRED",
+                    "Check this stable-diffusion.cpp path in Settings → Models "
+                    "so its binary hash and /sdcpp/v1 contract pass a confirmed "
+                    "probe before setup adopts it.",
+                    status_code=409,
+                )
             return {
                 "engine": engine_setup.STABLE_DIFFUSION_CPP,
                 "state": "ready",
@@ -1698,8 +1713,8 @@ class ModelSetupCoordinator:
                 "path": validated.get("path"),
                 "binary": validated.get("binary"),
                 "backend": backend,
-                "verified": False,
-                "requires_probe": True,
+                "verified": True,
+                "requires_probe": False,
             }
         runtime_status = sdcpp_runtime.run_plan(
             plan.get("hardware") or {},
@@ -1707,15 +1722,24 @@ class ModelSetupCoordinator:
                 engine_setup.STABLE_DIFFUSION_CPP
             ),
             adopted_backend=backend,
+            settings=db.all_settings(),
         )
         if runtime_status.get("ownership") == "adopted":
+            if runtime_status.get("verified") is not True:
+                raise SetupModelError(
+                    "ENGINE_PROBE_REQUIRED",
+                    "The stored stable-diffusion.cpp path has not passed a "
+                    "confirmed probe for this exact path and hash. Use Check in "
+                    "Settings → Models before continuing setup.",
+                    status_code=409,
+                )
             return {
                 "engine": engine_setup.STABLE_DIFFUSION_CPP,
                 "state": "ready",
                 "action": "reuse_adopted",
                 "binary": runtime_status.get("binary"),
                 "backend": runtime_status.get("backend"),
-                "verified": runtime_status.get("verified"),
+                "verified": True,
             }
         if (
             runtime_status.get("ownership") == "managed"

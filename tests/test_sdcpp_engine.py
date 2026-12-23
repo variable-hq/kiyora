@@ -8,6 +8,7 @@ import stat
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import httpx
 import pytest
@@ -350,7 +351,7 @@ def test_native_client_contract_request_mapping_and_media(tmp_path):
     assert payload["model"]["models"]["model"] == "checkpoints/model.gguf"
     assert payload["sample_params"]["sample_steps"] == 5
     assert payload["init_image"] == "data:image/png;base64,AAAA"
-    assert payload["lora"] == [{"path": "loras/l1.safetensors", "multiplier": 0.7}]
+    assert payload["lora"] == [{"path": "l1.safetensors", "multiplier": 0.7}]
     assert isinstance(payload["seed"], int)
     with pytest.raises(sdcpp.EngineError) as exc:
         sdcpp.build_sdcpp_request(
@@ -656,7 +657,9 @@ async def test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media(
     monkeypatch.setattr("app.jobs.webhooks.deliver", no_delivery)
 
     monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
-    (tmp_path / "models").mkdir()
+    checkpoints = tmp_path / "models" / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "sdxl_lightning_4step.q4_0.gguf").write_bytes(b"gguf")
     registry = ProfileRegistry()
     registry.reload()
     worker = JobManager(registry, Backends(), None)
@@ -684,4 +687,681 @@ async def test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media(
     submit_kind, payload = calls[0][1], calls[0][2]
     assert submit_kind == "img_gen"
     assert payload["prompt"] == "a quiet room"
-    assert payload["model"]["models"]["model"] == "checkpoints/sd_xl_base_1.0.safetensors"
+    assert payload["model"]["models"]["model"] == (
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+    )
+    assert payload["lora"] == []
+
+
+def test_sdcpp_starter_gguf_variant_enables_profile_and_request(tmp_path, monkeypatch):
+    catalog = load_catalog()
+    found = catalog.variant("starter-image-sdxl-4step-sdcpp")
+    assert found is not None
+    _bundle, variant = found
+    assert "sdxl_fast" in variant.profiles
+    destinations = [artifact.destination for artifact in variant.artifacts]
+    assert destinations == ["checkpoints/sdxl_lightning_4step.q4_0.gguf"]
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    for destination in destinations:
+        path = tmp_path / "models" / destination
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"gguf")
+    registry = ProfileRegistry()
+    registry.reload()
+    with engine_context(engine_setup.STABLE_DIFFUSION_CPP):
+        profile = registry.get("sdxl_fast")
+        assert profile.available() is True
+        public = profile.public()
+        assert public["experimental"] is True
+        assert public["qualification"]["status"] == "experimental"
+        assert (
+            public["engine_availability"]["stable_diffusion_cpp"]["selected_option"]
+            == "sdxl-lightning-gguf"
+        )
+        kind, payload = sdcpp.request_for_job(
+            profile,
+            {"id": "starter-job", "prompt": "a quiet harbour", "negative": "", "params": {}},
+        )
+    assert kind == "img_gen"
+    assert payload["model"]["models"]["model"] == "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+    assert payload["lora"] == []
+
+
+def test_sdcpp_capability_lora_lookup_and_required_lora_preservation():
+    profile = SimpleNamespace(
+        id="sdxl_fast",
+        kind="image",
+        defaults={},
+        lora_base={"node": "1"},
+        public_fields=lambda: [],
+        input_kind=lambda: None,
+    )
+    sidecar = {
+        "mode": "img_gen",
+        "recipe": "sdxl-checkpoint",
+        "defaults": {
+            "model": {
+                "recipe": "sdxl-checkpoint",
+                "models": {"model": "checkpoints/base.safetensors"},
+            },
+            "lora": [{"path": "sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}],
+        },
+        "supports_loras": True,
+    }
+    capabilities = {
+        "loras": [
+            {
+                "name": "sdxl_lightning_4step_lora",
+                "path": "sdxl_lightning_4step_lora.safetensors",
+                "display_path": "sdxl_lightning_4step_lora.safetensors",
+            },
+            {
+                "name": "style",
+                "path": "@0123456789abcdef/sub/style.safetensors",
+                "display_path": "sub/style.safetensors",
+            },
+        ]
+    }
+    _kind, payload = sdcpp.build_sdcpp_request(
+        profile,
+        sidecar,
+        job_id="lora-job",
+        prompt="x",
+        negative="",
+        params={"loras": [{"id": "style", "file": "loras/sub/style.safetensors", "weight": 0.6}]},
+        capabilities=capabilities,
+    )
+    assert payload["lora"] == [
+        {"path": "sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0},
+        {"path": "@0123456789abcdef/sub/style.safetensors", "multiplier": 0.6},
+    ]
+    with pytest.raises(sdcpp.EngineError) as exc:
+        sdcpp.build_sdcpp_request(
+            profile,
+            sidecar,
+            job_id="lora-job",
+            prompt="x",
+            negative="",
+            params={"loras": [{"id": "missing", "file": "missing.safetensors"}]},
+            capabilities=capabilities,
+        )
+    assert exc.value.code == "lora_unavailable"
+
+
+def test_sdcpp_cancellation_confirms_only_from_terminal_status_and_retries_polls():
+    class FakeCancelClient:
+        def __init__(self, statuses, *, cancel_error=None):
+            self.statuses = list(statuses)
+            self.cancel_calls = []
+            self.cancel_error = cancel_error
+
+        async def cancel(self, job_id, *, timeout=None):
+            self.cancel_calls.append(job_id)
+            if self.cancel_error is not None:
+                raise self.cancel_error
+            return {"id": job_id, "status": "running"}
+
+        async def job(self, job_id, *, timeout=None):
+            item = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    slow = FakeCancelClient([{"status": "running"}])
+    result = asyncio.run(
+        sdcpp.confirm_cancellation(slow, "job-1", timeout=0.08, poll_interval=0.01)
+    )
+    assert result["confirmed"] is False
+    assert result["state"] == "running"
+    assert slow.cancel_calls == ["job-1"]
+
+    accepted = FakeCancelClient([{"status": "running"}, {"status": "cancelled"}])
+    result = asyncio.run(
+        sdcpp.confirm_cancellation(accepted, "job-1", timeout=0.2, poll_interval=0.01)
+    )
+    assert result["confirmed"] is True
+    assert result["state"] == "cancelled"
+    assert result["running_interrupted"] is True
+
+    transient = FakeCancelClient([sdcpp.EngineUnavailable("poll failed"), {"status": "cancelled"}])
+    result = asyncio.run(
+        sdcpp.confirm_cancellation(transient, "job-1", timeout=0.2, poll_interval=0.01)
+    )
+    assert result["confirmed"] is True
+    assert result["state"] == "cancelled"
+
+    polls = {"count": 0}
+
+    def wait_handler(request: httpx.Request) -> httpx.Response:
+        polls["count"] += 1
+        if polls["count"] == 1:
+            return httpx.Response(503, json={"error": {"code": "busy"}})
+        return httpx.Response(
+            200,
+            json={
+                "id": "job-1",
+                "status": "completed",
+                "kind": "img_gen",
+                "result": {"images": [], "output_format": "png"},
+            },
+        )
+
+    async def check_wait_retry():
+        client = sdcpp.StableDiffusionCppClient(
+            "http://127.0.0.1:8368",
+            transport=httpx.MockTransport(wait_handler),
+        )
+        try:
+            return await client.wait("job-1", poll_interval=0.01, timeout=0.5)
+        finally:
+            await client.close()
+
+    completed = asyncio.run(check_wait_retry())
+    assert completed["status"] == "completed"
+    assert polls["count"] == 2
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/cancel"):
+            return httpx.Response(409, json={"error": {"code": "job_running"}})
+        return httpx.Response(200, json={"id": "job-1", "status": "running"})
+
+    async def check_409():
+        client = sdcpp.StableDiffusionCppClient(
+            "http://127.0.0.1:8368",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            return await sdcpp.confirm_cancellation(
+                client,
+                "job-1",
+                timeout=0.08,
+                poll_interval=0.01,
+            )
+        finally:
+            await client.close()
+
+    result = asyncio.run(check_409())
+    assert result["confirmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_cancel_keeps_gpu_lease_until_terminal(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.jobs import JobManager
+
+    class FakeClient:
+        async def capabilities(self, timeout=None):
+            return {
+                "supported_modes": ["img_gen", "vid_gen"],
+                "defaults_by_mode": {},
+                "features_by_mode": {},
+            }
+
+        async def submit(self, payload, kind):
+            return {"id": "engine-job-1", "status": "queued"}
+
+        async def wait(self, job_id, *, cancelled=None, **kwargs):
+            while not (cancelled and cancelled()):
+                await asyncio.sleep(0.01)
+            raise sdcpp.EngineError("cancel timeout", code="cancel_timeout")
+
+        async def close(self):
+            return None
+
+    class FakeAdapter:
+        id = "stable_diffusion_cpp"
+        label = "stable-diffusion.cpp"
+
+        def __init__(self):
+            self._client = FakeClient()
+
+        def client(self):
+            return self._client
+
+    class Backend:
+        id = "local"
+        url = "http://local"
+        token = ""
+        tier = "local"
+        check_models = False
+        enabled = True
+        rating = "public"
+        origin = "core"
+        hourly_usd = 0.0
+        is_local = True
+
+        def client(self):
+            return None
+
+    class Backends:
+        default_id = "local"
+
+        def resolve(self, backend_id):
+            if backend_id not in {None, "local"}:
+                raise KeyError(backend_id)
+            return Backend()
+
+    async def unconfirmed(*args, **kwargs):
+        return {
+            "confirmed": False,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": False,
+            "reason": "job still running",
+            "state": "running",
+        }
+
+    async def no_delivery(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.jobs.StableDiffusionCppAdapter", FakeAdapter)
+    monkeypatch.setattr("app.jobs.confirm_cancellation", unconfirmed)
+    monkeypatch.setattr("app.jobs.notifiers.deliver", no_delivery)
+    monkeypatch.setattr("app.jobs.webhooks.deliver", no_delivery)
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    checkpoints = tmp_path / "models" / "checkpoints"
+    checkpoints.mkdir(parents=True)
+    (checkpoints / "sdxl_lightning_4step.q4_0.gguf").write_bytes(b"gguf")
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None)
+    job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-cancel-lease",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "backend": "local",
+            "engine": "stable_diffusion_cpp",
+            "mode": "local",
+            "status": "running",
+            "policy_rating": "public",
+            "policy_origin": "core",
+            "started_at": temp_db_for_api.now_iso(),
+        }
+    )
+    task = asyncio.create_task(worker._run(job))
+    for _ in range(200):
+        row = temp_db_for_api.get_job("sdcpp-cancel-lease") or {}
+        if row.get("comfy_prompt_id") == "engine-job-1":
+            break
+        await asyncio.sleep(0.01)
+    assert (temp_db_for_api.get_job("sdcpp-cancel-lease") or {}).get("comfy_prompt_id") == (
+        "engine-job-1"
+    )
+    await worker.cancel("sdcpp-cancel-lease")
+    await asyncio.wait_for(task, 2.0)
+    assert worker._local_job_owner == "sdcpp-cancel-lease"
+    saved = temp_db_for_api.get_job("sdcpp-cancel-lease")
+    assert saved["status"] == "cancelled"
+    assert saved["metrics"]["prompt_cancellation"]["confirmed"] is False
+    assert "sdcpp-cancel-lease" in worker._runtime_recoveries
+    worker._stop.set()
+    for recovery_task in list(worker._runtime_recovery_tasks.values()):
+        recovery_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await recovery_task
+    await worker._release_local_job("sdcpp-cancel-lease")
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_engine_switch_releases_both_directions(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app.comfy import ComfyFreeResult
+    from app.jobs import JobManager, JobRuntimeState
+
+    calls: list[str] = []
+
+    class ComfyClient:
+        async def free_models(self, *, cancelled=None, **kwargs):
+            calls.append("comfy:free")
+            return ComfyFreeResult(
+                outcome="released",
+                accepted=True,
+                vram_free_before=0,
+                vram_free_after=1024,
+                freed_bytes=1024,
+            )
+
+    class Backend:
+        id = "local"
+        url = "http://local"
+        token = ""
+        tier = "local"
+        check_models = False
+        enabled = True
+        rating = "public"
+        origin = "core"
+        hourly_usd = 0.0
+        is_local = True
+
+        def __init__(self):
+            self._client = ComfyClient()
+
+        def client(self):
+            return self._client
+
+    backend = Backend()
+
+    class Backends:
+        default_id = "local"
+        backends: ClassVar = {"local": backend}
+
+        def resolve(self, backend_id):
+            if backend_id not in {None, "local"}:
+                raise KeyError(backend_id)
+            return backend
+
+    class FakeStack:
+        async def stop(self, service_id):
+            calls.append(f"stop:{service_id}")
+            return {"managed_stopped": True, "state": "stopped"}
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    (tmp_path / "models").mkdir()
+    registry = ProfileRegistry()
+    registry.reload()
+    worker = JobManager(registry, Backends(), None, stack_manager=FakeStack())
+    profile = SimpleNamespace(utility=None)
+
+    comfy_job = temp_db_for_api.create_job(
+        {
+            "id": "comfy-switch",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "status": "running",
+            "policy_rating": "public",
+            "policy_origin": "core",
+            "started_at": temp_db_for_api.now_iso(),
+        }
+    )
+    worker._last_local_engine = engine_setup.STABLE_DIFFUSION_CPP
+    runtime = JobRuntimeState()
+    await worker._prepare_runtime(
+        comfy_job["id"],
+        backend,
+        backend.client(),
+        profile,
+        runtime,
+    )
+    assert "stop:stable_diffusion_cpp" in calls
+    assert worker._last_local_engine == engine_setup.COMFYUI
+    await worker._release_local_job(comfy_job["id"])
+
+    sdcpp_job = temp_db_for_api.create_job(
+        {
+            "id": "sdcpp-switch",
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "params": {},
+            "engine": "stable_diffusion_cpp",
+            "status": "running",
+            "policy_rating": "public",
+            "policy_origin": "core",
+            "started_at": temp_db_for_api.now_iso(),
+        }
+    )
+    calls.clear()
+    worker._last_local_engine = engine_setup.COMFYUI
+    runtime = JobRuntimeState()
+    await worker._prepare_sdcpp_runtime(sdcpp_job["id"], profile, runtime)
+    assert calls == ["comfy:free"]
+    assert worker._last_local_engine == engine_setup.STABLE_DIFFUSION_CPP
+    await worker._release_local_job(sdcpp_job["id"])
+
+
+@pytest.mark.asyncio
+async def test_restart_recovery_cancels_native_sdcpp_jobs(temp_db_for_api, monkeypatch):
+    import app.main as main
+
+    calls: list[str] = []
+
+    async def fake_confirm(client, job_id, **kwargs):
+        calls.append(job_id)
+        return {
+            "confirmed": True,
+            "pending_removed": True,
+            "running_interrupted": True,
+            "verified": True,
+            "reason": "cancelled",
+        }
+
+    class FakeClient:
+        async def close(self):
+            return None
+
+    async def fail_comfy(*args, **kwargs):
+        raise AssertionError("ComfyUI cleanup should not run for native jobs")
+
+    monkeypatch.setattr(main.sdcpp_engine, "confirm_cancellation", fake_confirm)
+    monkeypatch.setattr(
+        main.sdcpp_engine,
+        "StableDiffusionCppClient",
+        lambda *args, **kwargs: FakeClient(),
+    )
+    monkeypatch.setattr(main, "_clean_orphaned_backend", fail_comfy)
+    await main._stop_orphaned_prompts(
+        [
+            {
+                "id": "job-1",
+                "comfy_prompt_id": "native-job-1",
+                "engine": "stable_diffusion_cpp",
+                "backend": "local",
+            }
+        ]
+    )
+    assert calls == ["native-job-1"]
+
+
+@pytest.mark.asyncio
+async def test_studio_paid_profile_uses_comfyui_while_sdcpp_active_without_extra_sources(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import studio
+
+    monkeypatch.setattr(
+        main.engine_setup,
+        "active_engine",
+        lambda *args, **kwargs: engine_setup.STABLE_DIFFUSION_CPP,
+    )
+    monkeypatch.setattr(main.model_sources, "has_extra_sources", lambda: False)
+    paid_backend = SimpleNamespace(
+        id="paid-gpu",
+        tier="paid",
+        is_local=False,
+        check_models=False,
+        enabled=True,
+    )
+    monkeypatch.setattr(
+        main,
+        "_resolve_job_backend",
+        lambda profile, explicit: paid_backend,
+    )
+    captured: dict = {}
+
+    async def fake_make_job(data):
+        captured["data"] = data
+        return {"id": "job-paid-1", "profile": data.profile, "engine": data.engine}
+
+    monkeypatch.setattr(main, "_make_runtime_job", fake_make_job)
+    project = studio.create_project(
+        "Paid Video",
+        "clip",
+        {"draft_profile": "wan_t2v_paid", "output_media": "video"},
+    )
+    items = temp_db_for_api.list_project_items(project["id"])
+    if not items:
+        items = studio.add_items(project["id"], [{"kind": "item", "prompt": "drift"}])
+    project = temp_db_for_api.get_project(project["id"])
+    job = await main._studio_job(
+        project,
+        items[0],
+        {"profile": "wan_t2v_paid"},
+        produce=False,
+    )
+    assert captured["data"].engine == "comfyui"
+    assert job["engine"] == "comfyui"
+
+
+def test_sdcpp_sidecars_match_comfy_sampler_and_video_fps_differences():
+    root = Path(__file__).resolve().parents[1] / "workflows"
+
+    def values(node, key):
+        found = []
+        if isinstance(node, dict):
+            for name, value in node.items():
+                if name == key:
+                    found.append(value)
+                found.extend(values(value, key))
+        elif isinstance(node, list):
+            for item in node:
+                found.extend(values(item, key))
+        return found
+
+    expected = {
+        "sdxl_fast": ("euler", "sgm_uniform", None, None),
+        "sdxl_edit": ("euler", "sgm_uniform", None, None),
+        "sdxl_photo": ("dpm++2m_sde", "karras", None, None),
+        "flux3_klein": ("er_sde", "simple", None, None),
+        "flux3_edit": ("euler", "simple", None, None),
+        "wan_t2v": ("euler", "simple", 24, 25),
+        "wan_i2v": ("euler", "simple", 24, 25),
+        "vace_edit": ("euler", "simple", 16, 33),
+    }
+    for profile_id, (sampler, scheduler, fps, frames) in expected.items():
+        sidecar = json.loads(
+            (root / profile_id / "stable_diffusion_cpp.json").read_text(encoding="utf-8")
+        )
+        sample = sidecar["defaults"]["sample_params"]
+        assert sample["sample_method"] == sampler, profile_id
+        assert sample["scheduler"] == scheduler, profile_id
+        if fps is not None:
+            assert sidecar["defaults"]["fps"] == fps, profile_id
+            assert sidecar["defaults"]["video_frames"] == frames, profile_id
+            workflow = json.loads((root / profile_id / "workflow.json").read_text(encoding="utf-8"))
+            assert fps in values(workflow, "fps"), profile_id
+            assert "intentional" in sidecar.get("notes", "").lower(), profile_id
+        else:
+            workflow = json.loads((root / profile_id / "workflow.json").read_text(encoding="utf-8"))
+            comfy_sampler = values(workflow, "sampler_name")
+            comfy_scheduler = values(workflow, "scheduler")
+            if comfy_sampler:
+                mapped = {
+                    "dpmpp_2m_sde": "dpm++2m_sde",
+                    "euler": "euler",
+                    "er_sde": "er_sde",
+                }.get(comfy_sampler[0], comfy_sampler[0])
+                assert mapped == sampler, profile_id
+            if comfy_scheduler:
+                assert comfy_scheduler[0] == scheduler, profile_id
+
+
+def test_adopted_binary_probe_path_hash_settings_setup_and_launch(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import stack
+    from app.model_setup import ModelSetupCoordinator, SetupModelError
+
+    script = tmp_path / "sd-server"
+    script.write_text("#!/bin/sh\necho stable-diffusion.cpp test\n", encoding="utf-8")
+    script.chmod(0o755)
+    other = tmp_path / "other-sd-server"
+    other.write_text("#!/bin/sh\necho other\n", encoding="utf-8")
+    other.chmod(0o755)
+    managed_binary = tmp_path / "managed" / "sd-server"
+    managed_binary.parent.mkdir()
+    managed_binary.write_bytes(b"managed")
+    managed_binary.chmod(0o755)
+    monkeypatch.setattr(
+        runtime,
+        "installed_runtime",
+        lambda base=None: {
+            "verified": True,
+            "binary": str(managed_binary),
+            "release_dir": str(managed_binary.parent),
+            "asset": SimpleNamespace(backend="cpu", public=lambda: {"id": "managed"}),
+        },
+    )
+    path = str(script.resolve())
+    sha = hashlib.sha256(script.read_bytes()).hexdigest()
+    other_sha = hashlib.sha256(other.read_bytes()).hexdigest()
+
+    unverified = {"engine_path_stable_diffusion_cpp": path}
+    status = runtime.status(_linux_facts(7792), settings=unverified)
+    assert status["ownership"] == "adopted"
+    assert status["verified"] is False
+    assert runtime.run_plan(_linux_facts(7792), settings=unverified)["state"] == "blocked"
+
+    verified = {
+        **unverified,
+        "engine_backend_stable_diffusion_cpp": "cpu",
+        "engine_probe_verified_stable_diffusion_cpp": "1",
+        "engine_probe_path": path,
+        "engine_probe_binary": path,
+        "engine_probe_sha256_stable_diffusion_cpp": sha,
+        "engine_probe_contract_stable_diffusion_cpp": runtime.API_CONTRACT,
+        "engine_probe_backend_stable_diffusion_cpp": "cpu",
+    }
+    assert runtime.status(_linux_facts(7792), settings=verified)["verified"] is True
+    wrong_hash = {
+        **verified,
+        "engine_probe_sha256_stable_diffusion_cpp": "0" * 64,
+    }
+    assert runtime.status(_linux_facts(7792), settings=wrong_hash)["verified"] is False
+    wrong_path = {
+        **verified,
+        "engine_probe_path": str(other.resolve()),
+        "engine_probe_binary": str(other.resolve()),
+        "engine_probe_sha256_stable_diffusion_cpp": other_sha,
+    }
+    assert runtime.status(_linux_facts(7792), settings=wrong_path)["verified"] is False
+    changed_backend = {**verified, "engine_backend_stable_diffusion_cpp": "vulkan"}
+    assert runtime.status(_linux_facts(7792), settings=changed_backend)["verified"] is False
+
+    db.set_setting("engine_path_stable_diffusion_cpp", path)
+    manager = stack.StackManager()
+    with pytest.raises(stack.StackError):
+        manager._sdcpp_launch_service(stack.SERVICES["stable_diffusion_cpp"])
+
+    coordinator = ModelSetupCoordinator(catalog=load_catalog())
+    with pytest.raises(SetupModelError) as exc:
+        asyncio.run(
+            coordinator._prepare_sdcpp_runtime(
+                {"hardware": _linux_facts(7792)},
+                path=path,
+                backend="cpu",
+            )
+        )
+    assert exc.value.code == "ENGINE_PROBE_REQUIRED"
+
+    db.set_settings(verified)
+    import app.main as main
+
+    with TestClient(main.app) as client:
+        changed = client.put(
+            "/api/settings",
+            json={"engine": "stable_diffusion_cpp", "engine_path": str(other)},
+        )
+        assert changed.status_code == 200
+    assert db.all_settings().get("engine_probe_verified_stable_diffusion_cpp") in ("", None)
+
+    db.set_settings(verified)
+    with TestClient(main.app) as client:
+        backend_changed = client.put(
+            "/api/settings",
+            json={"engine": "stable_diffusion_cpp", "engine_backend": "vulkan"},
+        )
+        assert backend_changed.status_code == 200
+    assert db.all_settings().get("engine_probe_verified_stable_diffusion_cpp") in ("", None)

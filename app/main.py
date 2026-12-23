@@ -143,8 +143,13 @@ BOOT_ID = os.environ.get("KIYORA_BOOT_ID", "").strip() or uuid.uuid4().hex
 registry = ProfileRegistry()
 lora_registry = LoraRegistry()
 backends = BackendRegistry()
-manager = JobManager(registry, backends, lora_registry)
 stack_manager = stack.StackManager()
+manager = JobManager(
+    registry,
+    backends,
+    lora_registry,
+    stack_manager=stack_manager,
+)
 model_setup = ModelSetupCoordinator(
     runtime_manager=stack_manager.comfy_runtime,
     renderer_starter=lambda: stack_manager.start("comfy"),
@@ -1243,21 +1248,68 @@ async def _clean_orphaned_backend(
         )
 
 
-async def _stop_orphaned_prompts(recovered: list[dict[str, str]]) -> None:
-    """Stop ComfyUI work the previous process left running or queued.
+async def _clean_orphaned_sdcpp(prompt_ids: set[str]) -> None:
+    if not prompt_ids:
+        return
+    client = sdcpp_engine.StableDiffusionCppClient()
+    try:
+        for prompt_id in sorted(prompt_ids):
+            try:
+                result = await asyncio.wait_for(
+                    sdcpp_engine.confirm_cancellation(
+                        client,
+                        prompt_id,
+                        timeout=3.0,
+                        poll_interval=0.2,
+                    ),
+                    timeout=4.0,
+                )
+            except Exception as exc:
+                log.warning(
+                    "orphaned_sdcpp_cancel_failed prompt=%s error=%s",
+                    prompt_id,
+                    exc,
+                )
+                continue
+            if result.get("confirmed"):
+                event(
+                    "orphaned_sdcpp_jobs_stopped",
+                    engine=engine_setup.STABLE_DIFFUSION_CPP,
+                    jobs=[prompt_id],
+                )
+            else:
+                log.warning(
+                    "orphaned_sdcpp_cancel_unconfirmed prompt=%s reason=%s",
+                    prompt_id,
+                    result.get("reason"),
+                )
+    finally:
+        with suppress(Exception):
+            await client.close()
 
-    A restart loses Kiyora's side of the job but not ComfyUI's, so a stale prompt
-    would otherwise hold the GPU and block every new job behind it. Prompts are
-    grouped by the backend that ran them; a paid render left on a rented host is
-    the expensive case.
+
+async def _stop_orphaned_prompts(recovered: list[dict[str, str]]) -> None:
+    """Stop work the previous process left running or queued.
+
+    A restart loses Kiyora's side of the job but not the engine's, so a stale
+    prompt would otherwise hold the GPU and block every new job behind it.
+    Prompts are grouped by the engine and backend that ran them; a paid render
+    left on a rented host is the expensive case.
     """
     by_backend: dict[str, set[str]] = {}
+    sdcpp_prompts: set[str] = set()
     for item in recovered:
         prompt_id = item.get("comfy_prompt_id")
         if not prompt_id:
             continue
+        engine_id = str(item.get("engine") or engine_setup.COMFYUI).strip().lower()
+        if engine_id == engine_setup.STABLE_DIFFUSION_CPP:
+            sdcpp_prompts.add(str(prompt_id))
+            continue
         backend_id = item.get("backend") or backends.default_id
         by_backend.setdefault(backend_id, set()).add(prompt_id)
+    if sdcpp_prompts:
+        await _clean_orphaned_sdcpp(sdcpp_prompts)
     if not by_backend:
         return
     for backend_id, ours in by_backend.items():
@@ -2532,12 +2584,13 @@ async def probe_engine(request: Request, data: EngineProbeRequest):
             exc.status_code,
             {"code": exc.code, "message": exc.message},
         ) from exc
+    engine_key = str(result.get("engine") or data.engine)
     if result.get("ok") is True:
-        engine_key = str(result.get("engine") or data.engine)
         with suppress(Exception):
             db.set_settings({
                 f"engine_probe_verified_{engine_key}": "1",
                 "engine_probe_path": str(result.get("path") or ""),
+                "engine_probe_binary": str(result.get("binary") or ""),
                 f"engine_probe_version_{engine_key}": str(result.get("version") or ""),
                 f"engine_probe_sha256_{engine_key}": str(result.get("sha256") or ""),
                 f"engine_probe_contract_{engine_key}": str(
@@ -2545,6 +2598,13 @@ async def probe_engine(request: Request, data: EngineProbeRequest):
                 ),
                 f"engine_probe_backend_{engine_key}": str(result.get("backend") or ""),
             })
+    elif sdcpp_runtime.probe_covers_path(
+        data.path,
+        db.all_settings(),
+        engine_id=engine_key,
+    ):
+        with suppress(Exception):
+            db.set_settings(sdcpp_runtime.clear_probe_settings(engine_key))
     event(
         "engine_probe_api",
         engine=data.engine,
@@ -3311,24 +3371,36 @@ def _profile_missing_map(
             continue
         if isinstance(profile, dict):
             availability = (profile.get("engine_availability") or {}).get(engine)
-            requires = (
-                availability.get("requires_models")
+            missing = (
+                availability.get("missing_models")
                 if isinstance(availability, dict)
                 else None
             )
-            if requires is None:
+            if missing is None:
                 requires = profile.get("requires_models") or ()
+                missing = model_sources.missing_for_requirements(
+                    [str(item) for item in requires],
+                    evidence=evidence,
+                )
         else:
-            requires_fn = getattr(profile, "requirements_for_engine", None)
-            requires = (
-                requires_fn(engine)
-                if callable(requires_fn)
-                else getattr(profile, "requires_models", ())
-            ) or ()
-        result[str(profile_id)] = model_sources.missing_for_requirements(
-            [str(item) for item in requires],
-            evidence=evidence,
-        )
+            missing_fn = getattr(profile, "missing_models", None)
+            if callable(missing_fn):
+                try:
+                    missing = list(missing_fn(engine, evidence=evidence))
+                except TypeError:
+                    missing = list(missing_fn(engine))
+            else:
+                requires_fn = getattr(profile, "requirements_for_engine", None)
+                requires = (
+                    requires_fn(engine)
+                    if callable(requires_fn)
+                    else getattr(profile, "requires_models", ())
+                ) or ()
+                missing = model_sources.missing_for_requirements(
+                    [str(item) for item in requires],
+                    evidence=evidence,
+                )
+        result[str(profile_id)] = [str(item) for item in missing]
     return result
 
 
@@ -6075,9 +6147,18 @@ async def update_settings(data: SettingsUpdate):
                 target_engine = engine_setup.active_engine(
                     db.all_settings()
                 )
+            new_path = str(value).strip()[:2000]
+            if not new_path or not sdcpp_runtime.probe_covers_path(
+                new_path,
+                db.all_settings(),
+                engine_id=target_engine,
+            ):
+                db.set_settings(
+                    sdcpp_runtime.clear_probe_settings(target_engine)
+                )
             db.set_setting(
                 f"engine_path_{target_engine}",
-                str(value).strip()[:2000],
+                new_path,
             )
         elif key == "engine_backend":
             target_engine = str(updates.get("engine") or "").strip().lower()
@@ -6085,9 +6166,19 @@ async def update_settings(data: SettingsUpdate):
                 target_engine = engine_setup.active_engine(
                     db.all_settings()
                 )
+            new_backend = str(value).strip().lower()[:32]
+            previous_backend = str(
+                db.all_settings().get(
+                    f"engine_backend_{target_engine}"
+                ) or ""
+            ).strip().lower()
+            if new_backend != previous_backend:
+                db.set_settings(
+                    sdcpp_runtime.clear_probe_settings(target_engine)
+                )
             db.set_setting(
                 f"engine_backend_{target_engine}",
-                str(value).strip().lower()[:32],
+                new_backend,
             )
         elif key == "studio_notes":
             db.set_setting(key, str(value)[:4000])
@@ -6900,22 +6991,18 @@ async def _studio_job(
     if (requested_profile is None or not requested_profile.strip()) and item.get("profile"):
         requested_profile = str(item["profile"])
     profile_id = _studio_profile_id(project, requested_profile, produce=produce)
-    studio_engine = engine_setup.active_engine()
-    if model_sources.has_extra_sources():
-        preliminary = registry.get(profile_id, check_models=False)
-        backend = _resolve_job_backend(preliminary, None)
-        if not backend.is_local or preliminary.tier == "paid":
-            studio_engine = engine_setup.COMFYUI
-        evidence = (
-            await _engine_renderer_evidence(studio_engine, backend=backend)
-            if backend.check_models
-            else None
-        )
-        with engine_context(studio_engine), model_sources.renderer_context(evidence):
-            profile = registry.get(profile_id)
-    else:
-        with engine_context(studio_engine):
-            profile = registry.get(profile_id)
+    preliminary = registry.get(profile_id, check_models=False)
+    _require_agent_scope(preliminary)
+    backend = _resolve_job_backend(preliminary, None)
+    _require_agent_scope(preliminary, backend)
+    studio_engine = _resolve_job_engine(preliminary, backend, None)
+    evidence = (
+        await _engine_renderer_evidence(studio_engine, backend=backend)
+        if backend.check_models and model_sources.has_extra_sources()
+        else None
+    )
+    with engine_context(studio_engine), model_sources.renderer_context(evidence):
+        profile = registry.get(profile_id)
     _studio_check_profile(project, profile)
     merged_item = {
         **item,

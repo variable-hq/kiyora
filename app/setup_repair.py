@@ -439,7 +439,10 @@ class SetupRepairService:
             else:
                 ready = (
                     (ownership == "managed" and managed_verified)
-                    or (ownership == "adopted" and not adopted_error)
+                    or (
+                        ownership == "adopted"
+                        and sdcpp_plan.get("verified") is True
+                    )
                 )
                 sdcpp_installed = ready
                 sdcpp_needs_setup = not ready
@@ -450,17 +453,6 @@ class SetupRepairService:
                         remediation=(
                             "Run setup to install the pinned stable-diffusion.cpp runtime."
                         ),
-                        source="engine",
-                    ))
-                elif ownership == "adopted":
-                    issues.append(self._issue(
-                        "sdcpp_adopted_path",
-                        "stable-diffusion.cpp uses an adopted install; verify its binary and API contract before relying on it.",
-                        remediation=(
-                            "Use Check in Settings → Models to record the adopted "
-                            "binary version, hash and /sdcpp/v1 compatibility."
-                        ),
-                        severity="warn",
                         source="engine",
                     ))
 

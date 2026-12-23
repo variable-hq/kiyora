@@ -17,8 +17,8 @@
       }
     },
     "sample_params": {
-      "scheduler": "discrete",
-      "sample_method": "euler",
+      "scheduler": "simple",
+      "sample_method": "er_sde",
       "guidance": {"txt_cfg": 1.0}
     },
     "output_format": "png"
@@ -34,5 +34,10 @@
   },
   "supports_loras": true,
   "features": ["lora", "flow_shift"],
-  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  }
 }

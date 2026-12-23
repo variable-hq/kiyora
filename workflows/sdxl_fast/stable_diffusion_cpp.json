@@ -4,8 +4,35 @@
   "recipe": "sdxl-checkpoint",
   "model_fields": {"checkpoint": "model"},
   "requires_models": [
-    "checkpoints/sd_xl_base_1.0.safetensors",
-    "loras/sdxl_lightning_4step_lora.safetensors"
+    "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+  ],
+  "model_options": [
+    {
+      "id": "sdxl-base-lightning-lora",
+      "requires_models": [
+        "checkpoints/sd_xl_base_1.0.safetensors",
+        "loras/sdxl_lightning_4step_lora.safetensors"
+      ],
+      "model": {
+        "recipe": "sdxl-checkpoint",
+        "models": {
+          "model": "checkpoints/sd_xl_base_1.0.safetensors"
+        }
+      }
+    },
+    {
+      "id": "sdxl-lightning-gguf",
+      "requires_models": [
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+      ],
+      "model": {
+        "recipe": "sdxl-checkpoint",
+        "models": {
+          "model": "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+        }
+      },
+      "lora": []
+    }
   ],
   "defaults": {
     "model": {
@@ -15,12 +42,12 @@
       }
     },
     "sample_params": {
-      "scheduler": "discrete",
+      "scheduler": "sgm_uniform",
       "sample_method": "euler",
       "guidance": {"txt_cfg": 1.0, "img_cfg": 7.0}
     },
     "lora": [
-      {"path": "loras/sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
+      {"path": "sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
     ],
     "output_format": "png",
     "vae_tiling_params": {"enabled": true}
@@ -36,5 +63,11 @@
   },
   "supports_loras": true,
   "features": ["lora", "img2img", "vae_tiling"],
-  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  },
+  "notes": "The quantized GGUF option is a complete Lightning checkpoint and needs no Lightning LoRA; the SDXL base option keeps the required Lightning LoRA and appends user LoRAs."
 }

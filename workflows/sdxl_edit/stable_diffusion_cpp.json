@@ -16,12 +16,12 @@
       }
     },
     "sample_params": {
-      "scheduler": "discrete",
+      "scheduler": "sgm_uniform",
       "sample_method": "euler",
       "guidance": {"txt_cfg": 1.0, "img_cfg": 7.0}
     },
     "lora": [
-      {"path": "loras/sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
+      {"path": "sdxl_lightning_4step_lora.safetensors", "multiplier": 1.0}
     ],
     "strength": 0.55,
     "output_format": "png"
@@ -36,5 +36,11 @@
   },
   "supports_loras": true,
   "features": ["lora", "img2img"],
-  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"]
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  },
+  "notes": "The required Lightning LoRA is kept when user LoRAs are added."
 }
