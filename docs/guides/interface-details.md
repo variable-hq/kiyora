@@ -120,6 +120,9 @@ on a history row, to fill slots A and B. The modal switches between an overlay
 with a draggable divider, side by side, and a difference blend, and lists the
 prompt, seed, size, LoRA and duration rows that differ. **Compare with
 reference** opens the same view against the image the job was built from.
+Zoom in and out with the − / + icon CTAs (up to 500%; the percentage resets
+both zoom and pan), or click and drag a zoomed image to move it within the
+frame. The divider still takes precedence in overlay mode.
 
 **Metrics** — sits above Result with a clickable last-run chip (outcome and age,
 or live progress while running; failures open their error log), four basics

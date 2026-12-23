@@ -1,0 +1,40 @@
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_compare_modal_wires_zoom_controls_and_pan_stage():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/compare.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+    icons = (ROOT / "static/icons.svg").read_text()
+
+    assert 'id="btn-compare-zoom-out"' in html
+    assert 'id="btn-compare-zoom-reset"' in html
+    assert 'id="btn-compare-zoom-in"' in html
+    assert 'id="compare-media-b"' in html
+    assert 'id="icon-minus"' in icons
+    assert "function compareApplyView()" in js
+    assert "function compareStepZoom(direction)" in js
+    assert "function compareResetView()" in js
+    assert 'stage.addEventListener("pointerdown", start)' in js
+    assert 'stage.addEventListener("pointermove", move)' in js
+    assert 'stage.classList.add("is-panning")' in js
+    assert 'compareApplyView()' in js
+    assert "translate(var(--compare-pan-x, 0px), var(--compare-pan-y, 0px))" in css
+    assert "scale(var(--compare-zoom, 1))" in css
+    assert ".compare-media {" in css
+    assert ".compare-media" in css and "overflow: hidden" in css
+
+
+def test_compare_zoom_pan_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/t027-compare-zoom-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Compare zoom and pan fixture: PASS" in result.stdout

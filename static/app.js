@@ -90,7 +90,7 @@ const state = {
   latestStatus: "idle",
   queue: {},
   queueModes: {},
-  compare: { a: null, b: null },
+  compare: { a: null, b: null, zoom: 1, panX: 0, panY: 0 },
   pendingCompareA: null,
   pendingCompareJobId: null,
   reviseRefs: [],

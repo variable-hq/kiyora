@@ -3067,6 +3067,9 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
   color: var(--signal);
   background: rgba(110, 231, 183, 0.08);
 }
+.compare-zoom { display: flex; align-items: center; gap: 2px; }
+.compare-zoom .icon-btn { width: 26px; height: 26px; }
+.compare-zoom-reset { min-width: 48px; font-variant-numeric: tabular-nums; }
 .compare-body {
   display: flex;
   flex-direction: column;
@@ -3084,13 +3087,26 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
   touch-action: none;
   user-select: none;
 }
-.compare-pane { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; }
+.compare-stage.is-zoomed { cursor: grab; }
+.compare-stage.is-panning { cursor: grabbing; }
+.compare-pane { position: absolute; inset: 0; margin: 0; overflow: hidden; }
+.compare-media {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
 .compare-pane img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
   pointer-events: none;
+  transform: translate(var(--compare-pan-x, 0px), var(--compare-pan-y, 0px))
+    scale(var(--compare-zoom, 1));
+  transform-origin: center center;
+  will-change: transform;
 }
 .compare-pane figcaption {
   position: absolute;
@@ -3114,9 +3130,10 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
 
 .compare-stage[data-mode="side"] { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 .compare-stage[data-mode="side"] .compare-pane { position: relative; inset: auto; }
-.compare-stage[data-mode="side"] #compare-img-b { clip-path: none !important; }
+.compare-stage[data-mode="side"] #compare-media-b,
+.compare-stage[data-mode="diff"] #compare-media-b { clip-path: none !important; }
 
-.compare-stage[data-mode="diff"] #compare-img-b { clip-path: none !important; mix-blend-mode: difference; }
+.compare-stage[data-mode="diff"] #compare-img-b { mix-blend-mode: difference; }
 
 .compare-divider {
   position: absolute;

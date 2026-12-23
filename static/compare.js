@@ -8,6 +8,9 @@
 const COMPARE_ROWS = [
   "Prompt", "Profile", "Source", "Size", "Steps", "Seed", "LoRAs", "Duration", "Created",
 ];
+const COMPARE_ZOOM_LEVELS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+const COMPARE_MIN_ZOOM = COMPARE_ZOOM_LEVELS[0];
+const COMPARE_MAX_ZOOM = COMPARE_ZOOM_LEVELS[COMPARE_ZOOM_LEVELS.length - 1];
 
 function compareMeta(job) {
   const params = job.params || {};
@@ -148,10 +151,93 @@ function renderCompareTray() {
   renderCompareActions();
 }
 
+function compareViewState() {
+  const view = state.compare;
+  if (!Number.isFinite(Number(view.zoom)) || view.zoom < COMPARE_MIN_ZOOM) {
+    view.zoom = COMPARE_MIN_ZOOM;
+  }
+  view.panX = Number(view.panX) || 0;
+  view.panY = Number(view.panY) || 0;
+  return view;
+}
+
+function compareClampPan(stage = $("#compare-stage")) {
+  const view = compareViewState();
+  if (!stage) return;
+  if (view.zoom <= COMPARE_MIN_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+    return;
+  }
+  const width = stage.dataset.mode === "side"
+    ? Number(stage.clientWidth || 0) / 2
+    : Number(stage.clientWidth || 0);
+  const height = Number(stage.clientHeight || 0);
+  const maxX = Math.max(0, (width * (view.zoom - 1)) / 2);
+  const maxY = Math.max(0, (height * (view.zoom - 1)) / 2);
+  view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
+  view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
+}
+
+function compareApplyView() {
+  const stage = $("#compare-stage");
+  if (!stage) return;
+  const view = compareViewState();
+  compareClampPan(stage);
+  stage.style.setProperty("--compare-zoom", String(view.zoom));
+  stage.style.setProperty("--compare-pan-x", view.panX + "px");
+  stage.style.setProperty("--compare-pan-y", view.panY + "px");
+  stage.classList.toggle("is-zoomed", view.zoom > COMPARE_MIN_ZOOM);
+  const zoomOut = $("#btn-compare-zoom-out");
+  const zoomIn = $("#btn-compare-zoom-in");
+  const reset = $("#btn-compare-zoom-reset");
+  if (zoomOut) zoomOut.disabled = view.zoom <= COMPARE_MIN_ZOOM;
+  if (zoomIn) zoomIn.disabled = view.zoom >= COMPARE_MAX_ZOOM;
+  if (reset) {
+    reset.disabled = view.zoom <= COMPARE_MIN_ZOOM && view.panX === 0 && view.panY === 0;
+    reset.textContent = Math.round(view.zoom * 100) + "%";
+  }
+}
+
+function compareSetZoom(value) {
+  const view = compareViewState();
+  const next = Math.max(
+    COMPARE_MIN_ZOOM,
+    Math.min(COMPARE_MAX_ZOOM, Number(value) || COMPARE_MIN_ZOOM),
+  );
+  view.zoom = next;
+  if (next <= COMPARE_MIN_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+  }
+  compareApplyView();
+}
+
+function compareStepZoom(direction) {
+  const current = compareViewState().zoom;
+  const next = direction > 0
+    ? COMPARE_ZOOM_LEVELS.find((level) => level > current + 0.001) ?? COMPARE_MAX_ZOOM
+    : [...COMPARE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.001) ?? COMPARE_MIN_ZOOM;
+  compareSetZoom(next);
+}
+
+function compareResetView() {
+  const view = compareViewState();
+  view.zoom = COMPARE_MIN_ZOOM;
+  view.panX = 0;
+  view.panY = 0;
+  compareApplyView();
+}
+
 function compareSetSplit(value) {
   const split = Math.max(0, Math.min(100, Number(value) || 0));
-  const imgB = $("#compare-img-b");
-  if (imgB) imgB.style.clipPath = "inset(0 0 0 " + split + "%)";
+  const stage = $("#compare-stage");
+  const mediaB = $("#compare-media-b");
+  if (mediaB) {
+    mediaB.style.clipPath = stage?.dataset.mode === "overlay"
+      ? "inset(0 0 0 " + split + "%)"
+      : "none";
+  }
   const divider = $("#compare-divider");
   if (divider) divider.style.left = split + "%";
   const range = $("#compare-range");
@@ -206,6 +292,8 @@ function compareMode(mode) {
   }
   $("#compare-range").classList.toggle("hidden", mode !== "overlay");
   $("#compare-divider").classList.toggle("hidden", mode !== "overlay");
+  compareSetSplit($("#compare-range")?.value || 50);
+  compareApplyView();
 }
 
 function renderCompareActions() {
@@ -262,7 +350,6 @@ function renderCompareView() {
   $("#compare-label-a").textContent = a.label;
   $("#compare-label-b").textContent = b.label;
   compareMode($("#compare-stage").dataset.mode || "overlay");
-  compareSetSplit($("#compare-range").value || 50);
   renderCompareMeta();
   renderCompareActions();
 }
@@ -273,6 +360,7 @@ function openCompare() {
     return;
   }
   $("#compare-modal").classList.remove("hidden");
+  compareResetView();
   if (typeof openStudioNestedDialog === "function") {
     const nested = openStudioNestedDialog($("#compare-modal"));
     if (nested) {
@@ -301,17 +389,49 @@ function compareSplitFromEvent(event) {
 
 function bindCompareDrag() {
   const stage = $("#compare-stage");
-  let dragging = false;
+  let dragging = null;
   const start = (event) => {
-    if ($("#compare-stage").dataset.mode !== "overlay") return;
-    dragging = true;
+    if (event.button != null && event.button !== 0) return;
+    const mode = stage.dataset.mode;
+    const zoom = compareViewState().zoom;
+    const onDivider = Boolean(event.target?.closest?.("#compare-divider"));
+    if (mode === "overlay" && (onDivider || zoom <= COMPARE_MIN_ZOOM)) {
+      dragging = { kind: "split", pointerId: event.pointerId };
+      stage.setPointerCapture?.(event.pointerId);
+      compareSplitFromEvent(event);
+      return;
+    }
+    if (zoom <= COMPARE_MIN_ZOOM) return;
+    dragging = {
+      kind: "pan",
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
     stage.setPointerCapture?.(event.pointerId);
-    compareSplitFromEvent(event);
+    stage.classList.add("is-panning");
+    event.preventDefault?.();
   };
   const move = (event) => {
-    if (dragging) compareSplitFromEvent(event);
+    if (!dragging) return;
+    if (dragging.kind === "split") {
+      compareSplitFromEvent(event);
+      return;
+    }
+    const dx = event.clientX - dragging.x;
+    const dy = event.clientY - dragging.y;
+    dragging.x = event.clientX;
+    dragging.y = event.clientY;
+    const view = compareViewState();
+    view.panX += dx;
+    view.panY += dy;
+    compareApplyView();
   };
-  const end = () => { dragging = false; };
+  const end = () => {
+    if (!dragging) return;
+    stage.classList.remove("is-panning");
+    dragging = null;
+  };
   stage.addEventListener("pointerdown", start);
   stage.addEventListener("pointermove", move);
   stage.addEventListener("pointerup", end);
@@ -321,6 +441,12 @@ function bindCompareDrag() {
   for (const button of $$("#compare-modal [data-compare-mode]")) {
     button.addEventListener("click", () => compareMode(button.dataset.compareMode));
   }
+  $("#btn-compare-zoom-out").addEventListener("click", () => compareStepZoom(-1));
+  $("#btn-compare-zoom-reset").addEventListener("click", compareResetView);
+  $("#btn-compare-zoom-in").addEventListener("click", () => compareStepZoom(1));
+  window.addEventListener("resize", () => {
+    if (!$("#compare-modal").classList.contains("hidden")) compareApplyView();
+  });
   $("#btn-compare-swap").addEventListener("click", compareSwap);
   $("#btn-compare-clear").addEventListener("click", compareClear);
   $("#btn-close-compare").addEventListener("click", closeCompare);
@@ -346,6 +472,7 @@ function initCompare() {
   if (!$("#compare-modal")) return;
   bindCompareDrag();
   renderCompareTray();
+  compareApplyView();
 }
 
 document.addEventListener("DOMContentLoaded", initCompare);

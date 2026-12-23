@@ -1662,6 +1662,16 @@
           <button class="ghost small" data-compare-mode="side" aria-pressed="false" type="button">Side by side</button>
           <button class="ghost small" data-compare-mode="diff" aria-pressed="false" type="button">Difference</button>
         </div>
+        <div class="compare-zoom" role="group" aria-label="Zoom and pan">
+          <button class="icon-btn" id="btn-compare-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-minus"></use></svg>
+          </button>
+          <button class="ghost small compare-zoom-reset" id="btn-compare-zoom-reset" type="button"
+                  title="Reset zoom and pan" aria-label="Reset zoom and pan">100%</button>
+          <button class="icon-btn" id="btn-compare-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-plus"></use></svg>
+          </button>
+        </div>
         <button class="ghost small" id="btn-compare-swap" type="button" title="Swap A and B">Swap</button>
         <button class="icon-btn" id="btn-close-compare" type="button" aria-label="Close comparison">
           <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-close"></use></svg>
@@ -1670,11 +1680,15 @@
       <div class="compare-body">
         <div class="compare-stage" id="compare-stage" data-mode="overlay">
           <figure class="compare-pane" data-slot="a">
-            <img id="compare-img-a" alt="Comparison A">
+            <div class="compare-media">
+              <img id="compare-img-a" alt="Comparison A">
+            </div>
             <figcaption><b class="compare-tag">A</b> <span id="compare-label-a"></span></figcaption>
           </figure>
           <figure class="compare-pane compare-pane-b" id="compare-pane-b" data-slot="b">
-            <img id="compare-img-b" alt="Comparison B">
+            <div class="compare-media" id="compare-media-b">
+              <img id="compare-img-b" alt="Comparison B">
+            </div>
             <figcaption><b class="compare-tag">B</b> <span id="compare-label-b"></span></figcaption>
           </figure>
           <div class="compare-divider" id="compare-divider"><span></span></div>

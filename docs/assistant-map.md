@@ -152,7 +152,9 @@ and [kira.md](guides/kira.md).
   `#revise-block` with `#revise-profile`, `#revise-input`, `#revise-refs`,
   `#btn-add-revise-ref`, `#revise-compare` and `#btn-revise-submit`.
 - Compare modal/tray: `#compare-modal`, overlay/side-by-side/difference modes,
-  slots A and B, metadata diff; compare items can be results or references.
+  zoom icons/percentage (`#btn-compare-zoom-out`, `#btn-compare-zoom-in`,
+  `#btn-compare-zoom-reset`) and drag-to-pan on the zoomed stage, slots A and B,
+  metadata diff; compare items can be results or references.
 - Right pane, tabs `#create-tab-history`, `#create-tab-metrics` and
   `#create-tab-recipes` with panels `#create-panel-history`,
   `#create-panel-metrics` and `#create-panel-recipes`.
