@@ -258,8 +258,10 @@ Supporting changes:
   via a private file in Kiyora state to owned servers when supported, never
   expose the embedded sd-server Web UI as a Kiyora feature, and treat the
   binary as a user-supplied executable only after explicit path validation and
-  user-initiated probe; automatic detection never executes found binaries. Do
-  not add remote sd-server support in this plan.
+  user-initiated probe; automatic detection never executes found binaries.
+  `POST /api/engines/probe` requires explicit confirmation, rejects cross-origin
+  requests, is refused on non-loopback binds without `UI_TOKEN`, and is not
+  exposed to Kira or MCP. Do not add remote sd-server support in this plan.
 
 ### Profiles and model contract
 
@@ -326,7 +328,10 @@ quantized checkpoint as the very-low-memory fallback. Target: no more than about
 (8 GiB nominal) RAM; the exact artifact, license, SHA-256 and profile id are
 Phase 0 decisions. Extend the
 strict catalog schema with optional engine applicability/backend `metal` and
-engine+model requirements; existing ComfyUI variants remain unchanged. Model
+engine+model requirements; existing ComfyUI catalog variants keep their existing
+fields. The ComfyUI macOS unified-memory minimum below is an engine requirement
+in `hardware.py`/ComfyUI preflight, not a change to catalogue variants, and it
+does change existing 8 GiB macOS behavior as described below. Model
 operations and custom-model inventory become engine-aware on top of the
 existing source registry, complete paged scans and read-only overlap guards,
 keeping the same primary-root-only destination rule.
@@ -367,13 +372,28 @@ For ComfyUI on Apple Silicon, the current Mac starter declares no
 `unified_memory_min_mib` and only a 32 GiB recommendation, so the existing fit
 rules return `runs_slower` at both 8 and 16 GiB and would steer low-memory Macs
 to ComfyUI. Set an explicit ComfyUI macOS unified-memory minimum (proposed
-16 GiB, with 32 GiB recommended) and validate it in Phase 0. Proposed defaults
-under the selection policy: **8 GiB Mac** suggests stable-diffusion.cpp when
-its starter qualifies and ComfyUI's 16 GiB minimum fails; **16 GiB and 32 GiB
-Macs** qualify both engines, so rule 1 suggests ComfyUI with
-stable-diffusion.cpp selectable. If Phase 0 shows an 8 GiB Mac cannot run the
-stable-diffusion.cpp starter, rule 4 applies (no default) and the threshold is
-revised.
+16 GiB, with 32 GiB recommended) as a ComfyUI engine requirement in
+`hardware.py`, leaving the existing Mac starter variant's fields unchanged, and
+validate it in Phase 0. Proposed defaults under the selection policy: **8 GiB
+Mac** suggests stable-diffusion.cpp when its starter qualifies and ComfyUI's
+16 GiB minimum fails; **16 GiB and 32 GiB Macs** qualify both engines, so rule
+1 suggests ComfyUI with stable-diffusion.cpp selectable. If Phase 0 shows an
+8 GiB Mac cannot run the stable-diffusion.cpp starter, rule 4 applies (no
+default) and the threshold is revised.
+
+This minimum changes existing behavior: today an 8 GiB Mac gets `runs_slower`
+and can proceed with ComfyUI; under the plan ComfyUI reports below minimum and
+needs the over-spec override. An **8 GiB Mac on macOS 14 or 15** (below the
+pinned stable-diffusion.cpp asset's macOS 26.0 minimum) has ComfyUI below its
+minimum and no allowed stable-diffusion.cpp managed install, so no default is
+selected and the explicit no-default warning appears; ComfyUI remains
+selectable only through the over-spec override, and stable-diffusion.cpp stays
+unsupported until a lower-target asset is pinned. An **8 GiB Mac that already
+has ComfyUI installed or running** keeps that installation detected and
+selectable rather than losing it: it carries the below-minimum warning and
+requires the explicit over-spec acknowledgment (never silently defaulted or
+disabled), and existing jobs and outputs are preserved. Stable-diffusion.cpp
+can be pointed to as an adopted build if it is compatible with the host.
 
 Reuse the existing verdict labels (`Recommended`, `Runs slower`, `Exceeds
 detected specs`, `Unsupported`) and add an explicit `Unknown` state for
@@ -464,6 +484,15 @@ order is:
    separate from automatic detection. No scan or probe writes to the path.
    Persisting the choice records an adopted path and command, never installs
    into or edits the external tree.
+   Server-side access rule for `POST /api/engines/probe` (enforced in `app/main.py`
+   and covered by API tests, not just UI convention): the request must carry an
+   explicit `confirmed: true` confirmation, as `/api/setup/repair` does; requests
+   whose `Origin`/`Referer` is cross-origin are rejected; when Kiyora is
+   reachable beyond loopback (`KIYORA_HOST` is not a loopback address) and
+   `KIYORA_UI_TOKEN` is unset, the endpoint is refused with a clear error until a
+   token is configured; and the endpoint is never exposed as a Kira typed tool or
+   MCP tool. The probe runs with a bounded timeout, loopback-only server binding
+   and guaranteed process-group cleanup on timeout, cancellation or error.
 6. If auto-detect finds nothing or fails, open the manual path section with a
    concise error and still offer **Install Kiyora-managed** for the selected
    supported engine.
@@ -534,8 +563,10 @@ adapter.
   engine reference page with requirements, support matrix, flags and limits.
 - **Tests and CI:** fast unit tests for selection policy, requirement
   boundaries (including 7,792 MiB RAM, Apple Silicon 8/16/32 GiB unified memory
-  and macOS minimum OS), discovery validation, archive/install safety, request
-  mapping and capability-contract rejection; extend the model-source, renderer evidence,
+  and macOS minimum OS), discovery validation, probe endpoint access rules
+  (confirmation required, cross-origin rejected, non-loopback bind without
+  `UI_TOKEN` refused, absent from Kira/MCP tools), archive/install safety,
+  request mapping and capability-contract rejection; extend the model-source, renderer evidence,
   scan and custom-models frontend tests for engine evidence and
   read-only behavior; frontend harness tests for tooltips, the no-default
   warning and override gating; no network, real binaries or models in CI. Live
@@ -646,15 +677,22 @@ adapter.
 - On Apple Silicon, the pinned asset's minimum macOS is enforced and blocks
   managed install below it; 8 GiB unified memory suggests stable-diffusion.cpp
   when ComfyUI's minimum fails, while 16 GiB and 32 GiB qualify both and suggest
-  ComfyUI under rule 1. Thresholds and boundary behavior are tested.
+  ComfyUI under rule 1. Thresholds and boundary behavior are tested. The ComfyUI
+  16 GiB minimum lives in the engine requirement, so an 8 GiB Mac reports
+  below-minimum and needs the over-spec override, an 8 GiB Mac on macOS 14/15
+  gets the no-default warning with ComfyUI override-only, and an existing
+  ComfyUI install remains detected, selectable with the same warning, and intact.
 - When both fail or detection is unreliable, no default is selected and the
   explicit warning appears; unsupported states stay blocked and over-spec
   choices require explicit acknowledgment.
 - Existing running/managed ComfyUI installs and stopped installs can be
   auto-detected or pointed to manually; existing stable-diffusion.cpp binaries
   can be pointed to and adopted read-only. Automatic detection never executes
-  unapproved binaries; explicit **Check** runs the bounded probe. Unsupported
-  frontends are rejected with a clear message.
+  unapproved binaries; explicit **Check** runs the bounded probe.
+  `POST /api/engines/probe` rejects requests without explicit confirmation,
+  rejects cross-origin requests, is refused on non-loopback binds without
+  `UI_TOKEN`, and is not exposed as a Kira or MCP tool; tests cover each rule.
+  Unsupported frontends are rejected with a clear message.
 - ComfyUI profiles, Comfy workflow import, Paid remote backends and existing
   job data remain unchanged; enabled stable-diffusion.cpp profiles work through
   Create/Studio/history/metrics; macOS arm64 Metal generation works on a
