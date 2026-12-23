@@ -37,7 +37,11 @@ MINIMUM_INSTALL_FREE_BYTES = 4 * 1024 * 1024 * 1024
 # PyPI's default Linux torch wheels need a CUDA 13 driver; CUDA 12 drivers get cu126.
 CUDA12_TORCH_REQUIREMENTS = ("torch==2.14.1", "torchvision==0.29.1")
 CUDA12_TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
-TORCH_CUDA_PROBE = "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)"
+# Runs a kernel: is_available() also passes on GPUs the build has no kernels for.
+TORCH_CUDA_PROBE = (
+    "import sys, torch; x = torch.ones(2, device='cuda'); "
+    "sys.exit(0 if (x + x).sum().item() == 4 else 1)"
+)
 MANAGED_MODEL_FOLDERS = (
     "audio_encoders",
     "checkpoints",
@@ -1457,7 +1461,15 @@ class ComfyRuntimeManager:
                 self.python_executable,
                 "python",
             ))
-        cuda = self._driver_cuda_version()
+        try:
+            cuda = self._driver_cuda_version()
+        except hardware.NvidiaDriverUnreadable as exc:
+            cuda = None
+            reasons.append(PreflightReason(
+                "nvidia_driver_unknown",
+                True,
+                str(exc),
+            ))
         if cuda is not None and cuda < (12,):
             reasons.append(PreflightReason(
                 "nvidia_driver_unsupported",
@@ -2621,7 +2633,10 @@ class ComfyRuntimeManager:
                 ),
                 root,
             )
-        cuda = self._driver_cuda_version()
+        try:
+            cuda = self._driver_cuda_version()
+        except hardware.NvidiaDriverUnreadable as exc:
+            raise ComfyRuntimeCommandError(str(exc)) from exc
         if cuda is not None and cuda < (13,):
             # Installed first so the unpinned requirement below keeps this build.
             await self._run_step(
@@ -2698,9 +2713,11 @@ class ComfyRuntimeManager:
                 )
             except ComfyRuntimeCommandError as exc:
                 raise ComfyRuntimeCommandError(
-                    "The installed PyTorch cannot use the NVIDIA GPU (driver CUDA "
-                    f"{'.'.join(str(part) for part in cuda)}). Update the NVIDIA "
-                    "driver, then run the install again."
+                    "The installed PyTorch cannot run on the NVIDIA GPU (driver CUDA "
+                    f"{'.'.join(str(part) for part in cuda)}). Either the driver is "
+                    "too old, or this build does not support the GPU: RTX 50 series "
+                    "and newer need a CUDA 13 driver, and GPUs older than Turing "
+                    "cannot use a CUDA 13 driver's build (use your own ComfyUI)."
                 ) from exc
         return environment_python
 

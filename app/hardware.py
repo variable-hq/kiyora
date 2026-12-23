@@ -193,9 +193,21 @@ def _cuda_runtime() -> dict[str, Any]:
     }
 
 
+class NvidiaDriverUnreadable(RuntimeError):
+    """nvidia-smi is installed but did not report the driver's CUDA version."""
+
+
 def nvidia_driver_cuda_version() -> str | None:
-    """CUDA version the NVIDIA driver supports, or None when no GPU is detected."""
-    return _cuda_runtime()["version"]
+    """CUDA version the NVIDIA driver supports, or None without an NVIDIA GPU."""
+    if not shutil.which("nvidia-smi"):
+        return None
+    runtime = _cuda_runtime()
+    if runtime["state"] == "unknown":
+        raise NvidiaDriverUnreadable(
+            "nvidia-smi did not report the driver's CUDA version. Check that "
+            "`nvidia-smi` runs cleanly, then retry."
+        )
+    return runtime["version"]
 
 
 def _rocm_runtime() -> dict[str, Any]:

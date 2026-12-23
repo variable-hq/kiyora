@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import py_compile
+import subprocess
 import sys
 import threading
 import time
@@ -1876,7 +1877,49 @@ async def test_nvidia_install_picks_torch_for_driver_and_probes_gpu(
     else:
         assert all("--index-url" not in c for c in pip_installs)
     assert commands[-1][1] == "-c"
-    assert "torch.cuda.is_available()" in commands[-1][2]
+
+
+@pytest.mark.parametrize("kernel_works", [True, False])
+def test_torch_probe_requires_a_working_kernel(tmp_path, kernel_works):
+    from app.comfy_runtime import TORCH_CUDA_PROBE
+
+    # A torch that reports an available GPU even when its kernels cannot run.
+    (tmp_path / "torch.py").write_text(
+        "class cuda:\n"
+        "    is_available = staticmethod(lambda: True)\n"
+        "class _Tensor:\n"
+        "    def __add__(self, other): return self\n"
+        "    def sum(self): return self\n"
+        "    def item(self): return 4\n"
+        "def ones(size, device):\n"
+        f"    if not {kernel_works}: raise RuntimeError('no kernel image')\n"
+        "    return _Tensor()\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", TORCH_CUDA_PROBE],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+
+    assert (result.returncode == 0) is kernel_works
+
+
+@pytest.mark.asyncio
+async def test_unreadable_nvidia_driver_blocks_install(tmp_path, monkeypatch):
+    from app import hardware
+
+    def unreadable():
+        raise hardware.NvidiaDriverUnreadable("nvidia-smi timed out")
+
+    manager = manager_for(tmp_path, monkeypatch)
+    monkeypatch.setattr(manager, "_driver_cuda_version", unreadable)
+
+    assert [r.code for r in manager.preflight().reasons] == ["nvidia_driver_unknown"]
+    with pytest.raises(Exception, match="nvidia-smi timed out"):
+        await manager.install()
+    assert not manager.managed_root.exists()
 
 
 @pytest.mark.asyncio
@@ -1892,7 +1935,7 @@ async def test_nvidia_install_fails_when_torch_cannot_use_gpu(tmp_path, monkeypa
     manager = manager_for(tmp_path, monkeypatch, runner=NoCudaRunner())
     monkeypatch.setattr(manager, "_driver_cuda_version", lambda: (12, 2))
 
-    with pytest.raises(Exception, match="cannot use the NVIDIA GPU"):
+    with pytest.raises(Exception, match="cannot run on the NVIDIA GPU"):
         await manager.install()
 
     assert not manager.managed_root.exists()

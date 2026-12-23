@@ -106,6 +106,12 @@ def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
             "Update the NVIDIA driver to one that supports CUDA 12 or newer (on WSL, "
             "update the Windows driver), then rerun `kiyora setup --plan`."
         )
+    if code == "nvidia_driver_unknown":
+        return (
+            "Make `nvidia-smi` run cleanly (repair the NVIDIA driver, or remove "
+            "leftover NVIDIA tools on a host without an NVIDIA GPU), then rerun "
+            "`kiyora setup --plan`."
+        )
     if code == "insufficient_runtime_disk":
         available = format_value(detected) if detected is not None else "unknown"
         needed = format_value(required) if required is not None else "required"

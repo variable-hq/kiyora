@@ -53,10 +53,13 @@ health checks fail outside the restart flow).
   disables the checkpoint's INT8 attention kernel, which cannot launch on the
   561.09/CUDA 12.6 driver. Remove it after upgrading to a CUDA 13+ driver.
 - **Managed ComfyUI and NVIDIA drivers (Linux x86_64):** PyPI's default PyTorch
-  needs a CUDA 13 driver, so setup installs the cu126 build on a CUDA 12 driver,
-  refuses drivers older than CUDA 12, and fails the install if PyTorch cannot see
-  the GPU. To fix an earlier managed install where `torch.cuda.is_available()` is
-  false, move `data/comfyui` aside and rerun `kiyora setup`.
+  needs a CUDA 13 driver, so setup installs the cu126 build on a CUDA 12 driver
+  and refuses drivers older than CUDA 12. Setup is also blocked while
+  `nvidia-smi` cannot report the driver version. The install fails unless a test
+  operation runs on the GPU: RTX 50 series and newer need a CUDA 13 driver, and
+  GPUs older than Turing are not supported on a CUDA 13 driver. To fix an earlier
+  managed install where `torch.cuda.is_available()` is false, move
+  `data/comfyui` aside and rerun `kiyora setup`.
 - **Windows/WSL:** portable `kiyora` does not assume a model disk or personal
   attach script. Configure service commands explicitly or start external
   services separately; managed setup remains a later checkpoint.
