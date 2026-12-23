@@ -18,6 +18,8 @@ FitResult = dict[str, Any]
 # 16-bit weights can occupy about twice their file size in RAM when run on the CPU.
 CPU_WEIGHT_RAM_FACTOR = 2
 CPU_RAM_HEADROOM_MIB = 4096
+# Drivers report slightly less than a card's nominal size (8 GB shows as 8188 MiB).
+VRAM_REPORTING_TOLERANCE_MIB = 256
 
 
 def _nearest_existing(path: Path) -> Path | None:
@@ -528,7 +530,7 @@ def _variant_result(
                     False,
                     "VRAM capacity is unknown; the variant is not preselected.",
                 ))
-        elif vram_total < requirements.vram_min_mib:
+        elif vram_total < requirements.vram_min_mib - VRAM_REPORTING_TOLERANCE_MIB:
             reasons.append(_reason(
                 "primary_below_minimum_vram",
                 vram_total,
@@ -540,7 +542,8 @@ def _variant_result(
             ))
         elif (
             requirements.vram_recommended_mib is not None
-            and vram_total < requirements.vram_recommended_mib
+            and vram_total
+            < requirements.vram_recommended_mib - VRAM_REPORTING_TOLERANCE_MIB
         ):
             reasons.append(_reason(
                 "vram_below_recommended",

@@ -98,7 +98,7 @@ def test_inventory_reports_configured_root_files_and_references_without_writing(
 
     assert inventory["limits"] == {
         "max_files": 2000,
-        "max_folders": 32,
+        "max_folders": 128,
         "max_entries": 10000,
         "truncated": False,
     }
@@ -369,6 +369,29 @@ def test_inventory_near_misses_cover_wrong_folder_case_extension_and_similar_nam
     ]
     assert similar["reason"] == "similar_name"
     assert all(item["found"] != "checkpoints/used.safetensors" for item in inventory["near_misses"])
+
+
+def test_inventory_skips_kiyora_internals_and_code_folders(tmp_path):
+    root = tmp_path / "models"
+    for relative in (
+        "checkpoints/model.safetensors",
+        "checkpoints/.kiyora-downloads/op/model.safetensors.part",
+        ".kiyora-trash/op/model.part.json",
+    ):
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_bytes(b"x")
+
+    inventory = model_inventory.build_inventory(
+        profiles=[],
+        models_root=root,
+        reported_folders={"custom_nodes": [str(tmp_path / "custom_nodes")]},
+    )
+
+    assert [item["relative_path"] for item in inventory["files"]] == [
+        "checkpoints/model.safetensors"
+    ]
+    assert not any(folder["name"].startswith(".") for folder in inventory["folders"])
+    assert inventory["warnings"] == []
 
 
 def test_inventory_bounds_files_folders_and_near_misses(tmp_path):

@@ -30,7 +30,12 @@ KNOWN_FOLDERS = (
 )
 PARTIAL_SUFFIXES = (".part", ".tmp", ".download", ".incomplete")
 MAX_FILES = 2000
-MAX_FOLDERS = 32
+# ComfyUI reports about 35 folders of its own on top of the configured ones.
+MAX_FOLDERS = 128
+# Kiyora's download staging and deleted files are not installed models.
+INTERNAL_DIRS = (".kiyora-downloads", ".kiyora-trash")
+# ComfyUI folder keys that hold code, not models.
+NON_MODEL_FOLDERS = ("custom_nodes",)
 MAX_ENTRIES = 10000
 MAX_DEPTH = 8
 MAX_NEAR_MISSES = 50
@@ -192,7 +197,7 @@ def _configured_folder_names(
             for entry in iterator:
                 if not budget.take():
                     break
-                if entry.name in names or entry.name in discovered:
+                if entry.name in names or entry.name in discovered or entry.name in INTERNAL_DIRS:
                     continue
                 if safe_is_dir(Path(entry.path)):
                     discovered.append(entry.name)
@@ -427,6 +432,8 @@ def _scan_folder(
                             )
                         continue
                     if stat.S_ISDIR(target.st_mode):
+                        if dirent.name in INTERNAL_DIRS:
+                            continue
                         if depth + 1 > max_depth:
                             folder_truncated = True
                             continue
@@ -696,6 +703,8 @@ def build_inventory(
 
     warned_reported: set[str] = set()
     for name in sorted(reported_folders or {}):
+        if name in NON_MODEL_FOLDERS:
+            continue
         values = reported_folders.get(name) or ()
         if isinstance(values, (str, Path)):
             values = [values]

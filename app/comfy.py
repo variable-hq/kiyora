@@ -210,7 +210,7 @@ class ComfyClient:
                     "was unavailable; release could not be verified."
                 ),
             )
-        after = before
+        after: int | None = None
         while time.monotonic() < deadline:
             if cancelled and cancelled():
                 return ComfyFreeResult(
@@ -226,24 +226,17 @@ class ComfyClient:
                 )
             remaining = deadline - time.monotonic()
             await asyncio.sleep(min(poll_interval_s, max(0.0, remaining)))
-            after = await self._vram_free(
+            reading = await self._vram_free(
                 timeout_s=min(
                     request_timeout_s,
                     max(0.001, deadline - time.monotonic()),
                 )
             )
-            if after is None:
-                return ComfyFreeResult(
-                    outcome="unavailable",
-                    accepted=True,
-                    vram_free_before=before,
-                    vram_free_after=None,
-                    freed_bytes=None,
-                    warning=(
-                        "ComfyUI accepted the unload request, but VRAM release "
-                        "could not be verified."
-                    ),
-                )
+            if reading is None:
+                # ComfyUI may be busy unloading, and the last poll has almost
+                # no time left; neither discards an earlier reading.
+                continue
+            after = reading
             freed = max(0, after - before)
             if freed >= release_threshold_bytes:
                 return ComfyFreeResult(
@@ -253,13 +246,24 @@ class ComfyClient:
                     vram_free_after=after,
                     freed_bytes=freed,
                 )
-        freed = max(0, after - before) if after is not None else None
+        if after is None:
+            return ComfyFreeResult(
+                outcome="unavailable",
+                accepted=True,
+                vram_free_before=before,
+                vram_free_after=None,
+                freed_bytes=None,
+                warning=(
+                    "ComfyUI accepted the unload request, but VRAM release "
+                    "could not be verified."
+                ),
+            )
         return ComfyFreeResult(
             outcome="unchanged",
             accepted=True,
             vram_free_before=before,
             vram_free_after=after,
-            freed_bytes=freed,
+            freed_bytes=max(0, after - before),
             warning=(
                 "ComfyUI accepted the unload request, but no measurable VRAM "
                 "release was observed; the runtime may already be cold or idle."

@@ -1948,6 +1948,37 @@ def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
     assert result.warning
 
 
+@pytest.mark.parametrize(
+    ("after_unload", "expected"),
+    [
+        ((100, None), "unchanged"),
+        ((None, 200 * 1024 * 1024), "released"),
+    ],
+)
+def test_comfy_client_tolerates_a_failed_unload_poll(after_unload, expected):
+    readings = iter((100, *after_unload))
+
+    async def run():
+        client = ComfyClient(base_url="https://gpu.example")
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(
+            base_url="https://gpu.example",
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200)),
+        )
+        last = after_unload[-1]
+
+        async def vram_free(*, timeout_s):
+            return next(readings, last)
+
+        client._vram_free = vram_free
+        try:
+            return await client.free_models(deadline_s=0.1, poll_interval_s=0.01)
+        finally:
+            await client.close()
+
+    assert asyncio.run(run()).outcome == expected
+
+
 def test_comfy_client_skips_unload_post_after_cancellation():
     state = {"cancelled": False, "posted": False}
 
