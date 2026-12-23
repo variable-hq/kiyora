@@ -2360,6 +2360,191 @@ def test_sdxl_fast_profile_defaults_round_trip_to_native_payload(
     assert values.get("checkpoint") != "sdxl_lightning_4step.q4_0.gguf"
 
 
+@pytest.mark.parametrize(
+    "installed",
+    [
+        ("checkpoints/sdxl_lightning_4step.q4_0.gguf",),
+        (
+            "checkpoints/sdxl_lightning_4step.q4_0.gguf",
+            "checkpoints/sd_xl_base_1.0.safetensors",
+            "loras/sdxl_lightning_4step_lora.safetensors",
+        ),
+    ],
+)
+def test_sdxl_fast_reuse_recipe_and_studio_switch_engines(
+    installed,
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    import app.main as main
+    from app.workflows import build_workflow
+
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    for relative in installed:
+        path = tmp_path / "models" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"model")
+    registry = ProfileRegistry()
+    registry.reload()
+    monkeypatch.setattr(main, "registry", registry)
+    active = {"engine": engine_setup.STABLE_DIFFUSION_CPP}
+    monkeypatch.setattr(
+        main.engine_setup,
+        "active_engine",
+        lambda *args, **kwargs: active["engine"],
+    )
+    monkeypatch.setattr(main.model_sources, "has_extra_sources", lambda: False)
+
+    async def no_evidence(*args, **kwargs):
+        return None
+
+    async def no_refresh(*args, **kwargs):
+        return None
+
+    async def no_start(*args, **kwargs):
+        return None
+
+    async def no_stop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(main.sdcpp_engine, "renderer_evidence", no_evidence)
+    monkeypatch.setattr(main.model_setup, "refresh_profile_gate", no_refresh)
+    monkeypatch.setattr(main.manager, "start", no_start)
+    monkeypatch.setattr(main.manager, "stop", no_stop)
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+
+    gguf = "sdxl_lightning_4step.q4_0.gguf"
+    base = "sd_xl_base_1.0.safetensors"
+    native_job_id = None
+    comfy_job_id = None
+    with TestClient(main.app) as client:
+        for stale in (base, ""):
+            created = client.post(
+                "/api/jobs",
+                json={
+                    "profile": "sdxl_fast",
+                    "prompt": "reused recipe on native",
+                    "params": {"checkpoint": stale},
+                },
+            )
+            assert created.status_code == 200, created.text
+            if native_job_id is None:
+                native_job_id = created.json()["id"]
+            row = temp_db_for_api.get_job(created.json()["id"])
+            assert row["engine"] == "stable_diffusion_cpp"
+            assert row["params"]["checkpoint"] == gguf
+
+        unknown = client.post(
+            "/api/jobs",
+            json={
+                "profile": "sdxl_fast",
+                "prompt": "bad checkpoint",
+                "params": {"checkpoint": "not-a-checkpoint.safetensors"},
+            },
+        )
+        assert unknown.status_code == 400
+        assert "checkpoint must be one of" in unknown.text
+
+        project = client.post(
+            "/api/studio/projects",
+            json={"name": "Engine switch"},
+        ).json()
+        item = client.post(
+            f"/api/studio/projects/{project['id']}/items",
+            json={
+                "items": [{
+                    "kind": "item",
+                    "prompt": "studio item after switch",
+                    "params": {"checkpoint": base},
+                }]
+            },
+        ).json()["items"][0]
+        made = client.post(
+            f"/api/studio/projects/{project['id']}/items/{item['id']}/generate",
+            json={"profile": "sdxl_fast"},
+        )
+        assert made.status_code == 200, made.text
+        studio_row = temp_db_for_api.get_job(made.json()["id"])
+        assert studio_row["engine"] == "stable_diffusion_cpp"
+        assert studio_row["params"]["checkpoint"] == gguf
+
+        active["engine"] = engine_setup.COMFYUI
+        for stale in (gguf, ""):
+            created = client.post(
+                "/api/jobs",
+                json={
+                    "profile": "sdxl_fast",
+                    "prompt": "reused recipe on comfy",
+                    "params": {"checkpoint": stale},
+                },
+            )
+            assert created.status_code == 200, created.text
+            if comfy_job_id is None:
+                comfy_job_id = created.json()["id"]
+            row = temp_db_for_api.get_job(created.json()["id"])
+            assert row["engine"] == "comfyui"
+            assert row["params"]["checkpoint"] == base
+
+        unknown_comfy = client.post(
+            "/api/jobs",
+            json={
+                "profile": "sdxl_fast",
+                "prompt": "bad checkpoint",
+                "params": {"checkpoint": "not-a-checkpoint.safetensors"},
+            },
+        )
+        assert unknown_comfy.status_code == 400
+        assert "checkpoint must be one of" in unknown_comfy.text
+
+    with engine_context(engine_setup.COMFYUI):
+        comfy_profile = registry.get("sdxl_fast", check_models=False)
+        graph, _values = build_workflow(
+            comfy_profile,
+            "switch-comfy",
+            "a quiet harbour",
+            "",
+            temp_db_for_api.get_job(comfy_job_id)["params"],
+            None,
+        )
+    assert graph["4"]["inputs"]["ckpt_name"] == base
+
+    with engine_context(engine_setup.STABLE_DIFFUSION_CPP):
+        native_profile = registry.get("sdxl_fast")
+        _kind, direct = sdcpp.request_for_job(
+            native_profile,
+            {
+                "id": "direct-switch",
+                "prompt": "a quiet harbour",
+                "negative": "",
+                "params": {"checkpoint": base},
+            },
+        )
+    assert direct["model"]["models"]["model"] == (
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+    )
+
+    submitted = []
+
+    async def submit(self, payload, kind):
+        submitted.append((kind, payload))
+        return {"id": "switched-native-job", "status": "queued"}
+
+    client_stub = _stub_native_client(submit=submit)
+    monkeypatch.setattr(
+        "app.jobs.StableDiffusionCppAdapter",
+        lambda: _stub_native_adapter(client_stub),
+    )
+    worker = main.JobManager(registry, main.backends, None)
+    asyncio.run(worker._run(temp_db_for_api.get_job(native_job_id)))
+    assert submitted
+    _kind, payload = submitted[0]
+    assert payload["model"]["models"]["model"] == (
+        "checkpoints/sdxl_lightning_4step.q4_0.gguf"
+    )
+    assert payload["lora"] == []
+
+
 def test_stack_owned_service_exit_proof(tmp_path, monkeypatch):
     from app import stack
 

@@ -7699,8 +7699,18 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
   for (const [key, value] of Object.entries(recipe.params || {})) {
     const el = document.getElementById("param-" + key);
     if (!el) continue;
-    if (el.type === "checkbox") el.checked = Boolean(value);
-    else el.value = value;
+    if (el.type === "checkbox") {
+      el.checked = Boolean(value);
+    } else if (el.tagName === "SELECT") {
+      const next = value === undefined || value === null ? "" : String(value);
+      // Keep the current engine's default when a saved pick belongs to the
+      // other engine and is not offered here.
+      if (Array.from(el.options).some((option) => option.value === next)) {
+        el.value = next;
+      }
+    } else {
+      el.value = value;
+    }
   }
   state.dimsRequest += 1;
   if ("width" in (recipe.params || {}) || "height" in (recipe.params || {})) {

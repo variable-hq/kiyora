@@ -158,8 +158,11 @@ makes `sdxl_fast` available on stable-diffusion.cpp. `GET /api/profiles`
 exposes `selected_option` and `selected_model`. On stable-diffusion.cpp the
 Advanced **Checkpoint** field offers only the model actually selected, so the
 advertised defaults work and unhonoured choices are not offered; a job records
-`metrics.engine_model`. Re-running a native job on ComfyUI drops a native-only
-checkpoint choice so the graph keeps its compatible checkpoint.
+`metrics.engine_model`. Reusing a job, applying a saved recipe or generating a
+Studio item after switching local engines translates a checkpoint saved on the
+other engine to the active engine's default, so a ComfyUI checkpoint runs with
+the selected native model and a native-only filename keeps ComfyUI's compatible
+checkpoint. A checkpoint neither engine recognises is still rejected.
 
 Native requests resolve LoRA IDs against the server's `/sdcpp/v1/capabilities`
 `loras` list, matching primary-root relative paths and `@<root-id>/...` IDs from

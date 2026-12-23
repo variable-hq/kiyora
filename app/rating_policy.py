@@ -123,6 +123,9 @@ def profile_params_allowed(profile: Any, params: Any) -> bool:
         ]
         if not selects:
             continue
+        # A blank picker is an unset override, not an invalid option.
+        if value in ("", None):
+            continue
         allowed_values: set[str] = set()
         for field in selects:
             options = field.get("options") or []

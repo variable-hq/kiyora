@@ -344,27 +344,58 @@ class Profile:
         params: Mapping[str, Any],
         engine_id: str | None = None,
     ) -> dict[str, Any]:
-        """Drop native-only model picks when a job reruns on ComfyUI."""
+        """Translate a stale model pick to the active engine's default.
+
+        A saved job, recipe or Studio item can carry a checkpoint from the
+        other local engine. When the value is a model choice known to either
+        engine (or blank), use the active engine's default checkpoint instead
+        of rejecting the job; an unrecognised value stays in place so
+        validation still rejects it.
+        """
         normalized = dict(params or {})
         engine = str(engine_id or current_engine()).strip().lower()
-        if engine != "comfyui":
+        with engine_context(engine):
+            active_fields = {
+                str(field.get("key")): field
+                for field in self.public_fields(engine)
+                if isinstance(field, Mapping) and field.get("key")
+            }
+        if not active_fields:
             return normalized
-        fields = {
-            str(field.get("key")): field
-            for field in self.public_fields("comfyui")
-            if isinstance(field, Mapping) and field.get("key")
-        }
-        for key, field_spec in fields.items():
+        other_select_values: dict[str, set[str]] = {}
+        for candidate in self.supported_engines():
+            if candidate == engine:
+                continue
+            with engine_context(candidate):
+                candidate_fields = self.public_fields(candidate)
+            for candidate_field in candidate_fields:
+                if (
+                    not isinstance(candidate_field, Mapping)
+                    or candidate_field.get("type") != "select"
+                ):
+                    continue
+                key = str(candidate_field.get("key") or "")
+                options = candidate_field.get("options") or []
+                if key and isinstance(options, (list, tuple)):
+                    other_select_values.setdefault(key, set()).update(
+                        str(option) for option in options
+                    )
+        for key, field_spec in active_fields.items():
             if field_spec.get("type") != "select" or key not in normalized:
                 continue
             value = normalized[key]
-            if value in ("", None):
-                continue
             options = [str(option) for option in field_spec.get("options", [])]
-            if options and str(value) in options:
+            if value not in ("", None) and (not options or str(value) in options):
                 continue
-            if str(value) in self.native_model_names(key):
+            recognized = self.native_model_names(key)
+            recognized.update(other_select_values.get(key, set()))
+            if value not in ("", None) and str(value) not in recognized:
+                continue
+            fallback = _select_field_default(field_spec, options)
+            if fallback is None:
                 normalized.pop(key, None)
+            else:
+                normalized[key] = fallback
         return normalized
 
     def public(self, engine_id: str | None = None) -> dict[str, Any]:
@@ -652,6 +683,23 @@ class ProfileRegistry:
         profile.enabled = bool(ready)
 
 
+def _select_field_default(
+    field: dict[str, Any],
+    options: list[str] | None = None,
+) -> Any:
+    choices = [
+        str(item) for item in (options if options is not None else field.get("options", []))
+    ]
+    default = field.get("default")
+    if (
+        default is not None
+        and str(default) != ""
+        and (not choices or str(default) in choices)
+    ):
+        return default
+    return choices[0] if choices else None
+
+
 def _coerce_value(field: dict[str, Any], value: Any) -> Any:
     key = field.get("key")
     kind = field.get("type", "text")
@@ -696,13 +744,18 @@ def build_workflow(
     params: dict[str, Any],
     input_filename: str | list[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    engine = current_engine()
+    fields = profile.public_fields(engine)
     values: dict[str, Any] = dict(profile.defaults)
+    for spec in fields:
+        key = spec.get("key")
+        if key and spec.get("default") is not None:
+            values[key] = spec["default"]
     values.update(params or {})
     values["prompt"] = prompt
     values["negative"] = negative
 
-    engine = current_engine()
-    for spec in profile.public_fields(engine):
+    for spec in fields:
         key = spec.get("key")
         if not key:
             continue

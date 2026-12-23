@@ -1035,13 +1035,17 @@ def request_for_job(
             f"Profile {profile.id} is not available on stable-diffusion.cpp.",
             code="profile_unsupported",
         )
+    params = dict(job.get("params") or {})
+    normalize = getattr(profile, "normalize_params_for_engine", None)
+    if callable(normalize):
+        params = normalize(params, "stable_diffusion_cpp")
     return build_sdcpp_request(
         profile,
         sidecar,
         job_id=str(job.get("id") or ""),
         prompt=str(job.get("prompt") or ""),
         negative=str(job.get("negative") or ""),
-        params=dict(job.get("params") or {}),
+        params=params,
         input_data_urls=input_data_urls,
         capabilities=capabilities,
     )

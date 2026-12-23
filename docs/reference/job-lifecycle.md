@@ -51,7 +51,9 @@ From submission to outputs, notifications and recovery.
    the original as its parent.
 
 Re-run reproduces the same profile, params, seed and recorded LoRAs on the
-current local engine, subject to that engine's profile support. Add text to
+current local engine, subject to that engine's profile support. A saved
+checkpoint from the other local engine is translated to the active engine's
+default; an unrecognised checkpoint is rejected. Add text to
 **Revise** to queue a new job with an additional direction. Before a
 stable-diffusion.cpp job starts, ComfyUI's resident weights are freed
 best-effort. stable-diffusion.cpp has no free endpoint, so owned servers rely on
