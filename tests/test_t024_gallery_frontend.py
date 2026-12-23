@@ -60,9 +60,9 @@ def test_gallery_reference_uses_reviewed_registration_and_prefill_only():
     assert 'reference=gallery' in js
     assert 'sessionStorage.removeItem(GALLERY_HANDOFF_KEY)' in app
     assert "profileAcceptsReference(profile, kind)" in app
-    assert "preferredEditProfile(kind)" in app
-    assert "profile = galleryReferenceProfile(kind)" in app
-    assert "profileAcceptsReference(profile, kind)" in app
+    assert "preferredEditProfile" not in app
+    assert "galleryReferenceProfile" not in app
+    assert "maybeAutoProfile" not in app
     assert "state.uploads = [...base, upload].slice(0, max)" in app
     consume = app[app.index("function consumeGalleryReference"):app.index(
         "/* ---------- jobs ---------- */"
@@ -70,6 +70,8 @@ def test_gallery_reference_uses_reviewed_registration_and_prefill_only():
     assert "generate(" not in consume
     assert "/api/jobs/" not in consume
     assert "Review the prompt, then Generate." in consume
+    assert "Choose a profile that accepts this" in consume
+    assert 'localStorage.setItem(PROFILE_STORAGE' not in consume
 
 
 def test_gallery_preserves_scope_focus_and_both_theme_media_controls():

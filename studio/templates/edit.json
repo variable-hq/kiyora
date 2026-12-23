@@ -8,7 +8,7 @@
   "settings": {
     "workflow": "edit",
     "draft_profile": "sdxl_fast",
-    "produce_profile": "flux3_edit",
+    "produce_profile": "sdxl_edit",
     "continue_from": "edit",
     "seed_mode": "random",
     "reference_order": "previous-first"

@@ -1799,6 +1799,7 @@ def test_batch_edit_makes_one_item_per_source_and_runs_the_edit_profile(
             "name": "Retouch", "template": "edit",
         }).json()
         assert project["settings"]["workflow"] == "edit"
+        assert project["settings"]["produce_profile"] == "sdxl_edit"
         base = f"/api/studio/projects/{project['id']}"
 
         wrong = client.post(f"{base}/batch-edit", json={
@@ -1817,10 +1818,66 @@ def test_batch_edit_makes_one_item_per_source_and_runs_the_edit_profile(
         payload = added.json()
         assert [item["label"] for item in payload["items"]] == ["harbor", "market"]
         assert [item["reference_ids"] for item in payload["items"]] == [["src-one"], ["src-two"]]
+        assert {item["profile"] for item in payload["items"]} == {"sdxl_edit"}
         jobs = payload["jobs"]
         assert len(jobs) == 2
-        assert {job["profile"] for job in jobs} == {"flux3_edit"}
+        assert {job["profile"] for job in jobs} == {"sdxl_edit"}
         assert [db.get_job(job["id"])["inputs"] for job in jobs] == [["src-one"], ["src-two"]]
+
+
+def test_batch_edit_keeps_the_selected_profile_per_item_and_rejects_text_only(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    _file_upload("pick-one", "one.png")
+    _file_upload("pick-two", "two.png")
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Profile pick", "template": "edit",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+
+        text_only = client.post(f"{base}/batch-edit", json={
+            "upload_ids": ["pick-one"],
+            "prompt": "warm light",
+            "profile": "sdxl_fast",
+            "generate": True,
+        })
+        assert text_only.status_code == 400
+        assert "edit profile" in text_only.json()["detail"]
+        assert client.get(base).json()["items"] == []
+
+        first = client.post(f"{base}/batch-edit", json={
+            "upload_ids": ["pick-one"],
+            "prompt": "warm light",
+            "profile": "sdxl_edit",
+            "generate": True,
+        })
+        assert first.status_code == 200, first.text
+        first_item = first.json()["items"][0]
+        assert first_item["profile"] == "sdxl_edit"
+        assert first.json()["jobs"][0]["profile"] == "sdxl_edit"
+
+        second = client.post(f"{base}/batch-edit", json={
+            "upload_ids": ["pick-two"],
+            "prompt": "cool light",
+            "profile": "flux3_edit",
+        })
+        assert second.status_code == 200, second.text
+        second_item = second.json()["items"][0]
+        assert second_item["profile"] == "flux3_edit"
+
+        # A later run follows each item's stored choice instead of a changed default.
+        client.patch(base, json={"settings": {
+            **client.get(base).json()["settings"], "produce_profile": "sdxl_edit",
+        }})
+        resumed = client.post(f"{base}/run-pending", json={
+            "item_ids": [second_item["id"]],
+        })
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["jobs"][0]["profile"] == "flux3_edit"
 
 
 def _unlocked_profiles(monkeypatch):
@@ -2436,6 +2493,7 @@ def test_studio_job_with_area_sends_crop_and_full_image_and_needs_an_edit_profil
         base = f"/api/studio/projects/{project['id']}"
         item = client.post(f"{base}/batch-edit", json={
             "upload_ids": ["area-src"], "prompt": "make the sky violet",
+            "profile": "flux3_edit",
         }).json()["items"][0]
         region = {"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.3, "source": "upload:area-src"}
         client.post(f"{base}/items/{item['id']}", json={"params": {"region": region}})

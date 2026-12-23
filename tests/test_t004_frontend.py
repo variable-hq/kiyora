@@ -154,6 +154,19 @@ def test_kira_overlay_keyboard_interaction_fixture():
     assert "chat overlay keyboard fixture: PASS" in result.stdout
 
 
+def test_reference_actions_do_not_switch_the_selected_profile():
+    js = (ROOT / "static/app.js").read_text()
+
+    assert "preferredEditProfile" not in js
+    assert "maybeAutoProfile" not in js
+    assert "galleryReferenceProfile" not in js
+    use = js[js.index("async function useAsInput"):js.index("async function compareWithParent")]
+    assert "profileAcceptsReference(profile, upload.kind)" in use
+    assert "Choose a profile that accepts this" in use
+    assert "PROFILE_STORAGE" not in use
+    assert "state.uploads = [upload]" in use
+
+
 def test_history_queued_rows_have_a_delete_icon_action():
     js = (ROOT / "static/app.js").read_text()
 

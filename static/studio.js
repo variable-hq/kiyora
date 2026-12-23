@@ -26,6 +26,7 @@ const STUDIO = {
   projectRequest: 0,
   resume: new Map(),
   editSources: new Map(),
+  editProfiles: new Map(),
   editProjectId: null,
   transfer: { projectId: null, source: null, detail: null, request: null },
 };
@@ -1594,6 +1595,8 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
 
   const target = studioTargetMedia(STUDIO.project);
   const anchor = STUDIO.project?.anchor || {};
+  const edit = studioIsEdit(STUDIO.project);
+  const hasItemRefs = Boolean((item.reference_ids || []).length);
   const profileField = document.createElement("label");
   profileField.className = "field";
   const profileText = document.createElement("span");
@@ -1601,20 +1604,30 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
   const profileSelect = document.createElement("select");
   profileSelect.id = "studio-item-profile";
   const anchorKind = studioAnchorMedia(STUDIO.project);
-  const candidates = state.profiles.filter(
-    (profile) => profile.kind === target && !profile.utility && profile.available &&
-      (profile.max_inputs === 0 || !anchor.upload_id ||
-        profile.requires_input === anchorKind) &&
-      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
-  );
+  const candidates = state.profiles.filter((profile) => {
+    const matches = profile.kind === target && !profile.utility && profile.available &&
+      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile));
+    if (!matches) return false;
+    if (edit || hasItemRefs) {
+      return Number(profile.max_inputs) >= 1 && profile.requires_input === target;
+    }
+    return profile.max_inputs === 0 || !anchor.upload_id ||
+      profile.requires_input === anchorKind;
+  });
   appendProfileOptions(profileSelect, candidates, { withTier: false });
   const settings = STUDIO.project?.settings || {};
   const storedProfile = STUDIO.itemProfiles[item.id] || item.profile;
   let preferred = storedProfile;
   if (!preferred) {
-    preferred = anchor.upload_id
-      ? (settings.continue_from === "seed" ? settings.draft_profile : settings.produce_profile)
-      : settings.draft_profile;
+    if (edit) {
+      preferred = studioSelectedEditProfile(STUDIO.project)?.id
+        || settings.produce_profile
+        || settings.draft_profile;
+    } else {
+      preferred = anchor.upload_id
+        ? (settings.continue_from === "seed" ? settings.draft_profile : settings.produce_profile)
+        : settings.draft_profile;
+    }
   }
   if (candidates.some((profile) => profile.id === preferred)) {
     profileSelect.value = preferred;
@@ -2982,6 +2995,49 @@ function studioEditSources(projectId = STUDIO.project?.id) {
   return STUDIO.editSources.get(projectId) || [];
 }
 
+function studioEditProfileCandidates(project = STUDIO.project) {
+  if (!project) return [];
+  const target = studioTargetMedia(project);
+  return state.profiles.filter(
+    (profile) => profile.kind === target && !profile.utility && profile.available &&
+      Number(profile.max_inputs) >= 1 && profile.requires_input === target &&
+      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
+  );
+}
+
+function studioSelectedEditProfile(project = STUDIO.project) {
+  if (!project) return null;
+  const candidates = studioEditProfileCandidates(project);
+  const select = $("#studio-edit-profile");
+  const wanted = select?.value || STUDIO.editProfiles.get(project.id) ||
+    project.settings?.produce_profile || "";
+  return candidates.find((profile) => profile.id === wanted) || candidates[0] || null;
+}
+
+function renderStudioEditProfile(project) {
+  const select = $("#studio-edit-profile");
+  if (!select || !project) return;
+  const candidates = studioEditProfileCandidates(project);
+  select.innerHTML = "";
+  if (!candidates.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No available edit profile";
+    select.appendChild(option);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  appendProfileOptions(select, candidates, { withTier: false });
+  const wanted = STUDIO.editProfiles.get(project.id) ||
+    project.settings?.produce_profile || "";
+  const selected = candidates.some((profile) => profile.id === wanted)
+    ? wanted
+    : candidates[0].id;
+  select.value = selected;
+  STUDIO.editProfiles.set(project.id, selected);
+}
+
 // Staged sources belong to the project they were uploaded for, so a response for
 // one project never touches another's.
 function setStudioEditSources(projectId, sources) {
@@ -2994,6 +3050,7 @@ function renderStudioEditPanel() {
   renderStudioRunPending(project);
   renderStudioBatchPause(project);
   const edit = studioIsEdit(project);
+  if (edit) renderStudioEditProfile(project);
   const list = $("#studio-edit-sources");
   if (!list) return;
   list.innerHTML = "";
@@ -3141,6 +3198,7 @@ async function submitStudioBatchEdit(generate) {
     return;
   }
   if (STUDIO.batchRequests.has(projectId)) return;
+  const profile = studioSelectedEditProfile(project)?.id || null;
   STUDIO.batchRequests.set(projectId, { token: Symbol("studio-edit") });
   renderStudioEditPanel();
   try {
@@ -3152,6 +3210,7 @@ async function submitStudioBatchEdit(generate) {
           upload_ids: sent,
           prompt,
           generate: Boolean(generate),
+          profile,
         },
       },
     );
@@ -3193,9 +3252,14 @@ async function runStudioPending() {
   renderStudioEditPanel();
   try {
     const resume = STUDIO.resume.get(project.id);
+    const body = resume ? { ...resume.options, item_ids: resume.ids } : {};
+    if (!resume && studioIsEdit(project)) {
+      const profile = studioSelectedEditProfile(project)?.id;
+      if (profile) body.profile = profile;
+    }
     const result = await api(
       "/api/studio/projects/" + encodeURIComponent(project.id) + "/run-pending",
-      { method: "POST", json: resume ? { ...resume.options, item_ids: resume.ids } : {} },
+      { method: "POST", json: body },
     );
     STUDIO.resume.delete(project.id);
     STUDIO.batchJobs.set(
@@ -3424,6 +3488,9 @@ function bindStudio() {
   });
   $("#btn-studio-edit-add").addEventListener("click", () => submitStudioBatchEdit(false));
   $("#btn-studio-edit-run").addEventListener("click", () => submitStudioBatchEdit(true));
+  $("#studio-edit-profile").addEventListener("change", (event) => {
+    if (STUDIO.project) STUDIO.editProfiles.set(STUDIO.project.id, event.target.value);
+  });
   $("#btn-studio-run-pending").addEventListener("click", runStudioPending);
   $("#btn-studio-batch-pause").addEventListener("click", toggleStudioBatchPause);
   $("#studio-transfer-open").addEventListener("click", openStudioTransfer);

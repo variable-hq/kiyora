@@ -6876,7 +6876,23 @@ async def studio_batch_edit(project_id: str, payload: dict):
     if len(prompt) > 8000:
         raise HTTPException(400, "Prompt is too long (max 8000 characters).")
     params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    requested = payload.get("profile")
+    if requested is not None and not isinstance(requested, str):
+        raise HTTPException(400, "profile must be a string")
+    explicit = requested.strip() if isinstance(requested, str) else ""
+    profile_id = _studio_profile_id(project, explicit or None, produce=True)
+    try:
+        profile = registry.get(profile_id, check_models=False)
+    except WorkflowError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _studio_check_profile(project, profile)
     target = studio.output_media(project)
+    if profile.max_inputs() < 1 or profile.input_kind() != target:
+        raise HTTPException(
+            400,
+            f"Batch Edit needs a {target} edit profile; {profile.name} cannot edit "
+            f"{target} references.",
+        )
     specs: list[dict] = []
     seen: set[str] = set()
     for value in raw:
@@ -6900,6 +6916,7 @@ async def studio_batch_edit(project_id: str, payload: dict):
             "prompt": prompt,
             "params": params,
             "reference_ids": [upload_id],
+            "profile": profile.id,
         })
     async with _project_lock(project_id):
         if payload.get("generate"):

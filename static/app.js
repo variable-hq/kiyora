@@ -4403,35 +4403,8 @@ async function uploadFiles(fileList) {
   }
   state.uploads = state.uploads.slice(0, max);
   renderPreview();
-  const last = state.uploads[state.uploads.length - 1];
-  if (last) maybeAutoProfile(last.kind);
   if (state.uploads.length) {
     toast(`${state.uploads.length} reference${state.uploads.length === 1 ? "" : "s"} attached`, "ok");
-  }
-}
-
-function preferredEditProfile(kind) {
-  const preferredId = kind === "video" ? "wan_i2v" : "flux3_edit";
-  return state.profiles.find((p) => p.id === preferredId && p.available)
-    || state.profiles.find((p) => p.available && !p.utility
-      && p.kind === kind && p.requires_input === kind && Number(p.max_inputs) >= 1)
-    || null;
-}
-
-function maybeAutoProfile(kind) {
-  const current = selectedProfile();
-  if (current && current.requires_input) return;
-  const preferred = preferredEditProfile(kind);
-  if (preferred) {
-    $("#profile").value = preferred.id;
-    localStorage.setItem(PROFILE_STORAGE, preferred.id);
-    const changed = updateProfileMode(selectedProfile());
-    if (state.activeRecipeId && activeRecipe()?.profile !== preferred.id) {
-      state.activeRecipeId = null;
-      renderRecipes();
-    }
-    renderProfileFields();
-    if (changed) refreshScopeData();
   }
 }
 
@@ -4443,13 +4416,6 @@ function profileAcceptsReference(profile, kind) {
     && profile.requires_input === kind
     && Number(profile.max_inputs) >= 1
   );
-}
-
-function galleryReferenceProfile(kind) {
-  const preferredId = kind === "video" ? "vace_edit" : "flux3_edit";
-  return state.profiles.find(
-    (profile) => profile.id === preferredId && profileAcceptsReference(profile, kind),
-  ) || state.profiles.find((profile) => profileAcceptsReference(profile, kind)) || null;
 }
 
 function consumeGalleryReference() {
@@ -4475,14 +4441,17 @@ function consumeGalleryReference() {
     toast("The gallery reference is missing or unsupported. Nothing was attached.", "error");
     return;
   }
-  let profile = selectedProfile();
+  const profile = selectedProfile();
+  const name = upload.original_name || kind;
   if (!profileAcceptsReference(profile, kind)) {
-    profile = galleryReferenceProfile(kind);
-  }
-  if (!profile) {
+    // Keep the selected profile and stage the reference so a compatible
+    // profile can pick it up when the user chooses one.
+    state.uploads = [upload];
+    renderPreview();
     toast(
-      `No available ${kind} profile accepts this reference. Nothing was attached.`,
-      "error",
+      `${name} attached as Ref 1. Choose a profile that accepts this ` +
+        `${kind} reference to use it.`,
+      "ok",
     );
     return;
   }
@@ -4496,25 +4465,10 @@ function consumeGalleryReference() {
     );
     return;
   }
-  $("#profile").value = profile.id;
-  try {
-    localStorage.setItem(PROFILE_STORAGE, profile.id);
-  } catch (error) {
-    /* A restricted preview may block storage; selection still applies. */
-  }
-  const changed = typeof updateProfileMode === "function"
-    ? updateProfileMode(selectedProfile())
-    : false;
-  if (state.activeRecipeId && activeRecipe()?.profile !== profile.id) {
-    state.activeRecipeId = null;
-    renderRecipes();
-  }
   state.uploads = [...base, upload].slice(0, max);
-  renderProfileFields();
   renderPreview();
-  if (changed && typeof refreshScopeData === "function") refreshScopeData();
   toast(
-    `${upload.original_name || kind} attached as Ref ${state.uploads.length}. ` +
+    `${name} attached as Ref ${state.uploads.length}. ` +
       "Review the prompt, then Generate.",
     "ok",
   );
@@ -8753,22 +8707,33 @@ async function upscale(factor) {
   }
 }
 
-async function useAsInput() {  if (!state.currentJob) return;
+async function useAsInput() {
+  if (!state.currentJob) return;
   try {
     const upload = await api("/api/jobs/" + state.currentJob.id + "/use-as-input", { method: "POST" });
-    const max = Number(selectedProfile()?.max_inputs || 0);
-    state.uploads = max > 1
-      ? [...state.uploads, upload].slice(0, max)
-      : [upload];
-    renderPreview();
-    const preferred = preferredEditProfile(upload.kind);
-    if (preferred) {
-      $("#profile").value = preferred.id;
-      localStorage.setItem(PROFILE_STORAGE, preferred.id);
-      const changed = updateProfileMode(selectedProfile());
-      renderProfileFields();
-      if (changed) refreshScopeData();
+    const profile = selectedProfile();
+    const max = Number(profile?.max_inputs || 0);
+    if (!profileAcceptsReference(profile, upload.kind)) {
+      state.uploads = [upload];
+      renderPreview();
+      toast(
+        `Output attached as Ref 1. Choose a profile that accepts this ` +
+          `${upload.kind} reference to use it.`,
+        "ok",
+      );
+      return;
     }
+    const base = max === 1 ? [] : state.uploads;
+    if (base.length >= max) {
+      toast(
+        `The selected profile accepts at most ${max} ${upload.kind} reference` +
+          (max === 1 ? "" : "s") + ". Nothing was attached.",
+        "error",
+      );
+      return;
+    }
+    state.uploads = [...base, upload].slice(0, max);
+    renderPreview();
     toast(max > 1 ? "Output added as a reference" : "Output attached as input", "ok");
   } catch (error) {
     toast("Could not attach: " + error.message, "error");

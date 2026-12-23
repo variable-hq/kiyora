@@ -230,7 +230,8 @@ and [kira.md](guides/kira.md).
   `#btn-studio-batch-generate`), `#studio-item-params` (profile fields and preset
   axes), `#studio-item-recipe` (`#studio-item-recipe-select`,
   `#btn-studio-apply-recipe`), `#studio-item-refs` (reference checkboxes),
-  `#studio-item-cast` (cast checkboxes), `#btn-studio-batch-pause`
+  `#studio-item-cast` (cast checkboxes), `#studio-edit-batch`
+  (`#studio-edit-profile` stored on new items), `#btn-studio-batch-pause`
   (Pause/Resume pending Batch Edit takes), `#studio-strip`, `#studio-export` (`#studio-stitch`,
   `#studio-stitch-link`, `#studio-stitch-note`, `#studio-export-sheet`,
   `#studio-export-zip`, `#studio-export-mp4`, `#studio-export-link`) and

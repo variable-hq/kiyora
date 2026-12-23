@@ -281,6 +281,7 @@ def add_items(project_id: str, specs: list[dict[str, Any]]) -> list[dict[str, An
             "params": params,
             "reference_ids": [str(ref) for ref in references if str(ref).strip()],
             "asset_ids": [str(ref) for ref in assets if str(ref).strip()],
+            "profile": str(spec.get("profile") or "").strip()[:100],
         }))
         position += 1
     db.touch_project(project_id)

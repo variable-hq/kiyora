@@ -30,7 +30,11 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Prompt / Negative** — the description and exclusions.
 - **Enhance prompt** — rewrites a short prompt with the assistant provider chosen in Settings → Assistant → Provider (local Qwen by default), the same one Chat uses.
 - **Drop zone** — image or video input for edit/animate profiles. It is hidden
-  when the selected profile does not use an input.
+  when the selected profile does not use an input. Attaching a reference from
+  **Use as input** or the gallery never changes the selected profile: a
+  compatible profile receives the reference normally, while an incompatible or
+  text-only profile keeps its selection and stages the file with a prompt to
+  choose a compatible profile.
 - **Presets** — quality/effort, aspect, creativity (per profile).
 - **Advanced** — raw steps, CFG, width, height, seed, LoRA mode/weights. Model
   filenames sit behind a **Weights · Default / Custom** switch: Default sends no

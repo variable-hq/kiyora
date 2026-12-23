@@ -115,3 +115,16 @@ def test_studio_recipe_and_batch_pause_controls_are_wired():
     assert "studio-item-recipe-select" in js
     assert "btn-studio-apply-recipe" in js
     assert "/recipe" in js
+
+
+def test_batch_edit_profile_selector_is_persisted_per_item():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/studio.js").read_text()
+
+    assert 'id="studio-edit-profile"' in html
+    assert "studioEditProfiles" in js or "editProfiles: new Map()" in js
+    assert "renderStudioEditProfile" in js
+    assert "studioSelectedEditProfile" in js
+    assert "STUDIO.editProfiles.set" in js
+    assert "profile," in js
+    assert "body.profile = profile" in js

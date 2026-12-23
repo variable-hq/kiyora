@@ -35,11 +35,15 @@ workflow projects that move through **draft → lock → produce**:
   lock: `POST /api/studio/projects/{id}/batch-edit` makes one board item per
   uploaded source image (its `reference_ids`) with one shared edit instruction,
   and `POST .../run-pending` queues every item with no take in flight or
-  accepted. The produce profile runs without an anchor in this workflow.
-  `POST .../batch-pause` with `{"paused": true|false}` holds or releases queued
-  takes: the active take finishes while the worker skips held jobs, and resume
-  wakes the queue. The inspector's **Pause pending** / **Resume pending** CTA
-  drives it, and progress labels queued work as paused.
+  accepted. Batch Edit defaults to **SDXL (Edit)** (`sdxl_edit`), not Flux 3
+  Klein (Ref). The panel's **Edit profile** selector sends `profile` (must be a
+  profile that accepts the project's media kind), and every created item stores
+  that profile so later runs and resumes keep the chosen profile instead of
+  following a changed default. The produce profile runs without an anchor in
+  this workflow. `POST .../batch-pause` with `{"paused": true|false}` holds or
+  releases queued takes: the active take finishes while the worker skips held
+  jobs, and resume wakes the queue. The inspector's **Pause pending** /
+  **Resume pending** CTA drives it, and progress labels queued work as paused.
 - **Recipes in Studio** (`POST /api/studio/projects/{id}/items/{item_id}/recipe`)
   copy a saved recipe's profile, presets, params, LoRAs, negative and prompt
   suffix to the item; the item stores `profile`, `recipe_id` and `recipe_name`,

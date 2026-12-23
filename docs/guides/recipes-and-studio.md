@@ -59,7 +59,10 @@ normal job queue, so the GPU still runs one job at a time.
 
 **Batch Edit** projects bring in existing images: **Add images** stages the
 sources, one instruction applies to all, and each image becomes a board item.
-**Add & edit all** queues them; **Run pending** retries anything without a take.
+The panel's **Edit profile** selector defaults to **SDXL (Edit)** and is stored
+on each new item, so changing the selection for a later batch is not pulled back
+to Flux 3 Klein (Ref) by a previous run. **Add & edit all** queues them; **Run
+pending** retries anything without a take.
 **Pause pending** holds every queued Batch Edit take without interrupting the
 active one, and becomes **Resume pending** once the queue is held. **Assets**
 moves cast, pinned references and the look between projects, or through an
