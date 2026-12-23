@@ -2695,6 +2695,182 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
         assert job["params"]["presets"]["quality"] == "standard"
 
 
+def _anchor_output_job(job_id: str, project_id: str, item_id: str) -> None:
+    output_dir = config.OUTPUT_DIR / job_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "image.png").write_bytes(b"png")
+    db.create_job({
+        "id": job_id,
+        "profile": "sdxl_fast",
+        "prompt": "anchor",
+        "status": "succeeded",
+        "params": {"seed": 11},
+        "project_id": project_id,
+        "item_id": item_id,
+        "created_at": db.now_iso(),
+    })
+    db.update_job(job_id, outputs=[f"{job_id}/image.png"])
+
+
+def test_locked_run_pending_ignores_a_saved_draft_default_profile(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    calls = _fake_enqueue(monkeypatch)
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Draft default", "template": "free",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        items = client.post(f"{base}/items", json={
+            "items": [
+                {"kind": "panel", "label": "Anchor", "prompt": "the dock"},
+                {"kind": "panel", "label": "Pending", "prompt": "the pier"},
+            ],
+        }).json()["items"]
+        anchor_item, pending_item = items
+        saved = client.post(f"{base}/items/{pending_item['id']}", json={
+            "profile": "sdxl_fast",
+        })
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["profile"] == ""
+        _anchor_output_job("a" * 32, project["id"], anchor_item["id"])
+        locked = client.post(f"{base}/lock", json={"job_id": "a" * 32})
+        assert locked.status_code == 200, locked.text
+
+        resumed = client.post(f"{base}/run-pending", json={
+            "item_ids": [pending_item["id"]],
+        })
+        assert resumed.status_code == 200, resumed.text
+        job = resumed.json()["jobs"][0]
+        assert job["profile"] == "flux3_edit"
+        assert calls["profiles"] == ["flux3_edit"]
+
+
+def test_locked_item_generate_ignores_a_saved_draft_default_profile(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    calls = _fake_enqueue(monkeypatch)
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Draft generate", "template": "free",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/items", json={
+            "items": [{"kind": "panel", "prompt": "the dock"}],
+        }).json()["items"][0]
+        assert client.post(f"{base}/items/{item['id']}", json={
+            "profile": "sdxl_fast",
+        }).json()["profile"] == ""
+        _anchor_output_job("b" * 32, project["id"], item["id"])
+        assert client.post(f"{base}/lock", json={
+            "job_id": "b" * 32,
+        }).status_code == 200
+
+        made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 200, made.text
+        assert made.json()["profile"] == "flux3_edit"
+        assert calls["profiles"] == ["flux3_edit"]
+
+        deliberate = client.post(f"{base}/items/{item['id']}", json={
+            "profile": "sdxl_photo",
+        })
+        assert deliberate.status_code == 200
+        assert deliberate.json()["profile"] == "sdxl_photo"
+
+
+def test_run_pending_reports_stored_item_profile_precedence(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    calls = _fake_enqueue(monkeypatch)
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Stored profile", "template": "single",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/items", json={
+            "items": [{"kind": "panel", "prompt": "the dock"}],
+        }).json()["items"][0]
+        stored = client.post(f"{base}/items/{item['id']}", json={
+            "profile": "sdxl_photo",
+        })
+        assert stored.json()["profile"] == "sdxl_photo"
+
+        resumed = client.post(f"{base}/run-pending", json={
+            "profile": "sdxl_fast",
+        })
+        assert resumed.status_code == 200, resumed.text
+        body = resumed.json()
+        assert body["jobs"][0]["profile"] == "sdxl_photo"
+        assert body["requested_profile"] == "sdxl_fast"
+        assert body["profiles"] == ["sdxl_photo"]
+        assert "stored profile takes precedence" in body["profile_notice"]
+        assert calls["profiles"] == ["sdxl_photo"]
+
+
+def test_changing_profile_clears_recipe_association(temp_db_for_api, monkeypatch):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    monkeypatch.setattr(config, "RECIPES_FILE", temp_db_for_api.config.DATA_DIR / "recipes.json")
+    with TestClient(main.app) as client:
+        recipe = client.post("/api/recipes", json={
+            "name": "Warm", "profile": "sdxl_photo",
+        }).json()
+        project = client.post("/api/studio/projects", json={
+            "name": "Recipe switch", "template": "single",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/items", json={
+            "items": [{"kind": "panel", "prompt": "the dock"}],
+        }).json()["items"][0]
+        applied = client.post(f"{base}/items/{item['id']}/recipe", json={
+            "recipe_id": recipe["id"],
+        })
+        assert applied.json()["recipe_id"] == recipe["id"]
+        changed = client.post(f"{base}/items/{item['id']}", json={
+            "profile": "sdxl_fast",
+        })
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["profile"] == "sdxl_fast"
+        assert changed.json()["recipe_id"] is None
+        assert changed.json()["recipe_name"] is None
+
+
+def test_deleting_paused_project_cancels_held_takes(temp_db_for_api):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Delete paused", "template": "edit",
+        }).json()
+        assert client.post(
+            f"/api/studio/projects/{project['id']}/batch-pause",
+            json={"paused": True},
+        ).status_code == 200
+        db.create_job({
+            "id": "c" * 32,
+            "profile": "sdxl_edit",
+            "prompt": "held",
+            "project_id": project["id"],
+            "created_at": db.now_iso(),
+        })
+        deleted = client.delete(f"/api/studio/projects/{project['id']}")
+        assert deleted.status_code == 200
+        job = db.get_job("c" * 32)
+        assert job["status"] == "cancelled"
+        assert job["error_type"] == "cancelled"
+        assert job["project_id"] is None
+
+
 def test_batch_pause_endpoint_controls_only_batch_edit_projects(temp_db_for_api):
     from app.main import app
 

@@ -510,16 +510,34 @@ def count_jobs(status: str | None = None, mode: str | None = None) -> int:
         return int(conn.execute(sql, params).fetchone()["n"])
 
 
+def _paused_project_ids(conn: sqlite3.Connection) -> set[str]:
+    """Projects whose queued Batch Edit takes are held by `batch_paused`."""
+    rows = conn.execute("SELECT id, settings FROM projects").fetchall()
+    paused: set[str] = set()
+    for row in rows:
+        settings = _load_json(row["settings"], {})
+        if isinstance(settings, dict) and settings.get("batch_paused"):
+            paused.add(str(row["id"]))
+    return paused
+
+
 def active_queue_counts() -> dict[str, int]:
-    """Queued and running jobs across every scope: the one shared queue, cheaply."""
+    """Queued and running jobs across every scope: the one shared queue, cheaply.
+
+    Held Batch Edit takes stay `queued` in the database but are excluded from the
+    runnable queue depth, so they neither inflate positions nor use agent slots.
+    """
     counts = {"queued": 0, "running": 0}
     with connect() as conn:
+        paused = _paused_project_ids(conn)
         rows = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM jobs "
-            "WHERE status IN ('queued', 'running') GROUP BY status"
+            "SELECT project_id, status FROM jobs "
+            "WHERE status IN ('queued', 'running')"
         ).fetchall()
     for row in rows:
-        counts[row["status"]] = int(row["n"])
+        if row["status"] == "queued" and row["project_id"] in paused:
+            continue
+        counts[row["status"]] += 1
     return counts
 
 
@@ -530,13 +548,16 @@ def active_counts_by_mode() -> dict[str, dict[str, int]]:
         "paid": {"queued": 0, "running": 0},
     }
     with connect() as conn:
+        paused = _paused_project_ids(conn)
         rows = conn.execute(
-            "SELECT mode, status, COUNT(*) AS n FROM jobs "
-            "WHERE status IN ('queued', 'running') GROUP BY mode, status"
+            "SELECT project_id, mode, status FROM jobs "
+            "WHERE status IN ('queued', 'running')"
         ).fetchall()
     for row in rows:
+        if row["status"] == "queued" and row["project_id"] in paused:
+            continue
         bucket = scopes.setdefault(row["mode"], {"queued": 0, "running": 0})
-        bucket[row["status"]] = int(row["n"])
+        bucket[row["status"]] += 1
     return scopes
 
 
@@ -673,11 +694,15 @@ def queue_position(job: dict[str, Any]) -> int:
     if job.get("status") != "queued":
         return 0
     with connect() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued' AND created_at < ?",
+        paused = _paused_project_ids(conn)
+        if job.get("project_id") in paused:
+            return 0
+        rows = conn.execute(
+            "SELECT project_id FROM jobs WHERE status = 'queued' AND created_at < ?",
             (job["created_at"],),
-        ).fetchone()
-    return int(row["n"]) + 1
+        ).fetchall()
+    ahead = sum(1 for row in rows if row["project_id"] not in paused)
+    return ahead + 1
 
 
 def recover_interrupted() -> list[dict[str, str]]:
@@ -1012,6 +1037,25 @@ def touch_project(project_id: str) -> None:
         conn.execute(
             "UPDATE projects SET updated_at = ? WHERE id = ?", (now_iso(), project_id)
         )
+
+
+def cancel_queued_project_jobs(project_id: str) -> list[str]:
+    """Cancel queued jobs belonging to one project, returning their ids."""
+    finished = now_iso()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM jobs WHERE project_id = ? AND status = 'queued'",
+            (project_id,),
+        ).fetchall()
+        ids = [str(row["id"]) for row in rows]
+        if ids:
+            conn.execute(
+                "UPDATE jobs SET status = 'cancelled', completed_at = ?, "
+                "error = ?, error_type = 'cancelled' "
+                "WHERE project_id = ? AND status = 'queued'",
+                (finished, "Cancelled because its project was deleted.", project_id),
+            )
+    return ids
 
 
 def delete_project(project_id: str) -> bool:

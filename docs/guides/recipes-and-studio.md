@@ -30,8 +30,10 @@ Studio's inspector also has a **Recipe** section for the selected scene. Applyin
 a recipe copies its saved prompt (when present), profile, presets, parameters,
 LoRAs, negative prompt and prompt suffix to that item, while references stay
 managed by Studio's board, cast and locked direction. Re-applying another recipe
-replaces that saved look; the item keeps any marked image area. Generated takes
-carry the recipe id and name, so the result badge can update or save the recipe.
+replaces that saved look; the item keeps any marked image area. Changing the
+item's profile away from the recipe clears its recipe association. Generated
+takes carry the recipe id and name, so the result badge can update or save the
+recipe.
 
 **Studio** is a dedicated view for a workflow project, opened from the header's
 **Create │ Studio** toggle. Projects and starters are grouped under **Image**

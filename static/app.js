@@ -3649,6 +3649,11 @@ function renderProfileWarnings(profile) {
         ? `This profile needs 1–${profile.max_inputs} image references.`
         : "This profile needs an image input.",
     );
+  } else if (!profile.requires_input && state.uploads.length) {
+    warnings.push(
+      "The attached reference stays staged but is not sent with this profile. " +
+      "Choose a profile that accepts a reference, or remove it.",
+    );
   }
   if (!warningsEl) return;
   if (missingModels.length) {
@@ -3755,7 +3760,7 @@ function renderProfileFields() {
   const needsInput = Boolean(profile.requires_input);
   const maxInputs = Number(profile.max_inputs || 0);
   $("#btn-use-input").textContent = maxInputs > 1 ? "Add as reference" : "Use as input";
-  $("#dropzone").classList.toggle("hidden", !needsInput);
+  $("#dropzone").classList.toggle("hidden", !needsInput && !state.uploads.length);
   const inputKind = profile.requires_input;
   const fileInput = $("#file-input");
   fileInput.multiple = maxInputs > 1;

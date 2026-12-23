@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +24,26 @@ class ComfyError(RuntimeError):
 
 class ComfyFolderPathsUnsupported(ComfyError):
     """The renderer does not expose its internal model folder paths."""
+
+
+class ComfyTargetedInterruptUnsupported(ComfyError):
+    """The renderer predates prompt-scoped `/interrupt` support."""
+
+
+#: ComfyUI added the optional `prompt_id` body to `/interrupt` in v0.3.57.
+#: Older servers ignore the body and would interrupt whatever is running, so
+#: stop falls back to not interrupting shared execution on those versions.
+COMFY_TARGETED_INTERRUPT_MIN_VERSION = (0, 3, 57)
+
+
+def _version_tuple(value: Any) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in str(value or "").strip().lstrip("vV").split("."):
+        match = re.match(r"\d+", piece)
+        if not match:
+            break
+        parts.append(int(match.group()))
+    return tuple(parts)
 
 
 @dataclass(frozen=True)
@@ -192,11 +213,29 @@ class ComfyClient:
     async def interrupt(self) -> None:
         await self._client.post("/interrupt")
 
+    async def supports_targeted_interrupt(self) -> bool:
+        """Whether ComfyUI is new enough to scope `/interrupt` to a prompt id."""
+        try:
+            stats = await self.system_stats(timeout=3.0)
+        except Exception:
+            return False
+        system = stats.get("system") if isinstance(stats, dict) else None
+        version = system.get("comfyui_version") if isinstance(system, dict) else None
+        parsed = _version_tuple(version)
+        if not parsed:
+            return False
+        padded = parsed + (0,) * max(0, 3 - len(parsed))
+        return padded >= COMFY_TARGETED_INTERRUPT_MIN_VERSION
+
     async def interrupt_prompt(self, prompt_id: str) -> None:
         """Ask ComfyUI to interrupt one specific running prompt."""
         prompt_id = str(prompt_id or "").strip()
         if not prompt_id:
             raise ComfyError("A prompt id is required to interrupt a prompt")
+        if not await self.supports_targeted_interrupt():
+            raise ComfyTargetedInterruptUnsupported(
+                "ComfyUI 0.3.57 or newer is required for prompt-scoped interrupt"
+            )
         response = await self._client.post(
             "/interrupt", json={"prompt_id": prompt_id}
         )

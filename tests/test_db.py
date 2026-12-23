@@ -134,6 +134,35 @@ def test_active_counts_by_mode_splits_the_queue(temp_db):
     assert counts["paid"] == {"queued": 0, "running": 1}
 
 
+def test_paused_takes_are_excluded_from_queue_positions_and_agent_depth(temp_db):
+    from app import studio
+
+    project = studio.create_project("Paused counts", "edit")
+    studio.set_batch_paused(project["id"], True)
+    temp_db.create_job({
+        "id": "held",
+        "profile": "sdxl_edit",
+        "prompt": "held",
+        "project_id": project["id"],
+        "created_at": "2026-01-01T00:00:01.000+00:00",
+    })
+    temp_db.create_job({
+        "id": "next",
+        "profile": "sdxl_fast",
+        "prompt": "next",
+        "created_at": "2026-01-01T00:00:02.000+00:00",
+    })
+
+    assert temp_db.queue_position(temp_db.get_job("held")) == 0
+    assert temp_db.queue_position(temp_db.get_job("next")) == 1
+    assert temp_db.active_queue_counts() == {"queued": 1, "running": 0}
+    assert temp_db.active_counts_by_mode()["local"] == {"queued": 1, "running": 0}
+
+    studio.set_batch_paused(project["id"], False)
+    assert temp_db.queue_position(temp_db.get_job("held")) == 1
+    assert temp_db.active_queue_counts()["queued"] == 2
+
+
 def test_mode_migration_adds_column_and_index(temp_db):
     with temp_db.connect() as conn:
         conn.execute("DROP INDEX IF EXISTS idx_jobs_mode_created")

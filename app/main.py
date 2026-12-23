@@ -6139,6 +6139,14 @@ def _studio_profile_id(project: dict, requested: str | None, produce: bool) -> s
     return profile_id
 
 
+def _studio_phase_profile_default(project: dict) -> str:
+    """The profile an item follows without a stored override in this project phase."""
+    settings = project.get("settings") or {}
+    anchor = project.get("anchor") or {}
+    producing = bool(anchor.get("upload_id")) or settings.get("workflow") == "edit"
+    return _studio_profile_id(project, None, produce=producing)
+
+
 def _studio_item_state(item: dict, jobs: list[dict]) -> str:
     active = [job for job in jobs if job.get("status") in {"queued", "running"}]
     if active:
@@ -6506,6 +6514,14 @@ def _remove_export_file(relative: str) -> bool:
 @app.delete("/api/studio/projects/{project_id}")
 async def studio_delete_project(project_id: str, keep_jobs: bool = True):
     project = _require_studio_project(project_id)
+    if keep_jobs and bool((project.get("settings") or {}).get("batch_paused")):
+        # The pause flag lives on the project; without cancelling its held takes
+        # first, clearing project_id would make them runnable after deletion.
+        held = db.cancel_queued_project_jobs(project_id)
+        for job_id in held:
+            paid.release(job_id)
+        if held:
+            event("studio_held_jobs_cancelled", project=project_id, jobs=len(held))
     if not keep_jobs:
         if db.has_active_project_jobs(project_id):
             raise HTTPException(409, "Stop this project's jobs before deleting them")
@@ -6971,7 +6987,20 @@ async def studio_run_pending(project_id: str, payload: dict | None = None):
             event("studio_run_pending_partial", project=project_id, jobs=len(partial.jobs))
             return _studio_partial_response(project_id, items, partial, payload)
     event("studio_run_pending", project=project_id, jobs=len(jobs))
-    return {"jobs": jobs, "project": _studio_detail(project_id)}
+    profiles = [str(job.get("profile") or "") for job in jobs]
+    requested = str(payload.get("profile") or "").strip() or None
+    response: dict[str, Any] = {
+        "jobs": jobs,
+        "profiles": profiles,
+        "requested_profile": requested,
+        "project": _studio_detail(project_id),
+    }
+    if requested and any(profile != requested for profile in profiles):
+        response["profile_notice"] = (
+            "An item's stored profile takes precedence over the request profile; "
+            f"requested {requested}, queued {', '.join(sorted(set(profiles)))}."
+        )
+    return response
 
 
 @app.post("/api/studio/projects/{project_id}/import")
@@ -7160,7 +7189,7 @@ async def studio_revise_item(project_id: str, item_id: str, payload: dict):
 @app.post("/api/studio/projects/{project_id}/items/{item_id}")
 async def studio_update_item(project_id: str, item_id: str, payload: dict):
     project = _require_studio_project(project_id)
-    _studio_require_item(project_id, item_id)
+    item = _studio_require_item(project_id, item_id)
     allowed = {
         "label", "prompt", "params", "reference_ids", "asset_ids", "position", "profile",
     }
@@ -7178,6 +7207,25 @@ async def studio_update_item(project_id: str, item_id: str, payload: dict):
             except WorkflowError as exc:
                 raise HTTPException(400, f"Unknown profile: {fields['profile']}") from exc
             _studio_check_profile(project, profile)
+        workflow = str((project.get("settings") or {}).get("workflow") or "")
+        if (
+            "profile" in fields
+            and fields["profile"] != str(item.get("profile") or "")
+            and item.get("recipe_id")
+        ):
+            # Changing the setup breaks the recipe association; Update recipe
+            # must not overwrite the recipe from a different look.
+            fields["recipe_id"] = None
+            fields["recipe_name"] = None
+        if (
+            fields["profile"]
+            and not item.get("recipe_id")
+            and workflow != "edit"
+            and fields["profile"] == _studio_phase_profile_default(project)
+        ):
+            # A profile equal to the current phase default is not an override;
+            # storing it would freeze a draft default across Lock.
+            fields["profile"] = ""
     if "params" in fields and not isinstance(fields["params"], dict):
         raise HTTPException(400, "params must be an object")
     if "params" in fields:

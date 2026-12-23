@@ -128,3 +128,25 @@ def test_batch_edit_profile_selector_is_persisted_per_item():
     assert "STUDIO.editProfiles.set" in js
     assert "profile," in js
     assert "body.profile = profile" in js
+
+
+def test_studio_recipe_params_and_profile_choice_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-recipes-profile-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio recipe params and profile choice fixture: PASS" in result.stdout
+
+
+def test_studio_collect_params_preserves_recipe_look_keys():
+    js = (ROOT / "static/studio.js").read_text()
+
+    for key in ("negative", "prompt_suffix", "loras", "lora_mode", "seed", "region"):
+        assert f'"{key}"' in js.split("const preserved = new Set([", 1)[1].split("]);", 1)[0]
+    assert "function studioItemProfileChoice(item)" in js
+    assert "if (chosenProfile) body.profile = chosenProfile;" in js
+    assert "delete STUDIO.itemProfiles[item.id];" in js

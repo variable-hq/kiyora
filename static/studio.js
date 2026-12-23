@@ -1521,7 +1521,7 @@ async function applyStudioRecipe(item, recipeId) {
       "/items/" + encodeURIComponent(item.id) + "/recipe",
       { method: "POST", json: { recipe_id: recipeId } },
     );
-    STUDIO.itemProfiles[item.id] = updated.profile || "";
+    delete STUDIO.itemProfiles[item.id];
     toast(`Recipe applied: ${recipe?.name || updated.recipe_name || recipeId}`, "ok");
     await refreshStudioProject({ quiet: true });
   } catch (error) {
@@ -1916,11 +1916,15 @@ function collectStudioParams(item, profile) {
       if (select.value) presets[select.dataset.preset] = select.value;
     }
   }
-  // Drop overrides that belong to a profile this item is no longer using.
+  // Drop overrides that belong to a profile this item is no longer using, but
+  // keep look/control keys that recipes and Advanced store outside profile fields.
   if (profile) {
     const allowed = new Set((profile.fields || []).map((field) => field.key));
+    const preserved = new Set([
+      "seed", "region", "negative", "prompt_suffix", "loras", "lora_mode",
+    ]);
     for (const key of Object.keys(base)) {
-      if (key !== "seed" && key !== "region" && !allowed.has(key)) delete base[key];
+      if (!preserved.has(key) && !allowed.has(key)) delete base[key];
     }
   }
   if (Object.keys(presets).length) base.presets = presets;
@@ -2719,16 +2723,23 @@ async function stitchStudioProject() {
   }
 }
 
+function studioItemProfileChoice(item) {
+  return Object.prototype.hasOwnProperty.call(STUDIO.itemProfiles, item.id)
+    ? STUDIO.itemProfiles[item.id] || null
+    : null;
+}
+
 async function saveStudioItem(item) {
   const prompt = $("#studio-item-prompt")?.value ?? item.prompt;
   const label = $("#studio-item-label")?.value ?? item.label;
   const profile = $("#studio-item-profile")?.value || null;
+  const chosenProfile = studioItemProfileChoice(item);
   const params = collectStudioParams(item, profile ? studioProfile(profile) : null);
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
-    if (profile) body.profile = profile;
+    if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2736,6 +2747,7 @@ async function saveStudioItem(item) {
       "/items/" + encodeURIComponent(item.id),
       { method: "POST", json: body },
     );
+    delete STUDIO.itemProfiles[item.id];
     toast("Item saved", "ok");
     await refreshStudioProject({ quiet: true });
   } catch (error) {
@@ -2751,12 +2763,13 @@ async function generateStudioItem(item) {
   const prompt = $("#studio-item-prompt")?.value ?? item.prompt;
   const label = $("#studio-item-label")?.value ?? item.label;
   const profile = $("#studio-item-profile")?.value || null;
+  const chosenProfile = studioItemProfileChoice(item);
   const params = collectStudioParams(item, profile ? studioProfile(profile) : null);
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
-    if (profile) body.profile = profile;
+    if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2767,8 +2780,9 @@ async function generateStudioItem(item) {
     await api(
       "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
       "/items/" + encodeURIComponent(item.id) + "/generate",
-      { method: "POST", json: profile ? { profile } : {} },
+      { method: "POST", json: chosenProfile ? { profile: chosenProfile } : {} },
     );
+    delete STUDIO.itemProfiles[item.id];
     toast("Queued", "ok");
     await refreshStudioProject();
   } catch (error) {

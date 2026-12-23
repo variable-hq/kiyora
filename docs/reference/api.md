@@ -52,12 +52,13 @@ set, send it as `X-API-Token`.
 | POST | `/api/studio/projects` | create `{name, template, settings?}` |
 | GET | `/api/studio/projects/{id}` | project, items, take snapshots |
 | PATCH | `/api/studio/projects/{id}` | rename, change stage/settings |
-| DELETE | `/api/studio/projects/{id}` | delete; jobs kept unless `?keep_jobs=false` |
+| DELETE | `/api/studio/projects/{id}` | delete; jobs kept unless `?keep_jobs=false`; held queued takes are cancelled when a paused project is deleted |
 | POST | `/api/studio/projects/{id}/draft` | `{prompt, count, profile?}` creates one item with N takes |
 | POST | `/api/studio/projects/{id}/lock` | `{job_id, continue_from?}` sets the anchor |
 | POST | `/api/studio/projects/{id}/unlock` | clear the anchor |
 | POST | `/api/studio/projects/{id}/batch` | `{prompts, generate?}` add items from lines and optionally queue takes |
-| POST | `/api/studio/projects/{id}/batch-pause` | `{paused: true\|false}` hold or release queued Batch Edit takes without stopping the active one |
+| POST | `/api/studio/projects/{id}/run-pending` | `{profile?, params?, item_ids?}` queue pending items; an item's stored profile takes precedence over the request `profile` and the response reports `requested_profile`, `profiles` and `profile_notice` |
+| POST | `/api/studio/projects/{id}/batch-pause` | `{paused: true\|false}` hold or release queued Batch Edit takes without stopping the active one; held takes are excluded from queue positions and agent queue limits |
 | POST | `/api/studio/projects/{id}/stitch` | join the accepted clips in board order |
 | POST | `/api/studio/projects/{id}/export` | `{format: "sheet"\|"zip"\|"mp4"}` accepted takes |
 | POST | `/api/studio/projects/{id}/items` | `{items:[…]}` add board items |

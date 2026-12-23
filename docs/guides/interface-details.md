@@ -43,7 +43,10 @@ The full behaviour of the Create view, result viewer, history, compare and metri
   (prompt included); apply, save, import or manage from the item's icon menu
   without leaving Create. The prompt appears as an editable field in the recipe
   form and view, not in the recipe row label.
-- **Generate** — queues the job. `Ctrl/Cmd+Enter` works too.
+- **Generate** — queues the job. `Ctrl/Cmd+Enter` works too. A reference staged
+  while a text-only profile is selected stays visible in the Reference card with
+  its remove button so it can be dropped or used after picking a compatible
+  profile.
 
 **Result panel**
 
@@ -53,7 +56,8 @@ result arrows; **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),
 compare and **Stop** (running) or **Remove from queue** (queued) sit centered
 under the media. **Stop** interrupts the running ComfyUI prompt so the render
-ends, then confirms cleanup. A selected recipe's name appears beside the Result
+ends, then confirms cleanup; targeted interrupts need ComfyUI 0.3.57 or newer,
+and older renderers fall back to leaving shared execution running. A selected recipe's name appears beside the Result
 heading and in Details. Finished jobs get a folded **Revise** section.
 
 While a job runs, a live **GPU / VRAM / RAM** line sits under the progress bar.

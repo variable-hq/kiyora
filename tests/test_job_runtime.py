@@ -1208,6 +1208,30 @@ async def test_pending_prompt_that_becomes_running_is_interrupted():
     assert client.calls == ["comfy:remove", "comfy:interrupt-prompt:owned"]
 
 
+@pytest.mark.asyncio
+async def test_older_comfyui_falls_back_to_not_interrupting_running_prompt():
+    from app.comfy import ComfyTargetedInterruptUnsupported
+
+    client = FakeComfyClient([])
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def unsupported(prompt_id):
+        client.calls.append(f"comfy:unsupported:{prompt_id}")
+        raise ComfyTargetedInterruptUnsupported(
+            "ComfyUI 0.3.57 or newer is required"
+        )
+
+    client.interrupt_prompt = unsupported
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+
+    result = await worker._cancel_owned_prompt(client, "owned", timeout_s=0.2)
+
+    assert result["running_interrupted"] is False
+    assert result["confirmed"] is False
+    assert "0.3.57" in result["reason"]
+    assert client.calls == ["comfy:unsupported:owned"]
+
+
 @pytest.mark.parametrize(
     ("status", "error_type", "phase"),
     [
@@ -2097,6 +2121,10 @@ async def test_comfy_client_checked_cancel_rejects_http_failure(method):
     from app.comfy import ComfyClient, ComfyError
 
     def handler(request):
+        if request.url.path == "/system_stats":
+            return httpx.Response(
+                200, json={"system": {"comfyui_version": "0.3.57"}},
+            )
         return httpx.Response(503, text="unavailable")
 
     client = ComfyClient(base_url="https://gpu.example")
@@ -2125,6 +2153,10 @@ async def test_comfy_client_interrupt_prompt_targets_one_prompt():
     seen: dict[str, object] = {}
 
     def handler(request):
+        if request.url.path == "/system_stats":
+            return httpx.Response(
+                200, json={"system": {"comfyui_version": "0.3.57"}},
+            )
         seen["path"] = request.url.path
         seen["body"] = json.loads(request.content)
         return httpx.Response(200)
@@ -2143,6 +2175,37 @@ async def test_comfy_client_interrupt_prompt_targets_one_prompt():
         "path": "/interrupt",
         "body": {"prompt_id": "prompt-1"},
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["0.3.56", "", None])
+async def test_comfy_client_skips_targeted_interrupt_on_older_or_unknown_version(
+    version,
+):
+    from app.comfy import ComfyClient, ComfyTargetedInterruptUnsupported
+
+    calls: list[str] = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/system_stats":
+            return httpx.Response(
+                200, json={"system": {"comfyui_version": version}},
+            )
+        return httpx.Response(200)
+
+    client = ComfyClient(base_url="https://gpu.example")
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(
+        base_url="https://gpu.example",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(ComfyTargetedInterruptUnsupported):
+            await client.interrupt_prompt("prompt-1")
+    finally:
+        await client.close()
+    assert calls == ["/system_stats"]
 
 
 @pytest.mark.asyncio

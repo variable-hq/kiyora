@@ -42,15 +42,22 @@ workflow projects that move through **draft → lock → produce**:
   following a changed default. The produce profile runs without an anchor in
   this workflow. `POST .../batch-pause` with `{"paused": true|false}` holds or
   releases queued takes: the active take finishes while the worker skips held
-  jobs, and resume wakes the queue. The inspector's **Pause pending** /
+  jobs, resume wakes the queue, and held takes do not count in queue positions
+  or against agent queue limits. Deleting a paused project cancels its held
+  queued takes instead of releasing them. The inspector's **Pause pending** /
   **Resume pending** CTA drives it, and progress labels queued work as paused.
+  An explicit `profile` on `run-pending` applies only to items without a stored
+  profile; per-item profiles win, and the response reports `requested_profile`,
+  `profiles` and a `profile_notice` when they differ.
 - **Recipes in Studio** (`POST /api/studio/projects/{id}/items/{item_id}/recipe`)
   copy a saved recipe's prompt (when present), profile, presets, params, LoRAs,
   negative and prompt suffix to the item; the item stores `profile`, `recipe_id`
   and `recipe_name`,
-  applies the recipe profile when generating, and keeps its marked area. Studio
-  references stay managed by the item, cast, pins and lock. Jobs created from
-  that item stamp the recipe id/name on history results.
+  applies the recipe profile when generating, and keeps its marked area. Changing
+  the item's profile clears the recipe id/name so **Update recipe** cannot
+  overwrite the recipe from a different setup. Studio references stay managed by
+  the item, cast, pins and lock. Jobs created from that item stamp the recipe
+  id/name on history results.
 - **Asset transfer** (`app/studio_transfer.py`): `POST .../import` copies cast,
   pins and optionally the look (negative, suffix, presets, params, LoRAs) from
   another project by reference to the same uploads; `GET .../bundle` and
@@ -79,10 +86,13 @@ workflow projects that move through **draft → lock → produce**:
   slots after the item's own continuity and cast, filtered by the profile's
   input kind, and a template's `description` seeds the field at creation.
 - **Item control** lives in `project_items.params`: the inspector writes the
-  chosen profile's own fields and preset axes there (blank inherits), and
-  `reference_ids` overrides the automatic reference order with checked board
-  takes or the anchor. Empty references follow the project order: this item's
-  accepted take, the previous accepted item, then the lock.
+  chosen profile's own fields and preset axes there (blank inherits). The
+  inspector stores a profile override only when you deliberately change it (or
+  apply a recipe or create a Batch Edit item); an unchanged draft default is not
+  persisted, so locking the direction still switches produce to its chosen
+  profile. `reference_ids` overrides the automatic reference order with checked
+  board takes or the anchor. Empty references follow the project order: this
+  item's accepted take, the previous accepted item, then the lock.
 - **Inspector** leads with the item label and prompt, then collapsible **Draft**,
   **Cast**, **Parameters**, **References** and **Takes** sections. Draft holds
   the cheap-take controls (moved off the board), Cast holds the project's
