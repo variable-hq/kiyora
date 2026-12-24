@@ -63,6 +63,13 @@ default is selected; an existing ComfyUI install remains detected and
 selectable with the over-spec acknowledgment. On 16 GiB and 32 GiB Macs both
 engines qualify and ComfyUI is suggested.
 
+### Live test coverage
+
+stable-diffusion.cpp support is experimental in 1.1.0. No live run has been done
+on any setup, neither Linux x86_64 nor Apple Silicon macOS, including 8 GB
+machines. The 8 GB unified memory and 7,680 MiB RAM minimums for the quantized
+starter are estimates, not measured limits.
+
 ## Discovery and manual paths
 
 Automatic discovery only reads configuration, known runtime markers and a
@@ -143,8 +150,8 @@ availability/missing files. A profile is still one picker entry; engine support
 is explicit and never inferred from a ComfyUI graph.
 
 All eight shipped stable-diffusion.cpp sidecars are marked `experimental`
-(`qualification: {status: "experimental", live: false}`) because no live run on
-the pinned build has been recorded. The API exposes the fields, the picker labels
+(`qualification: {status: "experimental", live: false}`) and stay so in 1.1.0.
+The API exposes the fields, the picker labels
 the profile **experimental**, and selecting it shows a warning that it is not yet
 live-qualified; a sidecar must record `qualification: {status: "qualified",
 live: true}` to clear the marker. `sdxl_fast` offers two model options: the

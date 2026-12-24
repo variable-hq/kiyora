@@ -69,7 +69,7 @@ health checks fail outside the restart flow).
   engine verdicts, reasons and requirement rows. Setup selection, default
   warnings, detection and probe safety are documented in
   [local-engines.md](../reference/local-engines.md). Shipped
-  stable-diffusion.cpp profiles are marked experimental until live-qualified, and
+  stable-diffusion.cpp profiles are marked experimental in 1.1.0, and
   switching local engines releases the other engine before a job (owned
   stable-diffusion.cpp is stopped before ComfyUI; ComfyUI models are freed before
   stable-diffusion.cpp).

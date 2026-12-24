@@ -30,7 +30,7 @@ files; a profile can also run on stable-diffusion.cpp when it has an optional
 `stable_diffusion_cpp.json` sidecar (or is the engine-independent `remove_bg`
 utility). Shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`,
 `flux3_klein`, `flux3_edit`, `wan_t2v`, `wan_i2v` and `vace_edit`; all eight are
-marked `experimental` until a live run on the pinned build is recorded (`GET
+marked `experimental` in 1.1.0 (`GET
 /api/profiles` reports `experimental` and `qualification`). `sdxl_inpaint`,
 `upscale` and all Paid profiles remain ComfyUI-only. See
 [local-engines.md](local-engines.md).

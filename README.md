@@ -215,7 +215,7 @@ engines and label each choice **Recommended**, **Runs slower**, **Exceeds detect
 specs**, **Unsupported** or **Unknown**. ComfyUI remains the full engine for node graphs,
 custom nodes, workflow import, `sdxl_inpaint`, `upscale` and Paid backends.
 stable-diffusion.cpp is an optional lightweight native engine for lower-end and Mac
-machines with a curated set of profiles; if ComfyUI does not qualify and
+machines with a curated set of profiles, experimental in 1.1.0; if ComfyUI does not qualify and
 stable-diffusion.cpp does, setup suggests stable-diffusion.cpp. When neither qualifies
 or detection is unreliable, nothing is preselected and an explicit warning appears.
 The setup flow installs multi-file bundles with exact sizes and checksums, and can

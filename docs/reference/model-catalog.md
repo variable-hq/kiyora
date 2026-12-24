@@ -35,7 +35,8 @@ repository. Hardware VRAM/RAM thresholds are Kiyora fit estimates for T008,
 not claims made by the artifact publishers. Variants may carry an optional
 `engines` array (`comfyui`, `stable_diffusion_cpp`); when absent, a variant is
 ComfyUI-compatible. The quantized SDXL Lightning starter is
-stable-diffusion.cpp-only and requires 7,680 MiB RAM. Requirement objects may
+stable-diffusion.cpp-only and requires 7,680 MiB RAM, an estimate that has not
+been tested live. Requirement objects may
 also declare optional `os_min_version`, `unified_memory_min_mib` and
 `unified_memory_recommended_mib`; managed backends include `metal`.
 
