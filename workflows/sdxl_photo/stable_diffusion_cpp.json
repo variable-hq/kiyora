@@ -16,7 +16,7 @@
     "sample_params": {
       "scheduler": "karras",
       "sample_method": "dpm++2m_sde",
-      "guidance": {"txt_cfg": 5.0, "img_cfg": 7.0}
+      "guidance": {"txt_cfg": 5.0}
     },
     "output_format": "png",
     "vae_tiling_params": {"enabled": true}

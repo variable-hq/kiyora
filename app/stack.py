@@ -341,8 +341,16 @@ class StackManager:
 
     async def _probe(self, service: Service) -> tuple[bool, str | None]:
         try:
+            headers = {}
+            if service.id == "stable_diffusion_cpp":
+                # The managed server rejects unauthenticated probes with 401.
+                key = sdcpp_runtime.api_key_value()
+                if key:
+                    headers["X-Api-Key"] = key
             async with httpx.AsyncClient(timeout=1.2) as client:
-                response = await client.get(service.url + service.health_path)
+                response = await client.get(
+                    service.url + service.health_path, headers=headers
+                )
             if response.is_success:
                 return True, None
             return False, f"HTTP {response.status_code}"

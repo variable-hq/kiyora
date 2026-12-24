@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import hashlib
 import json
 import stat
+import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -728,6 +731,88 @@ def test_sdcpp_starter_gguf_variant_enables_profile_and_request(tmp_path, monkey
     assert kind == "img_gen"
     assert payload["model"]["models"]["model"] == "checkpoints/sdxl_lightning_4step.q4_0.gguf"
     assert payload["lora"] == []
+
+
+def test_shipped_sdcpp_requests_never_send_img_cfg(tmp_path, monkeypatch):
+    # The pinned engine rejects img_cfg unless the model is inpaint/edit capable.
+    root = Path(__file__).resolve().parents[1] / "workflows"
+    checked = []
+    for sidecar_path in sorted(root.glob("*/stable_diffusion_cpp.json")):
+        profile_id = sidecar_path.parent.name
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        for index, option in enumerate(sidecar.get("model_options") or [sidecar]):
+            models = tmp_path / profile_id / str(index)
+            for requirement in option["requires_models"]:
+                (models / requirement).parent.mkdir(parents=True, exist_ok=True)
+                (models / requirement).write_bytes(b"x")
+            monkeypatch.setattr(config, "MODELS_DIR", models)
+            registry = ProfileRegistry()
+            registry.reload()
+            with engine_context(engine_setup.STABLE_DIFFUSION_CPP):
+                _kind, payload = sdcpp.request_for_job(
+                    registry.get(profile_id),
+                    {"id": "j", "prompt": "a harbour", "negative": "", "params": {}},
+                    ["data:image/png;base64,AAAA"],
+                )
+            assert "img_cfg" not in payload["sample_params"]["guidance"], (
+                profile_id,
+                option.get("id"),
+            )
+            checked.append(profile_id)
+    assert checked.count("sdxl_fast") == 2
+    assert {"sdxl_photo", "sdxl_edit"} <= set(checked)
+
+
+@pytest.mark.parametrize("server_key", ["right-key", "other-key"])
+def test_sdcpp_stack_probe_authenticates_with_the_api_key(
+    temp_db_for_api, tmp_path, monkeypatch, server_key
+):
+    from app import stack
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.headers.get("X-Api-Key") == server_key
+            valid = {"supported_modes": [], "defaults_by_mode": {}, "features_by_mode": {}}
+            body = json.dumps(valid if ok else {"error": "unauthorized"}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    key_file = tmp_path / "sdcpp.key"
+    key_file.write_text("right-key\n", encoding="utf-8")
+    monkeypatch.setattr(config, "SDCPP_API_KEY_FILE", key_file)
+    monkeypatch.setattr(config, "SDCPP_URL", url)
+    monkeypatch.setitem(
+        stack.SERVICES,
+        "stable_diffusion_cpp",
+        dataclasses.replace(stack.SERVICES["stable_diffusion_cpp"], url=url),
+    )
+    db.set_setting("engine", engine_setup.STABLE_DIFFUSION_CPP)
+    import app.main as main
+
+    try:
+        with TestClient(main.app) as client:
+            responses = [client.get("/api/stack"), client.get("/api/health")]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    service = responses[0].json()["services"]["stable_diffusion_cpp"]
+    health = responses[1].json()["stable_diffusion_cpp"]
+    if server_key == "right-key":
+        assert (service["state"], service["ok"], service["detail"]) == ("running", True, None)
+        assert (health["ok"], health["detail"]) == (True, None)
+    else:
+        assert service["ok"] is False and service["detail"] == "HTTP 401"
+        assert health["ok"] is False
+    assert all("right-key" not in response.text for response in responses)
 
 
 def test_sdcpp_capability_lora_lookup_and_required_lora_preservation():

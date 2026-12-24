@@ -65,10 +65,12 @@ engines qualify and ComfyUI is suggested.
 
 ### Live test coverage
 
-stable-diffusion.cpp support is experimental in 1.1.0. No live run has been done
-on any setup, neither Linux x86_64 nor Apple Silicon macOS, including 8 GB
-machines. The 8 GB unified memory and 7,680 MiB RAM minimums for the quantized
-starter are estimates, not measured limits.
+stable-diffusion.cpp support is experimental. One live run has been done, on an
+Apple M4 with 16 GiB: setup passed and generation failed. The rejected request
+setting behind that failure has been removed, but no live run has confirmed
+generation on any setup. Linux x86_64 and 8 GB machines have had no live run.
+The 8 GB unified memory and 7,680 MiB RAM minimums for the quantized starter are
+estimates, not measured limits.
 
 ## Discovery and manual paths
 
@@ -156,7 +158,7 @@ availability/missing files. A profile is still one picker entry; engine support
 is explicit and never inferred from a ComfyUI graph.
 
 All eight shipped stable-diffusion.cpp sidecars are marked `experimental`
-(`qualification: {status: "experimental", live: false}`) and stay so in 1.1.0.
+(`qualification: {status: "experimental", live: false}`).
 The API exposes the fields, the picker labels
 the profile **experimental**, and selecting it shows a warning that it is not yet
 live-qualified; a sidecar must record `qualification: {status: "qualified",
