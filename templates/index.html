@@ -352,15 +352,6 @@
           </p>
         </div>
       </details>
-
-      <footer class="statusbar" id="create-status-bar" aria-label="Resources and metrics">
-        <div class="sb-resources" id="metrics-resources" data-resource-grid></div>
-        <span class="sb-stats" id="statusbar-stats"></span>
-        <button class="btn sm sb-free" id="btn-free-memory" type="button"
-                title="Unload ComfyUI's cached models and empty the CUDA cache">
-          Free memory
-        </button>
-      </footer>
     </section>
 
     <aside class="pane r" aria-label="History, metrics and recipes">
@@ -493,6 +484,14 @@
       </section>
     </aside>
 
+    <footer class="statusbar" id="create-status-bar" aria-label="Resources and metrics">
+      <div class="sb-resources" id="metrics-resources" data-resource-grid></div>
+      <span class="sb-stats" id="statusbar-stats"></span>
+      <button class="btn sm sb-free" id="btn-free-memory" type="button"
+              title="Unload ComfyUI's cached models and empty the CUDA cache">
+        Free memory
+      </button>
+    </footer>
   </main>
 
   <main class="studio-view hidden" id="view-studio">

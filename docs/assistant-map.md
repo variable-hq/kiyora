@@ -148,7 +148,8 @@ and [kira.md](guides/kira.md).
   plus `#btn-use-input`, `#btn-upscale-2`,
   `#btn-compare-parent`, `#btn-compare-reference`, `#btn-cancel`,
   `#btn-describe-prompt`, `#btn-save-result-recipe`, `#btn-stop-decode`
-  (under the output). The status bar `#create-status-bar` below it holds
+  (under the output). The status bar `#create-status-bar` spans the full width of
+  Create below all three panes and holds
   `#metrics-resources` (GPU / VRAM / RAM meters), `#statusbar-stats` and
   `#btn-free-memory`.
   **Details** has `#btn-reuse`, the prompt box + `#btn-copy-prompt`, and

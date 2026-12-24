@@ -30,11 +30,11 @@ def test_create_regions_preserve_contract_ids_and_order():
         < html.index('id="btn-generate"')
         < html.index('class="stagecol result"')
         < html.index('id="result-media"')
-        < html.index('id="create-status-bar"')
         < html.index('id="create-panel-history"')
         < html.index('id="create-panel-metrics"')
         < html.index('id="create-panel-recipes"')
         < html.index('id="btn-save-recipe"')
+        < html.index('id="create-status-bar"')
     )
     assert 'class="panel composer"' not in html
 
@@ -77,6 +77,23 @@ def test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels():
     tile = js[tile_start:tile_end]
     assert "recipe.prompt" not in tile
     assert '"Prompt"' not in tile
+
+
+def test_status_bar_spans_create_below_the_panes():
+    html = (ROOT / "templates/index.html").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    create = html[html.index('id="view-create"') : html.index("</main>")]
+    after_side_pane = create[create.index("</aside>", create.index('class="pane r"')) :]
+    assert 'id="create-status-bar"' in after_side_pane
+    assert 'id="metrics-resources" data-resource-grid' in after_side_pane
+    bar = css[css.index("\n.statusbar {") :]
+    assert "grid-column: 1 / -1;" in bar[: bar.index("}")]
+    assert ".create > .pane-resizer { grid-area: 1 / 1 / 2 / -1; }" in css
+    side = css[css.index("\n.pane.r {") :]
+    assert "contain: size;" in side[: side.index("}")]
+    stacked = css[css.index("  .create .pane.r {\n    grid-column: 1 / -1;") :]
+    assert "contain: none;" in stacked[: stacked.index("}")]
 
 
 def test_history_results_use_native_keyboard_open_controls():

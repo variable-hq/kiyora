@@ -822,12 +822,14 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .create {
   display: grid;
   grid-template-columns: var(--pane-a, 288px) minmax(0, 1fr) var(--pane-c, 320px);
+  grid-template-rows: 1fr auto;
   align-items: stretch;
   min-height: calc(100vh - 44px);
 }
 .pane { background: var(--panel); min-width: 0; }
 .pane.l { border-right: 1px solid var(--line); }
-.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; max-height: calc(100vh - 44px); overflow: hidden; }
+/* contain: size keeps a long tab from growing the pane row and pushing the status bar away */
+.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; max-height: calc(100vh - 44px); overflow: hidden; contain: size; }
 .pane-h {
   display: flex;
   align-items: center;
@@ -1127,7 +1129,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
-  margin: auto -12px -12px;
+  grid-column: 1 / -1;
   padding: 6px 12px;
   border-top: 1px solid var(--line);
   background: var(--panel);
@@ -1504,6 +1506,8 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
   touch-action: none;
   background: transparent;
 }
+/* Create's handles stop at the pane row, above the full-width status bar. */
+.create > .pane-resizer { grid-area: 1 / 1 / 2 / -1; }
 .pane-resizer[data-edge="start"] { left: calc(var(--pane-a, 288px) - 3px); }
 .pane-resizer[data-edge="end"] { right: calc(var(--pane-c, 320px) - 3px); }
 .studio-grid > .pane-resizer[data-edge="start"] { left: calc(var(--pane-a, 240px) - 3px); }
@@ -1535,6 +1539,7 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
     border-top: 1px solid var(--line);
     max-height: none;
     overflow: visible;
+    contain: none;
   }
   .create .pane.r .tab-panel { overflow-y: visible; }
   .cmd-label { display: none; }
@@ -1555,10 +1560,10 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
   .create .pane.l { order: 2; border-right: 0; border-bottom: 1px solid var(--line); }
   .create .stagecol { order: 1; padding: 8px; }
   .create .pane.r { order: 3; }
+  .create .statusbar { order: 4; }
   .monitor { min-height: 0; padding: 44px 8px 72px; }
   .monitor .mon-tr, .transport .tc { display: none; }
   .result-media img, .result-media video { max-height: 300px; }
-  .statusbar { margin: 0 -8px -8px; }
   .grid-fields { grid-template-columns: 1fr; }
   .ib, .icon-action, .top-icon { width: 36px; height: 36px; }
   .ib.sm { width: 32px; height: 32px; }
