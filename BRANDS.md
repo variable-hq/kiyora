@@ -309,8 +309,9 @@ as tall as the window under the header.
 - **Metrics tab.** Link to `/metrics`, job state chip, summary cards, live GPU,
   VRAM and RAM meters.
 - **Recipes tab.** Save current, import, refresh, the recipe list.
-- **Side pane height.** At most the window under the header; the tab content
-  scrolls inside it.
+- **Side pane height.** Above 1060 px it follows the pane row set by the other two
+  panes, at most the window under the header. Its content never makes the row
+  taller or moves the status bar; the tab content scrolls inside it.
 
 At **≤ 1060 px** the composer is 264 px, the side pane drops below both other
 panes at full width and grows with its content, and resize handles are hidden.
@@ -414,8 +415,8 @@ Where the running UI does not yet meet this baseline. These are bugs, not intent
 - On phones the Kira panel keeps its desktop box (up to 400 px wide, from 52 px to
   8 px above the bottom) and covers the tab bar. It should fill the width between
   the header and the tab bar.
-- At 390 px the Docs dialog is wider than the screen, which puts its close button
-  out of view, and the Settings dialog is slightly too wide.
+- At 390 px the Docs and Compare dialogs are wider than the screen, which puts
+  their close buttons out of view, and the Settings dialog is slightly too wide.
 
 ## Pre-Tide baseline (historical)
 

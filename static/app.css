@@ -828,7 +828,8 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 }
 .pane { background: var(--panel); min-width: 0; }
 .pane.l { border-right: 1px solid var(--line); }
-.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; max-height: calc(100vh - 44px); overflow: hidden; }
+/* contain: size keeps a long tab from growing the pane row and pushing the status bar away */
+.pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; max-height: calc(100vh - 44px); overflow: hidden; contain: size; }
 .pane-h {
   display: flex;
   align-items: center;
@@ -1538,6 +1539,7 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
     border-top: 1px solid var(--line);
     max-height: none;
     overflow: visible;
+    contain: none;
   }
   .create .pane.r .tab-panel { overflow-y: visible; }
   .cmd-label { display: none; }

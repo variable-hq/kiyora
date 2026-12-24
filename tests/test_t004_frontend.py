@@ -90,6 +90,10 @@ def test_status_bar_spans_create_below_the_panes():
     bar = css[css.index("\n.statusbar {") :]
     assert "grid-column: 1 / -1;" in bar[: bar.index("}")]
     assert ".create > .pane-resizer { grid-area: 1 / 1 / 2 / -1; }" in css
+    side = css[css.index("\n.pane.r {") :]
+    assert "contain: size;" in side[: side.index("}")]
+    stacked = css[css.index("  .create .pane.r {\n    grid-column: 1 / -1;") :]
+    assert "contain: none;" in stacked[: stacked.index("}")]
 
 
 def test_history_results_use_native_keyboard_open_controls():
