@@ -86,6 +86,7 @@ def test_status_bar_spans_create_below_the_panes():
     create = html[html.index('id="view-create"') : html.index("</main>")]
     after_side_pane = create[create.index("</aside>", create.index('class="pane r"')) :]
     assert 'id="create-status-bar"' in after_side_pane
+    assert 'id="metrics-resources" data-resource-grid' in after_side_pane
     bar = css[css.index("\n.statusbar {") :]
     assert "grid-column: 1 / -1;" in bar[: bar.index("}")]
     assert ".create > .pane-resizer { grid-area: 1 / 1 / 2 / -1; }" in css

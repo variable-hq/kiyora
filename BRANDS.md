@@ -62,25 +62,20 @@ controls, 44 px header. Motion only while work is happening, and none under
 `prefers-reduced-motion`.
 
 **Layout.** Create is a three-pane workspace (composer │ monitor stage with
-transport bar │ tabbed History / Metrics / Recipes) with a status bar and a ⌘K
-command header. Studio keeps rail │ board │ inspector, with a tree rail, scene-
-numbered items with state flags, and a property-list inspector with a sticky
-"Generate next take". Kira opens as a header-toggled overlay. Below ~700 px the
-panes collapse to one column; Studio's inspector becomes a bottom sheet.
-Above 1060 px the outer panes are draggable (Create 240–520 / 260–560 px, Studio
-200–420 / 280–560 px, never leaving 360 px for the centre), also by arrow keys,
-reset by double-click, and remembered per view. The theme control is a single
-Tide ↔ Mist toggle (sun/moon swap, no system option or menu).
+transport bar │ tabbed History / Metrics / Recipes) over a full-width status bar,
+under a ⌘K command header. Studio is rail │ board │ inspector. Kira opens as a
+header-toggled overlay. Panes reflow at 1060 px and collapse to one column at
+700 px, where Studio's inspector becomes a bottom sheet. Above 1060 px the outer
+panes are draggable, also by arrow keys, reset by double-click and remembered per
+view, always leaving at least 360 px for the centre where the window allows. The
+theme control is a single Tide ↔ Mist toggle (sun/moon swap, no system option or
+menu). The full baseline is
+[Current implementation](#current-implementation-tide--mist).
 
-**Mark and wordmark.** A monolithic K (vertical stem plus one diagonal aperture)
-on a navy tile, K in `#E7EEF7`; the aperture dot is the mint→cyan gradient. The
-tile is navy in both themes. Wordmark: uppercase **KIYORA**, 600, +0.22 em
-tracking. Minimum sizes: 16 px mark, 12 px wordmark text. **The mark is accepted
+**Mark, wordmark and Kira.** The mark is Viewfinder Spark and Kira's mark is the
+spark alone; see [Brand system rules](#brand-system-rules). **The mark is accepted
 as the Kiyora logo** (2026-12-16); this is a non-commercial project, so no further
 logo design or trademark work is planned. SVG sources are in `static/brand/`.
-
-**Kira.** A ring with a mint→cyan dot, a standby light rather than a face: still =
-idle, pulsing dot = thinking, ticking ring = speaking. It never reuses the K.
 
 **Voice.** Name the action and its consequence; answer first. UI copy is literal
 and verb-first ("Generate", "Free memory"). Kira is warm and idea-forward about
@@ -186,8 +181,8 @@ something verified in the specimens, it says so.
 ### Theme, type and responsive policy
 
 - **Themes:** default follows `prefers-color-scheme`, falling back to
-  Tide; the Settings choice (System / Dark / Light) persists in the browser and
-  overrides it. Apply the selection as
+  Tide; the header toggle's choice persists in the browser and overrides it.
+  Apply the selection as
   `data-theme` on `<html>` with a token set per theme and `color-scheme` set to
   match. Light is **never white-grounded**: Mist's ground stays the tinted sea-glass.
 - **Fonts:** Geist and Geist Mono, self-hosted as WOFF2 subsets under `static/`
@@ -195,8 +190,7 @@ something verified in the specimens, it says so.
   OFL licence text with the files and re-check it when bundling. The system
   stack remains the fallback, so a missing font is harmless.
 - **Breakpoints:** 1060 px (three panes → two) and 700 px (one column; Studio
-  inspector becomes a bottom sheet; bottom tab bar on phones). Container queries
-  on the app frame, so embedded previews behave the same as the page.
+  inspector becomes a bottom sheet; bottom tab bar on phones).
 - **Density:** 13 px base is the floor for body text; 11 px only for mono caps
   labels.
 
@@ -257,46 +251,171 @@ new names. `static/app.css` `:root` becomes the dark token set; a
 
 Sequenced in [the V1 plan](docs/project/kiyora-shared-core-plan.md):
 tokens, marks and type first (with the rename), then the Create/Studio layout.
-V1.0 ships Tide and Mist with the persisted System / Dark / Light browser setting
+V1.0 ships Tide and Mist with a persisted browser theme preference
 across Create, Studio, Outputs and Metrics, the ⌘K command palette, the phone tab
 bar and 36 px touch targets at ≤ 700 px. The Local / Paid header switch is
 deliberately not part of the UI. Nothing here requires a backend change.
 
 ## Current implementation (Tide / Mist)
 
-Evidence: `templates/index.html`, `static/app.css`, `static/app.js`,
-`static/studio.js`, `static/palette.js`; verified in headless Chrome at 1440,
-1024, 768 and 390 px in both themes (no horizontal overflow, no duplicate ids, no
-text under 11 px on Create and Studio).
+This section is the **baseline for the UI as it is now**. A layout that matches it
+is intended; one that differs has drifted, unless it is listed under
+[Known gaps](#known-gaps). Where an adopted mockup or a design candidate differs,
+this baseline wins. **A pull request that changes the layout updates this section
+in the same change.** How each control behaves is in the
+[interface details guide](docs/guides/interface-details.md).
 
-- **Header (44 px).** Mark + KIYORA │ ⌘K command bar │ Create / Studio segmented
-  switch · status pill (Ready / Starting / Partial / Offline / Error, "Generating"
-  while busy) · Kira, theme, docs, settings icon buttons. The version number lives
-  in Settings. At ≤ 700 px the header keeps the mark, pill and icons; navigation
-  moves to a fixed bottom tab bar (Create, Studio, History, Kira).
-- **Create.** Three panes: composer (28 px controls, segmented Quality / Aspect /
-  Creativity presets, recipe chip, reference dropzone, Advanced group holding
-  negative prompt, LoRA and notifiers, one Generate) │ monitor stage (dark in both
-  themes, corner ticks, state chip, sampling overlay, transport bar with n / N, meta,
-  download, folder, re-run, delete, then Use as input / Upscale / Save as recipe,
-  warnings, folded Details and Revise) │ tabs for History,
-  Metrics and Recipes. A resource status bar spans all three panes. ≤ 1060 px the
-  third pane drops below; ≤ 700 px the order is monitor, composer, tabs. The bar
-  stays after the panes.
-- **Studio.** 240 px rail (projects with scene tree, start-from templates) │ board
-  (project header, locked-direction card, brief and pins, batch add, scene-numbered
-  cards with corner state flags, export row) │ 320 px inspector with a sticky
-  "Generate next take". At ≤ 700 px the inspector is a bottom sheet above the tab
-  bar.
-- **Kira.** A non-modal panel docked under the header (right, 400 px), violet
-  spark, assistant-coloured left edge on replies; on phones it fills the area
-  above the tab bar.
-- **Paid.** No scope switch. A paid profile shows a gold coin chip beside the
-  profile, and Generate carries the estimate (`≈$0.05`) in a dark pill; gold is
-  used nowhere else in the shell. Settings → Paid keeps backends and the ledger.
-  History, Metrics, the gallery and `/metrics` list every job (`mode=all`); the
-  API still defaults to Local when `mode` is absent, and `mode=local|paid` still
-  filters.
+Evidence: `templates/`, `static/app.css`, `static/panes.js`, `static/app.js`,
+`static/studio.js`, `static/palette.js`, `static/outputs.css`,
+`static/metrics.css`, and a running page at 1440, 1024, 768, 701, 700 and 390 px.
+
+The main breakpoints are **1060 px** and **700 px**. "Phone" means 700 px and
+below.
+
+### Header
+
+Sticky, 44 px, on the main page: mark and KIYORA │ ⌘K command bar (up to 440 px) │
+Create / Studio switch, status pill, then Setup (only while setup needs
+attention), Kira, theme, Docs and Settings. The status pill reads Ready /
+Starting / Partial / Offline / Error, or "Generating" while busy.
+
+- **≤ 1060 px:** the command bar loses its text label and takes the free width.
+- **Phone:** the command bar, wordmark, view switch and pill label are hidden.
+  Navigation moves to the [bottom tab bar](#phone-layout).
+
+### Create
+
+Three panes with the status bar in its own row under them. The page is at least
+as tall as the window under the header.
+
+| Area | Default width | Contents, top to bottom |
+|---|---|---|
+| Composer (left) | 288 px, drag 240–520 | Profile and its notes, Recipe, Prompt with Enhance, Run on (when offered), Reference dropzone, presets, Advanced (values, negative prompt, LoRA, notifiers), Generate |
+| Result (centre) | the rest | Monitor, transport bar, result actions, warnings, Details, Revise |
+| Side pane (right) | 320 px, drag 260–560 | History / Metrics / Recipes tabs |
+
+- **Monitor.** Dark in both themes, with corner ticks. Job state chip top left,
+  profile chip top right, zoom controls bottom right for images (25–500 %).
+  Empty state, media, error and progress share the stage. Media is at most 62 % of
+  the window height, capped at 640 px (300 px on phones).
+- **Transport bar.** Result arrows and `n / N` count, result summary, then
+  download, open folder, re-run and delete.
+- **Result actions.** Use as input, Describe as prompt, Upscale ×2, Save as
+  recipe, Compare with original or reference, Cancel; each shows only when it
+  applies.
+- **History tab.** Select and See all, the result list, then page size (5 by
+  default, up to 20) and paging. Select swaps the top row for Download, Compare
+  and Delete.
+- **Metrics tab.** Link to `/metrics`, job state chip, summary cards, live GPU,
+  VRAM and RAM meters.
+- **Recipes tab.** Save current, import, refresh, the recipe list.
+- **Side pane height.** At most the window under the header; the tab content
+  scrolls inside it.
+
+At **≤ 1060 px** the composer is 264 px, the side pane drops below both other
+panes at full width and grows with its content, and resize handles are hidden.
+On **phones** the panes stack: Result, Composer, side pane.
+
+#### Status bar
+
+**Rule: the status bar is full width and belongs to Create only.** It reports on
+the whole app (the GPU, the queue, today's jobs), not on the open result, so it
+never sits inside one pane, and Studio does not have it.
+
+- **Contents:** GPU, VRAM and RAM meters; jobs today, average, queued and success
+  rate; Free memory.
+- **Position:** the last row of Create, under all panes, at every width: below the
+  three panes above 1060 px, below the dropped side pane at ≤ 1060 px, and after
+  the stacked panes on phones, clear of the tab bar. It wraps to more lines when
+  narrow.
+- It is **not sticky**. With little content it sits at the bottom of the window;
+  with more, it follows the panes. Resize handles stop above it.
+
+### Studio
+
+| Area | Default width | Contents, top to bottom |
+|---|---|---|
+| Project rail | 240 px, drag 200–420 | New project, Image and Video groups, projects and their scene tree |
+| Board | the rest | Project header and actions, Draft / Lock / Produce steps, locked-direction card, project brief and pins, batch add, stage hint, item cards, summary line, stitch and export row |
+| Inspector | 320 px, drag 280–560 | Selected item, Draft, Cast, parameters, references and takes, with a sticky "Generate next take" |
+
+Starter templates are chosen in the New Project dialog, not in the rail. Parts
+that do not apply to a project or its stage are hidden. Item cards are at least
+168 px wide. The rail and inspector stay in view while the board scrolls.
+
+- **≤ 1060 px:** rail 216 px beside the board; the inspector moves below both.
+  Cards are at least 140 px and resize handles are hidden.
+- **Phone:** one column. The rail hides the scene tree and its list scrolls
+  inside 168 px; cards are two per row; the inspector is a bottom sheet with its
+  own close button, above the tab bar.
+
+### Kira
+
+A non-modal panel fixed to the right, under the header, 400 px wide (never wider
+than the window less 16 px). Top to bottom: name, mode badge and close; model,
+Admin and Workspace; warnings and context use; the conversation; suggested
+prompts; attachment; message box with Share view, Attach, Clear, Stop and Send.
+Kira's spark is violet and replies carry a left edge in the assistant colour. The
+page behind it stays usable.
+
+### Settings and dialogs
+
+Dialogs are centred over a scrim, at most 88 % of the window height (94 % on
+phones), and scroll their body.
+
+| Dialog | Maximum width | Notes |
+|---|---|---|
+| Settings | 860 px, 660 px tall | Tabs: Services (with Generation, Notifications, Workflows, Policy), Models, Assistant, Paid. Footer: Close, Save settings. The version number is here |
+| Docs | 860 px | Guide and Paths tabs |
+| Setup & repair, workflow import, recipe import and view, area select | 860 px | |
+| Compare A/B | 1100 px | Overlay, side by side and difference, with zoom |
+| New project, cast member, recipe editor | 560 px | |
+| Project assets | 520 px | |
+
+Toasts stack bottom right; on phones they span the width above the tab bar. The
+comparison tray sits bottom left. The "Kiyora stopped" notice covers the page.
+
+### Command palette
+
+A 560 px card near the top, at most 70 % of the window height, opened by ⌘K /
+Ctrl+K or the header bar. Groups in order: Go to, Run, Open, Recent (up to five
+jobs), Kira. Typed text filters the list and adds "Ask Kira". Phones have no
+button for it; it needs a keyboard.
+
+### Outputs and Metrics pages
+
+Standalone pages with their own header. They have no status bar, command palette,
+view switch or theme button, and follow the saved theme.
+
+- **`/outputs`** (up to 1440 px): search, folder, tag and trash filters; selection
+  actions; a card grid (at least 220 px per card); paging; an Organize dialog. At
+  ≤ 640 px cards are at least 150 px and filters take full rows.
+- **`/metrics`** (up to 1180 px): summary cards, Status beside Last 7 days, By
+  profile, Recent jobs. At ≤ 800 px it is one column and tables scroll sideways.
+
+### Phone layout
+
+A tab bar is fixed to the bottom: **Create, Studio, History, Kira**. History opens
+Create's History tab and scrolls to it; it is a jump, so it is never marked
+current. Kira opens and closes the panel. Buttons and fields grow to about 36 px.
+
+### Paid
+
+No scope switch. A paid profile shows a gold coin chip beside the profile, and
+Generate carries the estimate (`≈$0.05`) in a dark pill; gold is used nowhere
+else in the shell. Settings → Paid keeps backends and the ledger. History,
+Metrics, the gallery and `/metrics` list every job (`mode=all`); the API still
+defaults to Local when `mode` is absent, and `mode=local|paid` still filters.
+
+### Known gaps
+
+Where the running UI does not yet meet this baseline. These are bugs, not intent:
+
+- On phones the Kira panel keeps its desktop box (up to 400 px wide, from 52 px to
+  8 px above the bottom) and covers the tab bar. It should fill the width between
+  the header and the tab bar.
+- At 390 px the Docs dialog is wider than the screen, which puts its close button
+  out of view, and the Settings dialog is slightly too wide.
 
 ## Pre-Tide baseline (historical)
 
