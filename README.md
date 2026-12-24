@@ -134,8 +134,11 @@ Docs and Settings. The pill reads **Ready**, **Starting**, **Partial**, **Offlin
 | Pane | What is in it |
 |---|---|
 | **Composer** | Profile, saved recipe, prompt with **Enhance prompt**, reference drop zone, quality / aspect / creativity presets, **Advanced** (negative prompt, LoRAs, steps, CFG, size, seed, notifications) and **Generate** |
-| **Result** | The output with live progress and a transport bar (previous / next, download, open folder, re-run, delete), then **Use as input**, **Upscale ×2**, **Save as recipe**, compare, **Stop**, folded **Details** and **Revise**, and a status bar with GPU, VRAM and RAM meters |
+| **Result** | The output with live progress and a transport bar (previous / next, download, open folder, re-run, delete), then **Use as input**, **Upscale ×2**, **Save as recipe**, compare, **Stop**, and folded **Details** and **Revise** |
 | **History · Metrics · Recipes** | Recent jobs with thumbnails, run statistics, and your saved configurations |
+
+A status bar across the bottom of Create shows GPU, VRAM and RAM meters, job
+figures and **Free memory**.
 
 **Studio** has three columns:
 

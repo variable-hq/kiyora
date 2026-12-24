@@ -822,6 +822,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .create {
   display: grid;
   grid-template-columns: var(--pane-a, 288px) minmax(0, 1fr) var(--pane-c, 320px);
+  grid-template-rows: 1fr auto;
   align-items: stretch;
   min-height: calc(100vh - 44px);
 }
@@ -1127,7 +1128,7 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
-  margin: auto -12px -12px;
+  grid-column: 1 / -1;
   padding: 6px 12px;
   border-top: 1px solid var(--line);
   background: var(--panel);
@@ -1504,6 +1505,8 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
   touch-action: none;
   background: transparent;
 }
+/* Create's handles stop at the pane row, above the full-width status bar. */
+.create > .pane-resizer { grid-area: 1 / 1 / 2 / -1; }
 .pane-resizer[data-edge="start"] { left: calc(var(--pane-a, 288px) - 3px); }
 .pane-resizer[data-edge="end"] { right: calc(var(--pane-c, 320px) - 3px); }
 .studio-grid > .pane-resizer[data-edge="start"] { left: calc(var(--pane-a, 240px) - 3px); }
@@ -1555,10 +1558,10 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
   .create .pane.l { order: 2; border-right: 0; border-bottom: 1px solid var(--line); }
   .create .stagecol { order: 1; padding: 8px; }
   .create .pane.r { order: 3; }
+  .create .statusbar { order: 4; }
   .monitor { min-height: 0; padding: 44px 8px 72px; }
   .monitor .mon-tr, .transport .tc { display: none; }
   .result-media img, .result-media video { max-height: 300px; }
-  .statusbar { margin: 0 -8px -8px; }
   .grid-fields { grid-template-columns: 1fr; }
   .ib, .icon-action, .top-icon { width: 36px; height: 36px; }
   .ib.sm { width: 32px; height: 32px; }

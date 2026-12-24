@@ -279,9 +279,10 @@ text under 11 px on Create and Studio).
   negative prompt, LoRA and notifiers, one Generate) │ monitor stage (dark in both
   themes, corner ticks, state chip, sampling overlay, transport bar with n / N, meta,
   download, folder, re-run, delete, then Use as input / Upscale / Save as recipe,
-  warnings, folded Details and Revise, resource status bar) │ tabs for History,
-  Metrics and Recipes. ≤ 1060 px the third pane drops below; ≤ 700 px the order
-  is monitor, composer, tabs.
+  warnings, folded Details and Revise) │ tabs for History,
+  Metrics and Recipes. A resource status bar spans all three panes. ≤ 1060 px the
+  third pane drops below; ≤ 700 px the order is monitor, composer, tabs. The bar
+  stays after the panes.
 - **Studio.** 240 px rail (projects with scene tree, start-from templates) │ board
   (project header, locked-direction card, brief and pins, batch add, scene-numbered
   cards with corner state flags, export row) │ 320 px inspector with a sticky
