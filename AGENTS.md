@@ -41,6 +41,9 @@ kiyora doctor            # GPU, RAM, model and service checks
 The full command list (stop, restart, free, logs, ask, mcp, lora, kira, services) is
 in [docs/guides/operations.md](docs/guides/operations.md).
 
+Open pull requests against `develop`: `gh pr create --base develop`. Only releases
+and hotfixes target `main`.
+
 ## Layout
 
 ```
