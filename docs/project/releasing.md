@@ -6,10 +6,14 @@ The commands for a release. The branch model, version rules and cut-off are in
 Commands assume `upstream` is the canonical repository `variable-hq/kiyora`;
 check with `git remote -v`.
 
+`develop` allows only squash merges. For a pull request that brings `main` into
+`develop`, the owner temporarily allows merge commits in the `develop` ruleset,
+merges it, then restores squash-only.
+
 ## Release
 
-1. From a `chore/version-X.Y.Z` branch, merge `chore(version): X.Y.Z`, which
-   changes only `app/__init__.py`, into `develop`. Pause other merges.
+1. From a `chore/version-X.Y.Z` branch, squash-merge `chore(version): X.Y.Z`,
+   which changes only `app/__init__.py`, into `develop`. Pause other merges.
 2. Open the release pull request:
 
    ```sh
@@ -28,8 +32,8 @@ check with `git remote -v`.
      --wheel "$out"/*.whl --sdist "$out"/*.tar.gz --history-ref HEAD
    ```
 
-4. Merge, verify, then tag. Any new commit on `develop` changes the head and
-   invalidates the gates above.
+4. Merge with a merge commit, never a squash, verify, then tag. Any new commit
+   on `develop` changes the head and invalidates the gates above.
 
    ```sh
    git fetch upstream
@@ -57,20 +61,20 @@ check with `git remote -v`.
        --title "Kiyora X.Y.Z" --generate-notes --notes-start-tag v<previous>
    ```
 
-5. Resume merges into `develop`.
+5. Resume merges into `develop`. No merge back from `main` is needed.
 
 ## When a check fails
 
 **Before merging:** do not merge. `main` is unchanged. Open a pull request merging
-`main` into `develop`; its merge commit is the new cut-off.
+`main` into `develop` and use a normal merge commit, which is the new cut-off.
 
 **After merging:** the change is already on `main`, so do not tag or publish. The
 installer serves that untagged state, so resolve it promptly, rolling forward
 without rewriting `main`:
 
 1. Inspect the difference with `git diff "$head" "$merge"`.
-2. Open a pull request merging `main` into `develop`, then revert there anything
-   that should not ship.
+2. Open a pull request merging `main` into `develop` with a normal merge commit,
+   then revert there anything that should not ship.
 3. Repeat the release from step 2. The version is still unused because nothing was
    tagged.
 
@@ -84,4 +88,5 @@ is intended) and repeat the release.
 Branch `hotfix/X.Y.Z` from `main`, bump the patch and open a pull request into
 `main`. Apply the same gates and step 4, with the hotfix head as `head`. Then
 open a pull request from `main` into `develop`. If that conflicts, merge `main`
-into a work branch from `develop` and open the pull request from there.
+into a work branch from `develop` and open the pull request from there. Either
+way, use a normal merge commit, never a squash.
