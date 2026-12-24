@@ -5,23 +5,35 @@ Saved configurations and the Studio project workflow (draft, lock, produce). The
 
 ## Recipes and Studio
 
-**Recipes** are saved configurations without the prompt: profile, preset picks,
-Advanced values, LoRA selection/mode and negative prompt. Because the LoRA list
-is stored, a recipe carries your own adapters into a repeatable preset.
-Reference inputs are saved as an ordered set of kinds and original file names,
-never as upload ids. Applying a recipe shows the expected Ref 1…N names and
-warns if the attached files differ, so you can replace them or confirm before
-generating instead of silently reusing a stale upload.
+**Recipes** are saved configurations: base prompt, profile, preset picks,
+Advanced values, LoRA selection/mode, negative prompt and optional prompt
+suffix. Because the LoRA list is stored, a recipe carries your own adapters
+into a repeatable preset. Reference inputs are saved as an ordered set of kinds
+and original file names, never as upload ids. Applying a recipe restores its
+saved prompt and shows the expected Ref 1…N names, warning if the attached
+files differ so you can replace them or confirm before generating instead of
+silently reusing a stale upload.
 
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon
-menu holds **Update from current**, edit its name/description/prompt suffix,
-duplicate or delete. **Import** accepts one recipe object matching the
-`POST /api/recipes` body, pasted or loaded from a `.json` file (the files in
-`samples/` work as-is). Applying a recipe selects it; generating then stamps
-that recipe's name on the result, and the result's action becomes **Update
-recipe** (replacing **Save as recipe**) to capture that job's exact profile,
-seed, params, references and LoRA weights back onto the selected recipe.
+menu holds **Update from current**, edit its name/description/prompt/suffix,
+duplicate or delete. Recipe rows label each recipe by name and keep the saved
+prompt out of the row text; open **View** or **Edit** to read or change it.
+**Import** accepts one recipe object matching the `POST /api/recipes` body,
+pasted or loaded from a `.json` file (the files in `samples/` work as-is).
+Applying a recipe selects it; generating then stamps that recipe's name on the
+result, and the result's action becomes **Update recipe** (replacing **Save as
+recipe**) to capture that job's exact prompt, profile, seed, params, references
+and LoRA weights back onto the selected recipe.
+
+Studio's inspector also has a **Recipe** section for the selected scene. Applying
+a recipe copies its saved prompt (when present), profile, presets, parameters,
+LoRAs, negative prompt and prompt suffix to that item, while references stay
+managed by Studio's board, cast and locked direction. Re-applying another recipe
+replaces that saved look; the item keeps any marked image area. Changing the
+item's profile away from the recipe clears its recipe association. Generated
+takes carry the recipe id and name, so the result badge can update or save the
+recipe.
 
 **Studio** is a dedicated view for a workflow project, opened from the header's
 **Create │ Studio** toggle. Projects and starters are grouped under **Image**
@@ -52,9 +64,14 @@ normal job queue, so the GPU still runs one job at a time.
 
 **Batch Edit** projects bring in existing images: **Add images** stages the
 sources, one instruction applies to all, and each image becomes a board item.
-**Add & edit all** queues them; **Run pending** retries anything without a take.
-**Assets** moves cast, pinned references and the look between projects, or
-through an exported zip bundle.
+The panel's **Edit profile** selector defaults to **SDXL (Edit)** and is stored
+on each new item, so changing the selection for a later batch is not pulled back
+to Flux 3 Klein (Ref) by a previous run. **Add & edit all** queues them; **Run
+pending** retries anything without a take.
+**Pause pending** holds every queued Batch Edit take without interrupting the
+active one, and becomes **Resume pending** once the queue is held. **Assets**
+moves cast, pinned references and the look between projects, or through an
+exported zip bundle.
 
 The rail groups projects under **Image** and **Video**. Both start collapsed,
 open on their own when they gain a project or hold the open one, and can be
@@ -127,10 +144,10 @@ minimal flat vector logo, two-color ink, centered, generous negative space,
 crisp edges, white background, no gradients, no photorealism, no mockup
 ```
 
-It is a reference, not a locked template: change the brand and motif, generate,
-then **Update recipe** on the result if you settle on a better look. Recipes
-never store the base prompt, so keep that part with the recipe name or in your
-notes.
+It is a reference, not a locked template: change the brand and motif, then
+generate. This sample leaves `prompt` empty so applying it only appends the
+suffix; recipes saved from the composer or a result capture their prompt too,
+and **Update recipe** replaces it with that job's prompt.
 
 ### Sample: fashion portrait
 
@@ -148,4 +165,6 @@ curl -X POST http://127.0.0.1:7860/api/recipes/from-job/<job_id> \
 ```
 
 Add `"id":"<recipe_id>"` to update an existing recipe from that job instead of
-creating a new one; its name, description and prompt suffix are kept.
+creating a new one; its name, description and prompt suffix are kept, while the
+saved prompt, profile, params, references and LoRAs refresh from the job. Pass
+`"prompt"` to override the captured prompt.

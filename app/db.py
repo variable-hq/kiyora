@@ -123,6 +123,9 @@ CREATE TABLE IF NOT EXISTS project_items (
     params TEXT NOT NULL DEFAULT '{}',
     reference_ids TEXT NOT NULL DEFAULT '[]',
     asset_ids TEXT NOT NULL DEFAULT '[]',
+    profile TEXT NOT NULL DEFAULT '',
+    recipe_id TEXT,
+    recipe_name TEXT,
     chosen_job_id TEXT,
     chosen_upload_id TEXT,
     status TEXT NOT NULL DEFAULT 'empty',
@@ -228,6 +231,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE project_items ADD COLUMN asset_ids TEXT NOT NULL DEFAULT '[]'"
         )
+    for column, definition in (
+        ("profile", "TEXT NOT NULL DEFAULT ''"),
+        ("recipe_id", "TEXT"),
+        ("recipe_name", "TEXT"),
+    ):
+        if item_columns and column not in item_columns:
+            conn.execute(
+                f"ALTER TABLE project_items ADD COLUMN {column} {definition}"
+            )
 
 
 def _rename_legacy_ledger(conn: sqlite3.Connection) -> None:
@@ -498,16 +510,34 @@ def count_jobs(status: str | None = None, mode: str | None = None) -> int:
         return int(conn.execute(sql, params).fetchone()["n"])
 
 
+def _paused_project_ids(conn: sqlite3.Connection) -> set[str]:
+    """Projects whose queued Batch Edit takes are held by `batch_paused`."""
+    rows = conn.execute("SELECT id, settings FROM projects").fetchall()
+    paused: set[str] = set()
+    for row in rows:
+        settings = _load_json(row["settings"], {})
+        if isinstance(settings, dict) and settings.get("batch_paused"):
+            paused.add(str(row["id"]))
+    return paused
+
+
 def active_queue_counts() -> dict[str, int]:
-    """Queued and running jobs across every scope: the one shared queue, cheaply."""
+    """Queued and running jobs across every scope: the one shared queue, cheaply.
+
+    Held Batch Edit takes stay `queued` in the database but are excluded from the
+    runnable queue depth, so they neither inflate positions nor use agent slots.
+    """
     counts = {"queued": 0, "running": 0}
     with connect() as conn:
+        paused = _paused_project_ids(conn)
         rows = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM jobs "
-            "WHERE status IN ('queued', 'running') GROUP BY status"
+            "SELECT project_id, status FROM jobs "
+            "WHERE status IN ('queued', 'running')"
         ).fetchall()
     for row in rows:
-        counts[row["status"]] = int(row["n"])
+        if row["status"] == "queued" and row["project_id"] in paused:
+            continue
+        counts[row["status"]] += 1
     return counts
 
 
@@ -518,13 +548,16 @@ def active_counts_by_mode() -> dict[str, dict[str, int]]:
         "paid": {"queued": 0, "running": 0},
     }
     with connect() as conn:
+        paused = _paused_project_ids(conn)
         rows = conn.execute(
-            "SELECT mode, status, COUNT(*) AS n FROM jobs "
-            "WHERE status IN ('queued', 'running') GROUP BY mode, status"
+            "SELECT project_id, mode, status FROM jobs "
+            "WHERE status IN ('queued', 'running')"
         ).fetchall()
     for row in rows:
+        if row["status"] == "queued" and row["project_id"] in paused:
+            continue
         bucket = scopes.setdefault(row["mode"], {"queued": 0, "running": 0})
-        bucket[row["status"]] = int(row["n"])
+        bucket[row["status"]] += 1
     return scopes
 
 
@@ -618,11 +651,34 @@ def claim_next_job() -> dict[str, Any] | None:
         ).fetchone()
         last_profile = last["profile"] if last else None
         last_backend = last["backend"] if last else None
-        row = conn.execute(
-            "SELECT id FROM jobs WHERE status = 'queued' "
-            "ORDER BY (profile = ? AND backend = ?) DESC, created_at ASC LIMIT 1",
+        rows = conn.execute(
+            "SELECT id, project_id FROM jobs WHERE status = 'queued' "
+            "ORDER BY (profile = ? AND backend = ?) DESC, created_at ASC",
             (last_profile, last_backend),
-        ).fetchone()
+        ).fetchall()
+        paused_projects: dict[str, bool] = {}
+        row = None
+        for candidate in rows:
+            project_id = candidate["project_id"]
+            if project_id:
+                if project_id not in paused_projects:
+                    project_row = conn.execute(
+                        "SELECT settings FROM projects WHERE id = ?",
+                        (project_id,),
+                    ).fetchone()
+                    settings = (
+                        _load_json(project_row["settings"], {})
+                        if project_row is not None
+                        else {}
+                    )
+                    paused_projects[project_id] = bool(
+                        isinstance(settings, dict)
+                        and settings.get("batch_paused")
+                    )
+                if paused_projects[project_id]:
+                    continue
+            row = candidate
+            break
         if row is None:
             conn.rollback()
             return None
@@ -638,11 +694,15 @@ def queue_position(job: dict[str, Any]) -> int:
     if job.get("status") != "queued":
         return 0
     with connect() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued' AND created_at < ?",
+        paused = _paused_project_ids(conn)
+        if job.get("project_id") in paused:
+            return 0
+        rows = conn.execute(
+            "SELECT project_id FROM jobs WHERE status = 'queued' AND created_at < ?",
             (job["created_at"],),
-        ).fetchone()
-    return int(row["n"]) + 1
+        ).fetchall()
+    ahead = sum(1 for row in rows if row["project_id"] not in paused)
+    return ahead + 1
 
 
 def recover_interrupted() -> list[dict[str, str]]:
@@ -876,6 +936,7 @@ def clear_session(name: str, mode: str | None = None) -> int:
 PROJECT_FIELDS = {"name", "kind", "template", "stage", "anchor", "settings"}
 ITEM_FIELDS = {
     "position", "kind", "label", "prompt", "params", "reference_ids", "asset_ids",
+    "profile", "recipe_id", "recipe_name",
     "chosen_job_id", "chosen_upload_id", "status",
 }
 ASSET_FIELDS = {"name", "role", "prompt", "negative", "upload_id", "source_job_id"}
@@ -978,6 +1039,25 @@ def touch_project(project_id: str) -> None:
         )
 
 
+def cancel_queued_project_jobs(project_id: str) -> list[str]:
+    """Cancel queued jobs belonging to one project, returning their ids."""
+    finished = now_iso()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM jobs WHERE project_id = ? AND status = 'queued'",
+            (project_id,),
+        ).fetchall()
+        ids = [str(row["id"]) for row in rows]
+        if ids:
+            conn.execute(
+                "UPDATE jobs SET status = 'cancelled', completed_at = ?, "
+                "error = ?, error_type = 'cancelled' "
+                "WHERE project_id = ? AND status = 'queued'",
+                (finished, "Cancelled because its project was deleted.", project_id),
+            )
+    return ids
+
+
 def delete_project(project_id: str) -> bool:
     """Delete a project and its items, detaching its jobs from the board."""
     with connect() as conn:
@@ -1005,6 +1085,9 @@ def create_project_item(item: dict[str, Any]) -> dict[str, Any]:
         "params": {},
         "reference_ids": [],
         "asset_ids": [],
+        "profile": "",
+        "recipe_id": None,
+        "recipe_name": None,
         "status": "empty",
         "created_at": now_iso(),
         "updated_at": now_iso(),
@@ -1015,7 +1098,8 @@ def create_project_item(item: dict[str, Any]) -> dict[str, Any]:
             payload[key] = json.dumps(payload[key])
     columns = [
         "id", "project_id", "position", "kind", "label", "prompt", "params",
-        "reference_ids", "asset_ids", "chosen_job_id", "chosen_upload_id", "status",
+        "reference_ids", "asset_ids", "profile", "recipe_id", "recipe_name",
+        "chosen_job_id", "chosen_upload_id", "status",
         "created_at", "updated_at",
     ]
     with connect() as conn:

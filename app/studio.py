@@ -42,6 +42,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lora_mode": "",
     "negative": "",
     "prompt_suffix": "",
+    "batch_paused": False,
     "description": "",
     "pins": [],
 }
@@ -280,6 +281,7 @@ def add_items(project_id: str, specs: list[dict[str, Any]]) -> list[dict[str, An
             "params": params,
             "reference_ids": [str(ref) for ref in references if str(ref).strip()],
             "asset_ids": [str(ref) for ref in assets if str(ref).strip()],
+            "profile": str(spec.get("profile") or "").strip()[:100],
         }))
         position += 1
     db.touch_project(project_id)
@@ -343,6 +345,47 @@ def unlock(project_id: str) -> dict[str, Any]:
     if not project:
         raise StudioError("Project not found")
     return db.update_project(project_id, anchor={}, stage="draft")
+
+
+def set_batch_paused(project_id: str, paused: bool) -> dict[str, Any]:
+    """Hold or release queued Batch Edit takes without interrupting the active one."""
+    project = db.get_project(project_id)
+    if not project:
+        raise StudioError("Project not found")
+    settings = dict(project.get("settings") or {})
+    if str(settings.get("workflow") or "") != "edit":
+        raise StudioError("Batch pause is only available on Batch Edit projects")
+    settings["batch_paused"] = bool(paused)
+    updated = db.update_project(project_id, settings=settings)
+    if updated is None:
+        raise StudioError("Project not found")
+    return updated
+
+
+def recipe_look_params(item: dict[str, Any], recipe: dict[str, Any]) -> dict[str, Any]:
+    """Copy a recipe's look into item params, keeping the item's area selection."""
+    params = dict(recipe.get("params") or {})
+    for key in (
+        "presets", "loras", "lora_mode", "negative", "prompt_suffix",
+        "region", "region_edit",
+    ):
+        params.pop(key, None)
+    params["presets"] = {
+        str(key): str(value)
+        for key, value in (recipe.get("presets") or {}).items()
+    }
+    params["loras"] = [
+        {"id": str(entry.get("id")), "weight": float(entry.get("weight") or 0.8)}
+        for entry in (recipe.get("loras") or [])
+        if isinstance(entry, dict) and entry.get("id")
+    ]
+    params["lora_mode"] = str(recipe.get("lora_mode") or "off")
+    params["negative"] = str(recipe.get("negative") or "")
+    params["prompt_suffix"] = str(recipe.get("prompt_suffix") or "")
+    region = (item.get("params") or {}).get("region")
+    if region:
+        params["region"] = region
+    return clean_item_params(params)
 
 
 def _upload_kind(upload_id: str | None) -> str | None:
@@ -495,6 +538,7 @@ def resolve_generation(
     if negative is None:
         negative = settings.get("negative") or anchor.get("negative") or ""
     negative = str(negative)
+    item_suffix = item_params.pop("prompt_suffix", None)
 
     assets = _selected_assets(project["id"], list(item.get("asset_ids") or []))
     for asset in assets:
@@ -525,7 +569,10 @@ def resolve_generation(
     item_prompt = str(item.get("prompt") or "").strip()
     if item_prompt:
         prompt = item_prompt
-        suffix = str(settings.get("prompt_suffix") or "").strip()
+        suffix_source = (
+            item_suffix if item_suffix is not None else settings.get("prompt_suffix")
+        )
+        suffix = str(suffix_source or "").strip()
         if suffix and suffix.lower() not in prompt.lower():
             prompt = f"{prompt.rstrip().rstrip(',')}, {suffix}"
     else:

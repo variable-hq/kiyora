@@ -102,3 +102,51 @@ def test_studio_layout_uses_two_stage_responsive_breakpoints():
     assert ".studio-inspector.sheet-open" in css
     assert "position: fixed" in css
     assert ".studio-inspector-scrim" in css
+
+
+def test_studio_recipe_and_batch_pause_controls_are_wired():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/studio.js").read_text()
+
+    assert 'id="btn-studio-batch-pause"' in html
+    assert "toggleStudioBatchPause" in js
+    assert "/batch-pause" in js
+    assert "studio-item-recipe" in js
+    assert "studio-item-recipe-select" in js
+    assert "btn-studio-apply-recipe" in js
+    assert "/recipe" in js
+
+
+def test_batch_edit_profile_selector_is_persisted_per_item():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/studio.js").read_text()
+
+    assert 'id="studio-edit-profile"' in html
+    assert "studioEditProfiles" in js or "editProfiles: new Map()" in js
+    assert "renderStudioEditProfile" in js
+    assert "studioSelectedEditProfile" in js
+    assert "STUDIO.editProfiles.set" in js
+    assert "profile," in js
+    assert "body.profile = profile" in js
+
+
+def test_studio_recipe_params_and_profile_choice_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-recipes-profile-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio recipe params and profile choice fixture: PASS" in result.stdout
+
+
+def test_studio_collect_params_preserves_recipe_look_keys():
+    js = (ROOT / "static/studio.js").read_text()
+
+    for key in ("negative", "prompt_suffix", "loras", "lora_mode", "seed", "region"):
+        assert f'"{key}"' in js.split("const preserved = new Set([", 1)[1].split("]);", 1)[0]
+    assert "function studioItemProfileChoice(item)" in js
+    assert "if (chosenProfile) body.profile = chosenProfile;" in js
+    assert "delete STUDIO.itemProfiles[item.id];" in js

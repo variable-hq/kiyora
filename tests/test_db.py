@@ -134,6 +134,35 @@ def test_active_counts_by_mode_splits_the_queue(temp_db):
     assert counts["paid"] == {"queued": 0, "running": 1}
 
 
+def test_paused_takes_are_excluded_from_queue_positions_and_agent_depth(temp_db):
+    from app import studio
+
+    project = studio.create_project("Paused counts", "edit")
+    studio.set_batch_paused(project["id"], True)
+    temp_db.create_job({
+        "id": "held",
+        "profile": "sdxl_edit",
+        "prompt": "held",
+        "project_id": project["id"],
+        "created_at": "2026-01-01T00:00:01.000+00:00",
+    })
+    temp_db.create_job({
+        "id": "next",
+        "profile": "sdxl_fast",
+        "prompt": "next",
+        "created_at": "2026-01-01T00:00:02.000+00:00",
+    })
+
+    assert temp_db.queue_position(temp_db.get_job("held")) == 0
+    assert temp_db.queue_position(temp_db.get_job("next")) == 1
+    assert temp_db.active_queue_counts() == {"queued": 1, "running": 0}
+    assert temp_db.active_counts_by_mode()["local"] == {"queued": 1, "running": 0}
+
+    studio.set_batch_paused(project["id"], False)
+    assert temp_db.queue_position(temp_db.get_job("held")) == 1
+    assert temp_db.active_queue_counts()["queued"] == 2
+
+
 def test_mode_migration_adds_column_and_index(temp_db):
     with temp_db.connect() as conn:
         conn.execute("DROP INDEX IF EXISTS idx_jobs_mode_created")
@@ -277,3 +306,38 @@ def test_stage_priors_scope_by_mode(temp_db, monkeypatch):
 
     assert jobs_module._profile_priors("sdxl_fast", "local")["step_ms"] == 100
     assert jobs_module._profile_priors("sdxl_fast", "paid")["step_ms"] == 900
+
+
+def test_project_item_recipe_columns_migrate(temp_db):
+    with temp_db.connect() as conn:
+        conn.execute("DROP TABLE project_items")
+        conn.execute(
+            "CREATE TABLE project_items ("
+            "id TEXT PRIMARY KEY, project_id TEXT NOT NULL, "
+            "position INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'item', "
+            "label TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', "
+            "params TEXT NOT NULL DEFAULT '{}', reference_ids TEXT NOT NULL DEFAULT '[]', "
+            "asset_ids TEXT NOT NULL DEFAULT '[]', chosen_job_id TEXT, "
+            "chosen_upload_id TEXT, status TEXT NOT NULL DEFAULT 'empty', "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO project_items "
+            "(id, project_id, label, params, created_at, updated_at) "
+            "VALUES ('legacy', 'project', 'Legacy', '{\"steps\": 4}', "
+            "'2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
+        )
+
+    temp_db.init_db()
+
+    item = temp_db.get_project_item("legacy")
+    assert item["label"] == "Legacy"
+    assert item["params"] == {"steps": 4}
+    assert item["profile"] == ""
+    assert item["recipe_id"] is None
+    assert item["recipe_name"] is None
+    updated = temp_db.update_project_item(
+        "legacy", profile="sdxl_photo", recipe_id="r1", recipe_name="Recipe",
+    )
+    assert updated["profile"] == "sdxl_photo"
+    assert updated["recipe_id"] == "r1"

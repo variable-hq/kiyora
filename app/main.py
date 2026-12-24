@@ -152,6 +152,7 @@ model_setup = ModelSetupCoordinator(
 setup_repair = SetupRepairService(
     model_setup=model_setup,
     stack_manager=stack_manager,
+    registry=registry,
 )
 chat_manager = chat.ChatManager()
 loras = lora_engine
@@ -6003,8 +6004,11 @@ async def recipe_from_job(job_id: str, payload: dict | None = None):
     if recipe_id and not any(item.get("id") == recipe_id for item in recipes.load()):
         raise HTTPException(404, "Recipe not found")
     name = str(data.get("name") or "").strip() or None
+    prompt = data.get("prompt")
+    if prompt is not None and not isinstance(prompt, str):
+        raise HTTPException(400, "prompt must be a string")
     try:
-        return recipes.from_job(job, name, recipe_id=recipe_id)
+        return recipes.from_job(job, name, recipe_id=recipe_id, prompt=prompt)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -6134,6 +6138,14 @@ def _studio_profile_id(project: dict, requested: str | None, produce: bool) -> s
     if continuation == "edit" and current.max_inputs() == 0:
         return _T2I_TO_EDIT.get(current.id, profile_id)
     return profile_id
+
+
+def _studio_phase_profile_default(project: dict) -> str:
+    """The profile an item follows without a stored override in this project phase."""
+    settings = project.get("settings") or {}
+    anchor = project.get("anchor") or {}
+    producing = bool(anchor.get("upload_id")) or settings.get("workflow") == "edit"
+    return _studio_profile_id(project, None, produce=producing)
 
 
 def _studio_item_state(item: dict, jobs: list[dict]) -> str:
@@ -6346,6 +6358,8 @@ async def _studio_job(
     requested_profile = payload.get("profile")
     if requested_profile is not None and not isinstance(requested_profile, str):
         raise HTTPException(400, "profile must be a string")
+    if (requested_profile is None or not requested_profile.strip()) and item.get("profile"):
+        requested_profile = str(item["profile"])
     profile_id = _studio_profile_id(project, requested_profile, produce=produce)
     if model_sources.has_extra_sources():
         preliminary = registry.get(profile_id, check_models=False)
@@ -6415,6 +6429,8 @@ async def _studio_job(
         parent_id=item.get("chosen_job_id"),
         project_id=project["id"],
         item_id=item["id"],
+        recipe_id=item.get("recipe_id"),
+        recipe_name=item.get("recipe_name"),
         source="studio-draft" if not produce else "studio",
     ))
     db.update_project_item(item["id"], status="queued")
@@ -6499,6 +6515,14 @@ def _remove_export_file(relative: str) -> bool:
 @app.delete("/api/studio/projects/{project_id}")
 async def studio_delete_project(project_id: str, keep_jobs: bool = True):
     project = _require_studio_project(project_id)
+    if keep_jobs and bool((project.get("settings") or {}).get("batch_paused")):
+        # The pause flag lives on the project; without cancelling its held takes
+        # first, clearing project_id would make them runnable after deletion.
+        held = db.cancel_queued_project_jobs(project_id)
+        for job_id in held:
+            paid.release(job_id)
+        if held:
+            event("studio_held_jobs_cancelled", project=project_id, jobs=len(held))
     if not keep_jobs:
         if db.has_active_project_jobs(project_id):
             raise HTTPException(409, "Stop this project's jobs before deleting them")
@@ -6831,11 +6855,12 @@ async def _studio_run_items(
     profile = payload.get("profile")
     if profile is not None and not isinstance(profile, str):
         raise HTTPException(400, "profile must be a string")
+    explicit_profile = profile.strip() if isinstance(profile, str) else ""
     params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
     project = db.get_project(project_id) or {}
-    # Resolve the effective profile once. Every take of this operation runs on it, and a
-    # failure reports it, so a later resume cannot pick up a changed project default.
-    effective = _studio_profile_id(project, profile, produce=True)
+    # Resolve the effective profile once. Every take without its own stored profile runs
+    # on it, and a failure reports it, so a later resume cannot pick up a changed default.
+    effective = _studio_profile_id(project, explicit_profile or None, produce=True)
     jobs: list[dict] = []
     for item in items:
         if only_pending:
@@ -6843,13 +6868,20 @@ async def _studio_run_items(
             if not fresh or not _studio_item_pending(fresh):
                 continue
             item = fresh
+        item_profile = (
+            str(item.get("profile") or "").strip()
+            or explicit_profile
+            or effective
+        )
         try:
             jobs.append(await _studio_job(
-                project, item, {"profile": effective, "params": params}, produce=True,
+                project, item, {"profile": item_profile, "params": params}, produce=True,
             ))
         except Exception as exc:
             status, message = _job_failure(exc)
-            raise _BatchPartial(status, message, jobs, len(items), effective) from exc
+            raise _BatchPartial(
+                status, message, jobs, len(items), explicit_profile or effective,
+            ) from exc
     return jobs
 
 
@@ -6864,7 +6896,23 @@ async def studio_batch_edit(project_id: str, payload: dict):
     if len(prompt) > 8000:
         raise HTTPException(400, "Prompt is too long (max 8000 characters).")
     params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    requested = payload.get("profile")
+    if requested is not None and not isinstance(requested, str):
+        raise HTTPException(400, "profile must be a string")
+    explicit = requested.strip() if isinstance(requested, str) else ""
+    profile_id = _studio_profile_id(project, explicit or None, produce=True)
+    try:
+        profile = registry.get(profile_id, check_models=False)
+    except WorkflowError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _studio_check_profile(project, profile)
     target = studio.output_media(project)
+    if profile.max_inputs() < 1 or profile.input_kind() != target:
+        raise HTTPException(
+            400,
+            f"Batch Edit needs a {target} edit profile; {profile.name} cannot edit "
+            f"{target} references.",
+        )
     specs: list[dict] = []
     seen: set[str] = set()
     for value in raw:
@@ -6888,6 +6936,7 @@ async def studio_batch_edit(project_id: str, payload: dict):
             "prompt": prompt,
             "params": params,
             "reference_ids": [upload_id],
+            "profile": profile.id,
         })
     async with _project_lock(project_id):
         if payload.get("generate"):
@@ -6897,6 +6946,23 @@ async def studio_batch_edit(project_id: str, payload: dict):
         except studio.StudioError as exc:
             raise HTTPException(400, str(exc)) from exc
         return await _studio_batch_response(project_id, items, payload, "studio_batch_edit")
+
+
+@app.post("/api/studio/projects/{project_id}/batch-pause")
+async def studio_batch_pause(project_id: str, payload: dict):
+    """Hold or release queued Batch Edit takes; the active take keeps running."""
+    _require_studio_project(project_id)
+    paused = payload.get("paused")
+    if not isinstance(paused, bool):
+        raise HTTPException(400, "paused must be true or false")
+    try:
+        studio.set_batch_paused(project_id, paused)
+    except studio.StudioError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not paused:
+        manager.wake()
+    event("studio_batch_paused", project=project_id, paused=paused)
+    return _studio_detail(project_id)
 
 
 @app.post("/api/studio/projects/{project_id}/run-pending")
@@ -6922,7 +6988,20 @@ async def studio_run_pending(project_id: str, payload: dict | None = None):
             event("studio_run_pending_partial", project=project_id, jobs=len(partial.jobs))
             return _studio_partial_response(project_id, items, partial, payload)
     event("studio_run_pending", project=project_id, jobs=len(jobs))
-    return {"jobs": jobs, "project": _studio_detail(project_id)}
+    profiles = [str(job.get("profile") or "") for job in jobs]
+    requested = str(payload.get("profile") or "").strip() or None
+    response: dict[str, Any] = {
+        "jobs": jobs,
+        "profiles": profiles,
+        "requested_profile": requested,
+        "project": _studio_detail(project_id),
+    }
+    if requested and any(profile != requested for profile in profiles):
+        response["profile_notice"] = (
+            "An item's stored profile takes precedence over the request profile; "
+            f"requested {requested}, queued {', '.join(sorted(set(profiles)))}."
+        )
+    return response
 
 
 @app.post("/api/studio/projects/{project_id}/import")
@@ -7002,6 +7081,50 @@ async def studio_add_items(project_id: str, payload: dict):
     return _studio_detail(project_id)
 
 
+@app.post("/api/studio/projects/{project_id}/items/{item_id}/recipe")
+async def studio_apply_recipe(project_id: str, item_id: str, payload: dict):
+    """Apply a saved recipe's profile and look to one Studio item."""
+    project = _require_studio_project(project_id)
+    item = _studio_require_item(project_id, item_id)
+    recipe_id = str((payload or {}).get("recipe_id") or "").strip()
+    if not recipe_id:
+        raise HTTPException(400, "recipe_id is required")
+    recipe = next(
+        (entry for entry in recipes.load() if entry.get("id") == recipe_id),
+        None,
+    )
+    if recipe is None:
+        raise HTTPException(404, "Recipe not found")
+    if not _recipe_allowed(recipe):
+        raise HTTPException(403, "Recipe is unavailable under the active rating policy")
+    profile_id = str(recipe.get("profile") or "").strip()
+    try:
+        profile = registry.get(profile_id, check_models=False)
+    except WorkflowError as exc:
+        raise HTTPException(400, f"Recipe profile is unavailable: {profile_id}") from exc
+    _studio_check_profile(project, profile)
+    params = studio.recipe_look_params(item, recipe)
+    fields: dict[str, Any] = {
+        "params": params,
+        "profile": profile.id,
+        "recipe_id": recipe["id"],
+        "recipe_name": str(recipe.get("name") or "")[:80],
+    }
+    recipe_prompt = str(recipe.get("prompt") or "").strip()
+    if recipe_prompt:
+        fields["prompt"] = recipe_prompt
+    updated = db.update_project_item(item_id, **fields)
+    db.touch_project(project_id)
+    event(
+        "studio_recipe_applied",
+        project=project_id,
+        item=item_id,
+        recipe=recipe["id"],
+        profile=profile.id,
+    )
+    return _studio_item_view(updated)
+
+
 @app.post("/api/studio/projects/{project_id}/items/{item_id}/generate")
 async def studio_generate_item(project_id: str, item_id: str, payload: dict | None = None):
     project = _require_studio_project(project_id)
@@ -7066,12 +7189,45 @@ async def studio_revise_item(project_id: str, item_id: str, payload: dict):
 
 @app.post("/api/studio/projects/{project_id}/items/{item_id}")
 async def studio_update_item(project_id: str, item_id: str, payload: dict):
-    _require_studio_project(project_id)
-    _studio_require_item(project_id, item_id)
-    allowed = {"label", "prompt", "params", "reference_ids", "asset_ids", "position"}
+    project = _require_studio_project(project_id)
+    item = _studio_require_item(project_id, item_id)
+    allowed = {
+        "label", "prompt", "params", "reference_ids", "asset_ids", "position", "profile",
+    }
     fields = {key: payload[key] for key in allowed if key in payload}
     if not fields:
         raise HTTPException(400, "Nothing to update")
+    if "profile" in fields:
+        value = fields["profile"]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(400, "profile must be a string")
+        fields["profile"] = (value or "").strip()[:100]
+        if fields["profile"]:
+            try:
+                profile = registry.get(fields["profile"], check_models=False)
+            except WorkflowError as exc:
+                raise HTTPException(400, f"Unknown profile: {fields['profile']}") from exc
+            _studio_check_profile(project, profile)
+        workflow = str((project.get("settings") or {}).get("workflow") or "")
+        recipe_id = item.get("recipe_id")
+        if (
+            fields["profile"] != str(item.get("profile") or "")
+            and recipe_id
+        ):
+            # Changing the setup breaks the recipe association; Update recipe
+            # must not overwrite the recipe from a different look.
+            fields["recipe_id"] = None
+            fields["recipe_name"] = None
+            recipe_id = None
+        if (
+            fields["profile"]
+            and not recipe_id
+            and workflow != "edit"
+            and fields["profile"] == _studio_phase_profile_default(project)
+        ):
+            # A profile equal to the current phase default is not an override;
+            # storing it would freeze a draft default across Lock.
+            fields["profile"] = ""
     if "params" in fields and not isinstance(fields["params"], dict):
         raise HTTPException(400, "params must be an object")
     if "params" in fields:

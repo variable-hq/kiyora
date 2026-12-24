@@ -72,6 +72,14 @@ sources.
   `custom_nodes` and `datasets` are left out. Warnings such as `.part` files,
   broken symlinks, slow mounts, shadowing or unreadable entries are
   informational.
+- **Repair wizard stays out of the way when another profile works.** Once the
+  configured ComfyUI runtime and Local Qwen are ready and at least one Local
+  generation profile already has its models installed, a missing optional
+  starter-pack download (such as SDXL Lightning 4-step) is not treated as an
+  active setup issue; use Settings → Models only if you want to install it.
+  Utility-category profiles such as Upscale do not count as a generation
+  profile. Incomplete or mismatched starter files are still reported with the
+  repair action, and with no usable Local profile a missing starter still appears.
 - **Ask Kira when unsure.** The Custom models card, missing-model warning and
   failed model-operation cards have **Ask Kira** buttons that open Kira with the
   profile id, missing filenames, models root or operation error prefilled. The

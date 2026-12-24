@@ -1,9 +1,9 @@
 """Recipes: saved output configurations (the 'custom presets' feature).
 
-A recipe is the whole decision set minus the prompt: profile, preset picks,
-advanced params, LoRA selection and mode, negative prompt, and an optional
-prompt suffix. Storing the LoRA list is what lets a recipe carry your own
-trained adapters into a repeatable one-click configuration.
+A recipe is the whole decision set: prompt, profile, preset picks, advanced
+params, LoRA selection and mode, negative prompt, and an optional prompt
+suffix. Storing the LoRA list is what lets a recipe carry your own trained
+adapters into a repeatable one-click configuration.
 
 References are stored as an ordered set of kinds and original names, not as
 upload ids: uploads are runtime state and may be gone later, so applying the
@@ -82,6 +82,7 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
         ][:16],
         "lora_mode": str(payload.get("lora_mode") or "off"),
         "negative": str(payload.get("negative") or "")[:2000],
+        "prompt": str(payload.get("prompt") or "")[:8000],
         "prompt_suffix": str(payload.get("prompt_suffix") or "")[:500],
     }
 
@@ -123,6 +124,7 @@ def from_job(
     name: str | None = None,
     *,
     recipe_id: str | None = None,
+    prompt: str | None = None,
 ) -> dict[str, Any]:
     existing = None
     if recipe_id:
@@ -148,6 +150,7 @@ def from_job(
         "negative": job.get("negative", ""),
         "references": references,
         "description": (existing or {}).get("description") or f"Saved from job {job['id'][:8]}",
+        "prompt": prompt if prompt is not None else job.get("prompt", ""),
         "prompt_suffix": (existing or {}).get("prompt_suffix", ""),
     }
     if recipe_id:

@@ -109,6 +109,26 @@ def test_queue_limit_counts_every_scope_and_the_whole_draft(temp_db_for_api, mon
         assert client.get("/api/queue").json()["depth"] == 6
 
 
+def test_agent_queue_limit_excludes_held_batch_takes(temp_db_for_api, monkeypatch):
+    from app import main, studio
+
+    async def fake_job(data):
+        return _job()
+
+    monkeypatch.setattr(main, "_make_runtime_job", fake_job)
+    project = studio.create_project("Held batch", "edit")
+    studio.set_batch_paused(project["id"], True)
+    _job(project_id=project["id"], item_id="scene")
+    with TestClient(main.app) as client:
+        allowed = client.post(
+            "/api/jobs",
+            json={"profile": "sdxl_fast", "prompt": "x"},
+            headers={"X-Kiyora-Agent-Queue-Limit": "1"},
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert client.get("/api/queue").json()["depth"] == 1
+
+
 async def test_overlapping_agent_requests_cannot_both_take_the_last_slot(
     temp_db_for_api, monkeypatch,
 ):

@@ -30,14 +30,23 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Prompt / Negative** — the description and exclusions.
 - **Enhance prompt** — rewrites a short prompt with the assistant provider chosen in Settings → Assistant → Provider (local Qwen by default), the same one Chat uses.
 - **Drop zone** — image or video input for edit/animate profiles. It is hidden
-  when the selected profile does not use an input.
+  when the selected profile does not use an input. Attaching a reference from
+  **Use as input** or the gallery never changes the selected profile: a
+  compatible profile receives the reference normally, while an incompatible or
+  text-only profile keeps its selection and stages the file with a prompt to
+  choose a compatible profile.
 - **Presets** — quality/effort, aspect, creativity (per profile).
 - **Advanced** — raw steps, CFG, width, height, seed, LoRA mode/weights. Model
   filenames sit behind a **Weights · Default / Custom** switch: Default sends no
   overrides, Custom reveals the editable paths.
-- **Recipes** — a compact tray above Prompt for saved configurations; apply,
-  save, import or manage from the item's icon menu without leaving Create.
-- **Generate** — queues the job. `Ctrl/Cmd+Enter` works too.
+- **Recipes** — a compact tray above Prompt for saved configurations
+  (prompt included); apply, save, import or manage from the item's icon menu
+  without leaving Create. The prompt appears as an editable field in the recipe
+  form and view, not in the recipe row label.
+- **Generate** — queues the job. `Ctrl/Cmd+Enter` works too. A reference staged
+  while a text-only profile is selected stays visible in the Reference card with
+  its remove button so it can be dropped or used after picking a compatible
+  profile.
 
 **Result panel**
 
@@ -46,8 +55,10 @@ Live progress, the output, and actions. The header keeps **Download**,
 result arrows; **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),
 compare and **Stop** (running) or **Remove from queue** (queued) sit centered
-under the media. A selected recipe's name appears beside the Result heading and
-in Details. Finished jobs get a folded **Revise** section.
+under the media. **Stop** interrupts the running ComfyUI prompt so the render
+ends, then confirms cleanup; targeted interrupts need ComfyUI 0.3.57 or newer,
+and older renderers fall back to leaving shared execution running. A selected recipe's name appears beside the Result
+heading and in Details. Finished jobs get a folded **Revise** section.
 
 While a job runs, a live **GPU / VRAM / RAM** line sits under the progress bar.
 After the sampler finishes, the bar switches to **decoding / finalizing** and
@@ -99,7 +110,7 @@ between pages. Re-runs and revisions are marked in the title: **Rerun · …**,
 **Revised · …**, **Revised image · …** or **Revised video · …**. Click a job to
 load it into Result with its prompt and settings. The small action button removes
 a queued job, stops a running one, or deletes a finished result (and its output
-files); deleting the result currently open advances to the next available one. **See all** opens a browser gallery of every output, with thumbnails and a filter
+files); deleting the result currently open advances to the next available one. A queued row's trash icon deletes the queued job from the queue entirely. **See all** opens a browser gallery of every output, with thumbnails and a filter
 box. Clicking a thumbnail reopens that job in the Result pane; extra file chips
 open inline. Each card has download, open-folder and delete actions in its
 top-right corner.

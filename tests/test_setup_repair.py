@@ -117,14 +117,52 @@ def _plan(
     }
 
 
-def _service(tmp_path: Path, plan: dict, **kwargs):
+def _service(tmp_path: Path, plan: dict, *, registry=None, **kwargs):
     model_setup = FakeModelSetup(tmp_path, plan, **kwargs)
     stack_manager = FakeStackManager()
     service = SetupRepairService(
         model_setup=model_setup,  # type: ignore[arg-type]
         stack_manager=stack_manager,  # type: ignore[arg-type]
+        registry=registry,
     )
     return service, model_setup, stack_manager
+
+
+def _ready_runtime() -> dict:
+    return {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "reasons": [],
+    }
+
+
+def _ready_llm() -> dict:
+    return {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+
+
+def _registry_at(monkeypatch, models_root: Path):
+    from app.workflows import ProfileRegistry
+
+    monkeypatch.setattr(setup_repair.config, "MODELS_DIR", models_root)
+    monkeypatch.setattr(setup_repair.config, "MODEL_PATHS", ())
+    registry = ProfileRegistry()
+    registry.reload()
+    return registry
+
+
+def _write_model(models_root: Path, relative: str, size: int = 5) -> Path:
+    path = models_root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
 
 
 @pytest.mark.asyncio
@@ -305,6 +343,132 @@ async def test_plan_recognizes_models_in_reported_external_folders(tmp_path):
         issue["code"] in {"model_missing", "model_incomplete"}
         for issue in plan["issues"]
     )
+
+
+@pytest.mark.asyncio
+async def test_missing_starter_reported_when_no_local_profile_is_usable(
+    tmp_path,
+    monkeypatch,
+):
+    models_root = tmp_path / "models"
+    registry = _registry_at(monkeypatch, models_root)
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=_ready_runtime(),
+            llm=_ready_llm(),
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        registry=registry,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is True
+    issue = next(
+        item for item in plan["issues"]
+        if item["code"] == "model_missing"
+    )
+    assert issue["fixable"] is True
+    action = next(item for item in plan["actions"] if item["id"] == "run_setup")
+    assert action["kind"] == "repair"
+    assert any("SDXL Lightning 4-step" in step for step in action["steps"])
+
+
+@pytest.mark.asyncio
+async def test_upscaler_only_does_not_count_as_a_usable_local_profile(
+    tmp_path,
+    monkeypatch,
+):
+    models_root = tmp_path / "models"
+    _write_model(models_root, "upscale_models/RealESRGAN_x4.pth")
+    registry = _registry_at(monkeypatch, models_root)
+    upscale = registry.profiles["upscale"]
+    assert upscale.category == "Utility"
+    assert upscale.utility is None
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=_ready_runtime(),
+            llm=_ready_llm(),
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        registry=registry,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is True
+    issue = next(
+        item for item in plan["issues"]
+        if item["code"] == "model_missing"
+    )
+    assert issue["fixable"] is True
+    action = next(item for item in plan["actions"] if item["id"] == "run_setup")
+    assert action["kind"] == "repair"
+
+
+@pytest.mark.asyncio
+async def test_missing_starter_ignored_when_another_local_profile_is_usable(
+    tmp_path,
+    monkeypatch,
+):
+    models_root = tmp_path / "models"
+    _write_model(models_root, "checkpoints/sd_xl_base_1.0.safetensors")
+    _write_model(models_root, "loras/sdxl_lightning_4step_lora.safetensors")
+    registry = _registry_at(monkeypatch, models_root)
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=_ready_runtime(),
+            llm=_ready_llm(),
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        registry=registry,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is False
+    assert plan["issues"] == []
+    assert plan["actions"] == []
+
+
+@pytest.mark.asyncio
+async def test_truncated_starter_is_reported_with_usable_profile(
+    tmp_path,
+    monkeypatch,
+):
+    models_root = tmp_path / "models"
+    _write_model(models_root, "checkpoints/sd_xl_base_1.0.safetensors")
+    _write_model(models_root, "loras/sdxl_lightning_4step_lora.safetensors")
+    _write_model(
+        models_root,
+        "checkpoints/sdxl_lightning_4step.safetensors",
+        size=5,
+    )
+    registry = _registry_at(monkeypatch, models_root)
+    service, _model_setup, _stack = _service(
+        tmp_path,
+        _plan(
+            runtime=_ready_runtime(),
+            llm=_ready_llm(),
+            recommended=["starter-image-sdxl-4step"],
+        ),
+        registry=registry,
+    )
+
+    plan = await service.plan()
+
+    assert plan["needed"] is True
+    issue = next(
+        item for item in plan["issues"]
+        if item["code"] == "model_incomplete"
+    )
+    assert issue["fixable"] is True
+    assert issue["details"] == ["checkpoints/sdxl_lightning_4step.safetensors"]
+    action = next(item for item in plan["actions"] if item["id"] == "run_setup")
+    assert action["kind"] == "repair"
 
 
 @pytest.mark.asyncio
@@ -589,11 +753,12 @@ async def test_runtime_only_plan_does_not_offer_run_setup(tmp_path):
 @pytest.mark.asyncio
 async def test_execute_rejects_preview_runtime_change_before_confirm(tmp_path):
     runtime = {
-        "ready": True,
+        "ready": False,
         "blocked": False,
-        "install": False,
-        "completion_ready": True,
-        "actions": [],
+        "install": True,
+        "state": "provisionable",
+        "action": "install_managed",
+        "actions": ["install_managed"],
         "reasons": [],
     }
     llm = {
@@ -604,12 +769,11 @@ async def test_execute_rejects_preview_runtime_change_before_confirm(tmp_path):
         "reasons": [],
     }
     changed_runtime = {
-        "ready": False,
+        "ready": True,
         "blocked": False,
-        "install": True,
-        "state": "provisionable",
-        "action": "install_managed",
-        "actions": ["install_managed"],
+        "install": False,
+        "completion_ready": True,
+        "actions": [],
         "reasons": [],
     }
     service, model_setup, _stack = _service(

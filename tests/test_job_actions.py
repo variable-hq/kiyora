@@ -531,7 +531,7 @@ def test_startup_stops_orphaned_prompts(monkeypatch):
     assert fake.interrupted == 1
 
 
-def test_cancel_does_not_globally_interrupt_an_owned_running_prompt(
+def test_cancel_interrupts_an_owned_running_prompt_without_global_interrupt(
     temp_db_for_api, monkeypatch
 ):
     import asyncio
@@ -542,6 +542,8 @@ def test_cancel_does_not_globally_interrupt_an_owned_running_prompt(
         def __init__(self):
             self.deleted = []
             self.interrupted = 0
+            self.interrupted_prompts = []
+            self.running = [[1, "pid-cancel", {}, {}, []]]
 
         async def remove_from_queue(self, prompt_ids):
             self.deleted.extend(prompt_ids)
@@ -549,9 +551,15 @@ def test_cancel_does_not_globally_interrupt_an_owned_running_prompt(
         async def interrupt(self):
             self.interrupted += 1
 
-        async def queue(self):
+        async def interrupt_prompt(self, prompt_id):
+            self.interrupted_prompts.append(prompt_id)
+            self.running = [
+                row for row in self.running if row[1] != prompt_id
+            ]
+
+        async def queue(self, *, checked=False):
             return {
-                "queue_running": [[1, "pid-cancel", {}, {}, []]],
+                "queue_running": list(self.running),
                 "queue_pending": [],
             }
 
@@ -572,7 +580,11 @@ def test_cancel_does_not_globally_interrupt_an_owned_running_prompt(
 
     assert cancelled["status"] == "cancelled"
     assert fake.interrupted == 0
+    assert fake.interrupted_prompts == ["pid-cancel"]
     assert fake.deleted == []
+    cancellation = cancelled["metrics"]["prompt_cancellation"]
+    assert cancellation["confirmed"] is True
+    assert cancellation["running_interrupted"] is True
 
 
 def test_paid_remote_job_uploads_references_and_settles(

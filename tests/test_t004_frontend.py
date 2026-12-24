@@ -60,6 +60,23 @@ def test_create_tabs_and_status_bar_replace_the_old_bottom_bar():
     assert 'id="mode-switch"' not in html
 
 
+def test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'id="recipe-prompt"' in html
+    assert '$("#recipe-prompt").value = options.prompt || ""' in js
+    assert 'prompt: $("#recipe-prompt").value.trim()' in js
+    assert 'appendRecipeViewRow(grid, "Prompt", recipe.prompt)' in js
+    assert '"prompt", "prompt_suffix"' in js
+    assert 'if (recipe.prompt) box.value = recipe.prompt' in js
+    tile_start = js.index("function buildRecipeTile(recipe)")
+    tile_end = js.index("function renderRecipes()", tile_start)
+    tile = js[tile_start:tile_end]
+    assert "recipe.prompt" not in tile
+    assert '"Prompt"' not in tile
+
+
 def test_history_results_use_native_keyboard_open_controls():
     js = (ROOT / "static/app.js").read_text()
 
@@ -152,3 +169,47 @@ def test_kira_overlay_keyboard_interaction_fixture():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "chat overlay keyboard fixture: PASS" in result.stdout
+
+
+def test_reference_actions_do_not_switch_the_selected_profile():
+    js = (ROOT / "static/app.js").read_text()
+
+    assert "preferredEditProfile" not in js
+    assert "maybeAutoProfile" not in js
+    assert "galleryReferenceProfile" not in js
+    use = js[js.index("async function useAsInput"):js.index("async function compareWithParent")]
+    assert "profileAcceptsReference(profile, upload.kind)" in use
+    assert "Choose a profile that accepts this" in use
+    assert "PROFILE_STORAGE" not in use
+    assert "state.uploads = [upload]" in use
+
+
+def test_history_queued_rows_have_a_delete_icon_action():
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'action.className = "history-action danger"' in js
+    assert 'uiIcon(job.status === "running" ? "stop" : "trash")' in js
+    assert '"Delete this queued job"' in js
+    assert '"Deleted from queue"' in js
+
+
+def test_staged_reference_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/staged-reference-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Staged reference fixture: PASS" in result.stdout
+
+
+def test_staged_reference_stays_visible_with_remove_control():
+    app = (ROOT / "static/app.js").read_text()
+
+    assert "function syncReferenceSurface(profile = selectedProfile())" in app
+    preview = app[app.index("function renderPreview()"):app.index("async function uploadFiles")]
+    assert "syncReferenceSurface();" in preview
+    assert 'dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length)' in app
+    assert "stays staged but is not sent with this profile" in app

@@ -1,6 +1,7 @@
 /* Studio view — projects, draft → lock → produce. Vanilla JS, no build step. */
 const STUDIO = {
   projects: [],
+  recipes: [],
   labelEdit: null,
   templates: [],
   project: null,
@@ -25,6 +26,7 @@ const STUDIO = {
   projectRequest: 0,
   resume: new Map(),
   editSources: new Map(),
+  editProfiles: new Map(),
   editProjectId: null,
   transfer: { projectId: null, source: null, detail: null, request: null },
 };
@@ -218,6 +220,16 @@ async function loadStudioTemplates() {
     STUDIO.templates = [];
   }
   renderStudioProjectTemplates();
+}
+
+async function loadStudioRecipes() {
+  try {
+    const data = await api("/api/recipes");
+    STUDIO.recipes = data.recipes || [];
+  } catch (error) {
+    console.warn("studio recipes failed", error);
+    STUDIO.recipes = [];
+  }
 }
 
 function renderStudioProjectTemplates(media = null) {
@@ -452,6 +464,7 @@ async function openStudioView(projectId = null) {
   await Promise.all([
     loadStudioTemplates(),
     loadStudioProjects(),
+    loadStudioRecipes(),
   ]);
   const target = projectId || STUDIO.projects[0]?.id || null;
   if (requestedItem) STUDIO.selectedItemId = requestedItem;
@@ -873,12 +886,13 @@ function renderStudioBatchProgress() {
   }
   const average = Math.round(progress / jobs.length);
   const active = counts.queued + counts.running;
+  const paused = Boolean(STUDIO.project?.settings?.batch_paused);
   bar.style.width = average + "%";
   bar.classList.toggle("indeterminate", active > 0 && average === 0);
   label.textContent = [
     `${average}%`,
     counts.running ? `${counts.running} running` : null,
-    counts.queued ? `${counts.queued} queued` : null,
+    counts.queued ? `${counts.queued} queued${paused ? " (paused)" : ""}` : null,
     counts.succeeded ? `${counts.succeeded} complete` : null,
     counts.failed + counts.cancelled
       ? `${counts.failed + counts.cancelled} need attention`
@@ -1418,6 +1432,107 @@ async function commitStudioLabelEdit(input) {
   }
 }
 
+function renderStudioRecipe(item) {
+  const box = document.createElement("details");
+  box.className = "studio-params studio-recipe";
+  box.id = "studio-item-recipe";
+  box.open = Boolean(item.recipe_id);
+  const summary = document.createElement("summary");
+  summary.textContent = item.recipe_name
+    ? `Recipe · ${item.recipe_name}`
+    : "Recipe";
+  box.appendChild(summary);
+
+  const target = studioTargetMedia(STUDIO.project);
+  const recipes = (STUDIO.recipes || []).filter((recipe) => {
+    const profile = state.profiles.find((entry) => entry.id === recipe.profile);
+    return Boolean(
+      profile
+      && profile.kind === target
+      && !profile.utility
+      && (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
+    );
+  });
+  if (!recipes.length) {
+    const empty = document.createElement("p");
+    empty.className = "tiny muted";
+    empty.textContent = "No recipes yet. Save one from Create → Recipes first.";
+    box.appendChild(empty);
+    return box;
+  }
+
+  const field = document.createElement("label");
+  field.className = "field";
+  const label = document.createElement("span");
+  label.textContent = "Apply a recipe";
+  const select = document.createElement("select");
+  select.id = "studio-item-recipe-select";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a recipe…";
+  select.appendChild(placeholder);
+  for (const recipe of recipes) {
+    const option = document.createElement("option");
+    option.value = recipe.id;
+    option.textContent = recipe.name;
+    select.appendChild(option);
+  }
+  if (recipes.some((recipe) => recipe.id === item.recipe_id)) {
+    select.value = item.recipe_id;
+  }
+  field.append(label, select);
+
+  const row = document.createElement("div");
+  row.className = "row wrap";
+  const apply = document.createElement("button");
+  apply.type = "button";
+  apply.id = "btn-studio-apply-recipe";
+  apply.className = "ghost small";
+  apply.textContent = "Apply recipe";
+  apply.disabled = !select.value;
+  select.addEventListener("change", () => {
+    apply.disabled = !select.value;
+  });
+  apply.addEventListener("click", () => applyStudioRecipe(item, select.value));
+  row.appendChild(apply);
+  const note = document.createElement("p");
+  note.className = "tiny muted";
+  note.textContent =
+    "Copies the recipe's prompt, profile, presets, parameters, LoRAs, negative and suffix to this scene. References stay Studio-managed.";
+  box.append(field, row, note);
+  return box;
+}
+
+async function applyStudioRecipe(item, recipeId) {
+  if (!STUDIO.project || !item) return;
+  if (!recipeId) {
+    toast("Choose a recipe first.", "error");
+    return;
+  }
+  const button = $("#btn-studio-apply-recipe");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Applying…";
+  }
+  const recipe = (STUDIO.recipes || []).find((entry) => entry.id === recipeId);
+  try {
+    const updated = await api(
+      "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
+      "/items/" + encodeURIComponent(item.id) + "/recipe",
+      { method: "POST", json: { recipe_id: recipeId } },
+    );
+    delete STUDIO.itemProfiles[item.id];
+    toast(`Recipe applied: ${recipe?.name || updated.recipe_name || recipeId}`, "ok");
+    await refreshStudioProject({ quiet: true });
+  } catch (error) {
+    toast(error.message, "error");
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Apply recipe";
+    }
+  }
+}
+
 function renderStudioInspector({ preserveEditor = false } = {}) {
   const headBox = $("#studio-inspector-head");
   const body = $("#studio-inspector-body");
@@ -1480,6 +1595,8 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
 
   const target = studioTargetMedia(STUDIO.project);
   const anchor = STUDIO.project?.anchor || {};
+  const edit = studioIsEdit(STUDIO.project);
+  const hasItemRefs = Boolean((item.reference_ids || []).length);
   const profileField = document.createElement("label");
   profileField.className = "field";
   const profileText = document.createElement("span");
@@ -1487,20 +1604,30 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
   const profileSelect = document.createElement("select");
   profileSelect.id = "studio-item-profile";
   const anchorKind = studioAnchorMedia(STUDIO.project);
-  const candidates = state.profiles.filter(
-    (profile) => profile.kind === target && !profile.utility && profile.available &&
-      (profile.max_inputs === 0 || !anchor.upload_id ||
-        profile.requires_input === anchorKind) &&
-      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
-  );
+  const candidates = state.profiles.filter((profile) => {
+    const matches = profile.kind === target && !profile.utility && profile.available &&
+      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile));
+    if (!matches) return false;
+    if (edit || hasItemRefs) {
+      return Number(profile.max_inputs) >= 1 && profile.requires_input === target;
+    }
+    return profile.max_inputs === 0 || !anchor.upload_id ||
+      profile.requires_input === anchorKind;
+  });
   appendProfileOptions(profileSelect, candidates, { withTier: false });
   const settings = STUDIO.project?.settings || {};
-  const storedProfile = STUDIO.itemProfiles[item.id];
+  const storedProfile = STUDIO.itemProfiles[item.id] || item.profile;
   let preferred = storedProfile;
   if (!preferred) {
-    preferred = anchor.upload_id
-      ? (settings.continue_from === "seed" ? settings.draft_profile : settings.produce_profile)
-      : settings.draft_profile;
+    if (edit) {
+      preferred = studioSelectedEditProfile(STUDIO.project)?.id
+        || settings.produce_profile
+        || settings.draft_profile;
+    } else {
+      preferred = anchor.upload_id
+        ? (settings.continue_from === "seed" ? settings.draft_profile : settings.produce_profile)
+        : settings.draft_profile;
+    }
   }
   if (candidates.some((profile) => profile.id === preferred)) {
     profileSelect.value = preferred;
@@ -1563,7 +1690,8 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
     castSlot.innerHTML = "";
     if (castBox) castSlot.appendChild(castBox);
   }
-  body.append(paramsBox, refsBox, renderStudioRegion(item, selectedProfile));
+  const recipeBox = renderStudioRecipe(item);
+  body.append(recipeBox, paramsBox, refsBox, renderStudioRegion(item, selectedProfile));
   if (candidates.length) body.appendChild(actions);
   body.appendChild(takes);
 }
@@ -1788,11 +1916,15 @@ function collectStudioParams(item, profile) {
       if (select.value) presets[select.dataset.preset] = select.value;
     }
   }
-  // Drop overrides that belong to a profile this item is no longer using.
+  // Drop overrides that belong to a profile this item is no longer using, but
+  // keep look/control keys that recipes and Advanced store outside profile fields.
   if (profile) {
     const allowed = new Set((profile.fields || []).map((field) => field.key));
+    const preserved = new Set([
+      "seed", "region", "negative", "prompt_suffix", "loras", "lora_mode",
+    ]);
     for (const key of Object.keys(base)) {
-      if (key !== "seed" && key !== "region" && !allowed.has(key)) delete base[key];
+      if (!preserved.has(key) && !allowed.has(key)) delete base[key];
     }
   }
   if (Object.keys(presets).length) base.presets = presets;
@@ -2591,15 +2723,23 @@ async function stitchStudioProject() {
   }
 }
 
+function studioItemProfileChoice(item) {
+  return Object.prototype.hasOwnProperty.call(STUDIO.itemProfiles, item.id)
+    ? STUDIO.itemProfiles[item.id] || null
+    : null;
+}
+
 async function saveStudioItem(item) {
   const prompt = $("#studio-item-prompt")?.value ?? item.prompt;
   const label = $("#studio-item-label")?.value ?? item.label;
   const profile = $("#studio-item-profile")?.value || null;
+  const chosenProfile = studioItemProfileChoice(item);
   const params = collectStudioParams(item, profile ? studioProfile(profile) : null);
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
+    if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2607,6 +2747,7 @@ async function saveStudioItem(item) {
       "/items/" + encodeURIComponent(item.id),
       { method: "POST", json: body },
     );
+    delete STUDIO.itemProfiles[item.id];
     toast("Item saved", "ok");
     await refreshStudioProject({ quiet: true });
   } catch (error) {
@@ -2622,11 +2763,13 @@ async function generateStudioItem(item) {
   const prompt = $("#studio-item-prompt")?.value ?? item.prompt;
   const label = $("#studio-item-label")?.value ?? item.label;
   const profile = $("#studio-item-profile")?.value || null;
+  const chosenProfile = studioItemProfileChoice(item);
   const params = collectStudioParams(item, profile ? studioProfile(profile) : null);
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
     const body = { prompt, label, params };
+    if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
@@ -2637,8 +2780,9 @@ async function generateStudioItem(item) {
     await api(
       "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
       "/items/" + encodeURIComponent(item.id) + "/generate",
-      { method: "POST", json: profile ? { profile } : {} },
+      { method: "POST", json: chosenProfile ? { profile: chosenProfile } : {} },
     );
+    delete STUDIO.itemProfiles[item.id];
     toast("Queued", "ok");
     await refreshStudioProject();
   } catch (error) {
@@ -2865,6 +3009,49 @@ function studioEditSources(projectId = STUDIO.project?.id) {
   return STUDIO.editSources.get(projectId) || [];
 }
 
+function studioEditProfileCandidates(project = STUDIO.project) {
+  if (!project) return [];
+  const target = studioTargetMedia(project);
+  return state.profiles.filter(
+    (profile) => profile.kind === target && !profile.utility && profile.available &&
+      Number(profile.max_inputs) >= 1 && profile.requires_input === target &&
+      (typeof profileModeAvailable !== "function" || profileModeAvailable(profile)),
+  );
+}
+
+function studioSelectedEditProfile(project = STUDIO.project) {
+  if (!project) return null;
+  const candidates = studioEditProfileCandidates(project);
+  const select = $("#studio-edit-profile");
+  const wanted = select?.value || STUDIO.editProfiles.get(project.id) ||
+    project.settings?.produce_profile || "";
+  return candidates.find((profile) => profile.id === wanted) || candidates[0] || null;
+}
+
+function renderStudioEditProfile(project) {
+  const select = $("#studio-edit-profile");
+  if (!select || !project) return;
+  const candidates = studioEditProfileCandidates(project);
+  select.innerHTML = "";
+  if (!candidates.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No available edit profile";
+    select.appendChild(option);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  appendProfileOptions(select, candidates, { withTier: false });
+  const wanted = STUDIO.editProfiles.get(project.id) ||
+    project.settings?.produce_profile || "";
+  const selected = candidates.some((profile) => profile.id === wanted)
+    ? wanted
+    : candidates[0].id;
+  select.value = selected;
+  STUDIO.editProfiles.set(project.id, selected);
+}
+
 // Staged sources belong to the project they were uploaded for, so a response for
 // one project never touches another's.
 function setStudioEditSources(projectId, sources) {
@@ -2875,7 +3062,9 @@ function setStudioEditSources(projectId, sources) {
 function renderStudioEditPanel() {
   const project = STUDIO.project;
   renderStudioRunPending(project);
+  renderStudioBatchPause(project);
   const edit = studioIsEdit(project);
+  if (edit) renderStudioEditProfile(project);
   const list = $("#studio-edit-sources");
   if (!list) return;
   list.innerHTML = "";
@@ -2924,6 +3113,65 @@ function renderStudioRunPending(project) {
   run.textContent = `Run pending (${count})`;
 }
 
+function studioQueuedBatchJobs(project) {
+  let count = 0;
+  for (const item of project?.items || []) {
+    for (const job of item.jobs || []) {
+      if (job.status === "queued") count += 1;
+    }
+  }
+  return count;
+}
+
+function renderStudioBatchPause(project) {
+  const button = $("#btn-studio-batch-pause");
+  if (!button) return;
+  const edit = studioIsEdit(project);
+  const paused = Boolean(project?.settings?.batch_paused);
+  const queued = studioQueuedBatchJobs(project);
+  const pending = studioResumeItems(project).length;
+  const show = Boolean(
+    project && edit && (paused || queued > 0 || pending > 0),
+  );
+  button.classList.toggle("hidden", !show);
+  button.disabled = Boolean(project && STUDIO.batchRequests.has(project.id));
+  button.textContent = paused ? "Resume pending" : "Pause pending";
+  button.title = paused
+    ? "Resume queued batch edits"
+    : "Pause queued batch edits; the active item keeps running";
+  button.setAttribute("aria-label", button.title);
+}
+
+async function toggleStudioBatchPause() {
+  const project = STUDIO.project;
+  if (!project || STUDIO.batchRequests.has(project.id)) return;
+  const paused = !project.settings?.batch_paused;
+  STUDIO.batchRequests.set(project.id, { token: Symbol("studio-pause") });
+  renderStudioEditPanel();
+  try {
+    const updated = await api(
+      "/api/studio/projects/" + encodeURIComponent(project.id) + "/batch-pause",
+      { method: "POST", json: { paused } },
+    );
+    if (STUDIO.project?.id === project.id) {
+      STUDIO.project = updated;
+      toast(
+        paused
+          ? "Paused pending batch edits; the active item continues"
+          : "Resumed pending batch edits",
+        "ok",
+      );
+      renderStudio();
+      loadStudioProjects();
+    }
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    STUDIO.batchRequests.delete(project.id);
+    if (STUDIO.project?.id === project.id) renderStudioEditPanel();
+  }
+}
+
 async function stageStudioEditFiles(fileList) {
   const project = STUDIO.project;
   if (!project) return;
@@ -2964,6 +3212,7 @@ async function submitStudioBatchEdit(generate) {
     return;
   }
   if (STUDIO.batchRequests.has(projectId)) return;
+  const profile = studioSelectedEditProfile(project)?.id || null;
   STUDIO.batchRequests.set(projectId, { token: Symbol("studio-edit") });
   renderStudioEditPanel();
   try {
@@ -2975,6 +3224,7 @@ async function submitStudioBatchEdit(generate) {
           upload_ids: sent,
           prompt,
           generate: Boolean(generate),
+          profile,
         },
       },
     );
@@ -3016,9 +3266,14 @@ async function runStudioPending() {
   renderStudioEditPanel();
   try {
     const resume = STUDIO.resume.get(project.id);
+    const body = resume ? { ...resume.options, item_ids: resume.ids } : {};
+    if (!resume && studioIsEdit(project)) {
+      const profile = studioSelectedEditProfile(project)?.id;
+      if (profile) body.profile = profile;
+    }
     const result = await api(
       "/api/studio/projects/" + encodeURIComponent(project.id) + "/run-pending",
-      { method: "POST", json: resume ? { ...resume.options, item_ids: resume.ids } : {} },
+      { method: "POST", json: body },
     );
     STUDIO.resume.delete(project.id);
     STUDIO.batchJobs.set(
@@ -3247,7 +3502,11 @@ function bindStudio() {
   });
   $("#btn-studio-edit-add").addEventListener("click", () => submitStudioBatchEdit(false));
   $("#btn-studio-edit-run").addEventListener("click", () => submitStudioBatchEdit(true));
+  $("#studio-edit-profile").addEventListener("change", (event) => {
+    if (STUDIO.project) STUDIO.editProfiles.set(STUDIO.project.id, event.target.value);
+  });
   $("#btn-studio-run-pending").addEventListener("click", runStudioPending);
+  $("#btn-studio-batch-pause").addEventListener("click", toggleStudioBatchPause);
   $("#studio-transfer-open").addEventListener("click", openStudioTransfer);
   $("#btn-close-studio-transfer").addEventListener("click", closeStudioTransfer);
   $("#studio-transfer-modal").addEventListener("click", (event) => {

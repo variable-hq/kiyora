@@ -3649,6 +3649,11 @@ function renderProfileWarnings(profile) {
         ? `This profile needs 1–${profile.max_inputs} image references.`
         : "This profile needs an image input.",
     );
+  } else if (!profile.requires_input && state.uploads.length) {
+    warnings.push(
+      "The attached reference stays staged but is not sent with this profile. " +
+      "Choose a profile that accepts a reference, or remove it.",
+    );
   }
   if (!warningsEl) return;
   if (missingModels.length) {
@@ -3755,7 +3760,7 @@ function renderProfileFields() {
   const needsInput = Boolean(profile.requires_input);
   const maxInputs = Number(profile.max_inputs || 0);
   $("#btn-use-input").textContent = maxInputs > 1 ? "Add as reference" : "Use as input";
-  $("#dropzone").classList.toggle("hidden", !needsInput);
+  syncReferenceSurface(profile);
   const inputKind = profile.requires_input;
   const fileInput = $("#file-input");
   fileInput.multiple = maxInputs > 1;
@@ -4249,10 +4254,20 @@ function moveUpload(index, delta) {
   renderPreview();
 }
 
+function syncReferenceSurface(profile = selectedProfile()) {
+  const dropzone = $("#dropzone");
+  const needsInput = Boolean(profile?.requires_input);
+  if (dropzone) {
+    dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length);
+  }
+  if (profile) renderProfileWarnings(profile);
+}
+
 function renderPreview() {
   const preview = $("#input-preview");
   const inner = $("#drop-inner");
   if (!preview || !inner) return;
+  syncReferenceSurface();
   preview.innerHTML = "";
   const uploads = state.uploads;
   if (!uploads.length) {
@@ -4403,35 +4418,8 @@ async function uploadFiles(fileList) {
   }
   state.uploads = state.uploads.slice(0, max);
   renderPreview();
-  const last = state.uploads[state.uploads.length - 1];
-  if (last) maybeAutoProfile(last.kind);
   if (state.uploads.length) {
     toast(`${state.uploads.length} reference${state.uploads.length === 1 ? "" : "s"} attached`, "ok");
-  }
-}
-
-function preferredEditProfile(kind) {
-  const preferredId = kind === "video" ? "wan_i2v" : "flux3_edit";
-  return state.profiles.find((p) => p.id === preferredId && p.available)
-    || state.profiles.find((p) => p.available && !p.utility
-      && p.kind === kind && p.requires_input === kind && Number(p.max_inputs) >= 1)
-    || null;
-}
-
-function maybeAutoProfile(kind) {
-  const current = selectedProfile();
-  if (current && current.requires_input) return;
-  const preferred = preferredEditProfile(kind);
-  if (preferred) {
-    $("#profile").value = preferred.id;
-    localStorage.setItem(PROFILE_STORAGE, preferred.id);
-    const changed = updateProfileMode(selectedProfile());
-    if (state.activeRecipeId && activeRecipe()?.profile !== preferred.id) {
-      state.activeRecipeId = null;
-      renderRecipes();
-    }
-    renderProfileFields();
-    if (changed) refreshScopeData();
   }
 }
 
@@ -4443,13 +4431,6 @@ function profileAcceptsReference(profile, kind) {
     && profile.requires_input === kind
     && Number(profile.max_inputs) >= 1
   );
-}
-
-function galleryReferenceProfile(kind) {
-  const preferredId = kind === "video" ? "vace_edit" : "flux3_edit";
-  return state.profiles.find(
-    (profile) => profile.id === preferredId && profileAcceptsReference(profile, kind),
-  ) || state.profiles.find((profile) => profileAcceptsReference(profile, kind)) || null;
 }
 
 function consumeGalleryReference() {
@@ -4475,14 +4456,17 @@ function consumeGalleryReference() {
     toast("The gallery reference is missing or unsupported. Nothing was attached.", "error");
     return;
   }
-  let profile = selectedProfile();
+  const profile = selectedProfile();
+  const name = upload.original_name || kind;
   if (!profileAcceptsReference(profile, kind)) {
-    profile = galleryReferenceProfile(kind);
-  }
-  if (!profile) {
+    // Keep the selected profile and stage the reference so a compatible
+    // profile can pick it up when the user chooses one.
+    state.uploads = [upload];
+    renderPreview();
     toast(
-      `No available ${kind} profile accepts this reference. Nothing was attached.`,
-      "error",
+      `${name} attached as Ref 1. Choose a profile that accepts this ` +
+        `${kind} reference to use it.`,
+      "ok",
     );
     return;
   }
@@ -4496,25 +4480,10 @@ function consumeGalleryReference() {
     );
     return;
   }
-  $("#profile").value = profile.id;
-  try {
-    localStorage.setItem(PROFILE_STORAGE, profile.id);
-  } catch (error) {
-    /* A restricted preview may block storage; selection still applies. */
-  }
-  const changed = typeof updateProfileMode === "function"
-    ? updateProfileMode(selectedProfile())
-    : false;
-  if (state.activeRecipeId && activeRecipe()?.profile !== profile.id) {
-    state.activeRecipeId = null;
-    renderRecipes();
-  }
   state.uploads = [...base, upload].slice(0, max);
-  renderProfileFields();
   renderPreview();
-  if (changed && typeof refreshScopeData === "function") refreshScopeData();
   toast(
-    `${upload.original_name || kind} attached as Ref ${state.uploads.length}. ` +
+    `${name} attached as Ref ${state.uploads.length}. ` +
       "Review the prompt, then Generate.",
     "ok",
   );
@@ -5285,10 +5254,10 @@ async function loadHistory(page = state.historyPage) {
       }
       const action = document.createElement("button");
       action.type = "button";
-      action.className = "history-action" + (job.status === "queued" ? "" : " danger");
-      action.appendChild(uiIcon(job.status === "queued" ? "close" : job.status === "running" ? "stop" : "trash"));
+      action.className = "history-action danger";
+      action.appendChild(uiIcon(job.status === "running" ? "stop" : "trash"));
       action.title = job.status === "queued"
-        ? "Remove this job from the queue"
+        ? "Delete this queued job"
         : job.status === "running"
           ? "Stop this job"
           : "Delete this result and its output files";
@@ -6871,9 +6840,16 @@ function deselectRecipe(recipe) {
   if (state.activeRecipeId !== recipe.id) return;
   state.activeRecipeId = null;
   state.expectedRefs = [];
+  const box = $("#prompt");
+  const savedPrompt = String(recipe.prompt || "").trim();
   const suffix = String(recipe.prompt_suffix || "").trim();
-  if (suffix) {
-    const box = $("#prompt");
+  let appliedPrompt = savedPrompt;
+  if (savedPrompt && suffix && !savedPrompt.toLowerCase().includes(suffix.toLowerCase())) {
+    appliedPrompt = `${savedPrompt}, ${suffix}`;
+  }
+  if (savedPrompt && box.value.trim() === appliedPrompt) {
+    box.value = "";
+  } else if (suffix) {
     const current = box.value;
     const index = current.toLowerCase().lastIndexOf(suffix.toLowerCase());
     if (index >= 0) {
@@ -6959,8 +6935,9 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
     state.loraPicks[item.id] = { checked: true, weight: item.weight };
   }
   renderLoraPanel();
+  const box = $("#prompt");
+  if (recipe.prompt) box.value = recipe.prompt;
   if (recipe.prompt_suffix) {
-    const box = $("#prompt");
     if (!box.value.toLowerCase().includes(recipe.prompt_suffix.toLowerCase())) {
       box.value = (box.value.trim() ? box.value.trim() + ", " : "") + recipe.prompt_suffix;
     }
@@ -6987,6 +6964,7 @@ function currentRecipePayload(extra = {}) {
   if (!profile) return null;
   return {
     profile: profile.id,
+    prompt: $("#prompt").value.trim(),
     presets: state.presetPicks,
     params: collectParams(),
     loras: selectedLoras(),
@@ -7009,7 +6987,8 @@ function saveCurrentRecipe() {
     title: "Save current as recipe",
     submitLabel: "Save recipe",
     name: profile.name,
-    note: "Captures the current profile, presets, advanced values, LoRAs, references and negative prompt. The prompt itself is not saved.",
+    prompt: $("#prompt").value.trim(),
+    note: "Captures the current prompt, profile, presets, advanced values, LoRAs, references and negative prompt.",
     onSubmit: async (values) => {
       const payload = currentRecipePayload(values);
       const entry = await api("/api/recipes", { method: "POST", json: payload });
@@ -7043,12 +7022,13 @@ async function saveResultAsRecipe() {
     title: "Save result as recipe",
     submitLabel: "Save recipe",
     name: job.title || "Saved result",
+    prompt: job.prompt || "",
     simple: true,
-    note: "Captures this result's profile, seed, parameters and LoRA weights.",
+    note: "Captures this result's prompt, profile, seed, parameters and LoRA weights.",
     onSubmit: async (values) => {
       await api("/api/recipes/from-job/" + job.id, {
         method: "POST",
-        json: { name: values.name },
+        json: { name: values.name, prompt: values.prompt },
       });
       toast("Recipe saved from result", "ok");
       await loadRecipes();
@@ -7111,6 +7091,7 @@ function openRecipeView(recipe) {
     "Profile",
     profile ? profile.name + (paidOnly ? " (Paid)" : "") : recipe.profile,
   );
+  appendRecipeViewRow(grid, "Prompt", recipe.prompt);
   appendRecipeViewRow(grid, "Lora mode", recipe.lora_mode);
   appendRecipeViewRow(grid, "Prompt suffix", recipe.prompt_suffix);
   appendRecipeViewRow(grid, "Negative prompt", recipe.negative);
@@ -7144,8 +7125,9 @@ function editRecipe(recipe) {
     submitLabel: "Save changes",
     name: recipe.name,
     description: recipe.description || "",
+    prompt: recipe.prompt || "",
     suffix: recipe.prompt_suffix || "",
-    note: "Edits the recipe's labels only. Use Update from current to capture the composer setup.",
+    note: "Edits the recipe's saved fields. Use Update from current to capture the composer setup.",
     onSubmit: async (values) => {
       const payload = { ...recipe, ...values };
       delete payload.created_at;
@@ -7163,6 +7145,7 @@ function duplicateRecipe(recipe) {
     submitLabel: "Create copy",
     name: recipe.name + " copy",
     description: recipe.description || "",
+    prompt: recipe.prompt || "",
     suffix: recipe.prompt_suffix || "",
     note: "Copies every saved setting; the copy gets its own id.",
     onSubmit: async (values) => {
@@ -7546,7 +7529,7 @@ async function reviewWorkflowImport() {
 
 const RECIPE_IMPORT_KEYS = [
   "id", "name", "description", "profile", "presets", "params", "loras",
-  "references", "lora_mode", "negative", "prompt_suffix",
+  "references", "lora_mode", "negative", "prompt", "prompt_suffix",
 ];
 
 function recipeImportExample() {
@@ -7560,6 +7543,7 @@ function recipeImportExample() {
     references: [],
     lora_mode: "off",
     negative: "blurry, watermark, extra fingers",
+    prompt: "A moody portrait by a rain-streaked window, soft afternoon light",
     prompt_suffix: "",
   };
 }
@@ -7610,7 +7594,7 @@ function parseRecipeImport(text, { quiet = false } = {}) {
   if (typeof payload.profile !== "string" || !payload.profile.trim()) {
     return fail("`profile` is required, for example \"sdxl_fast\".");
   }
-  for (const key of ["name", "description", "lora_mode", "negative", "prompt_suffix"]) {
+  for (const key of ["name", "description", "lora_mode", "negative", "prompt", "prompt_suffix"]) {
     if (payload[key] !== undefined && typeof payload[key] !== "string") {
       return fail("`" + key + "` must be a string.");
     }
@@ -7700,6 +7684,7 @@ function openRecipeForm(options) {
   $("#btn-submit-recipe-form").textContent = options.submitLabel || "Save recipe";
   $("#recipe-name").value = options.name || "";
   $("#recipe-description").value = options.description || "";
+  $("#recipe-prompt").value = options.prompt || "";
   $("#recipe-suffix").value = options.suffix || "";
   $("#recipe-form-extra").classList.toggle("hidden", Boolean(options.simple));
   const note = $("#recipe-form-note");
@@ -7733,6 +7718,7 @@ async function submitRecipeForm(event) {
   const values = {
     name,
     description: $("#recipe-description").value.trim(),
+    prompt: $("#recipe-prompt").value.trim(),
     prompt_suffix: $("#recipe-suffix").value.trim(),
   };
   const handler = state.recipeFormSubmit;
@@ -8382,7 +8368,7 @@ async function jobAction(job) {
       toast("Stopped", "ok");
     } else if (job.status === "queued") {
       await api("/api/jobs/" + job.id, { method: "DELETE" });
-      toast("Removed from queue", "ok");
+      toast("Deleted from queue", "ok");
     } else {
       const message = job.outputs && job.outputs.length
         ? "Delete this result and its output files?"
@@ -8753,22 +8739,33 @@ async function upscale(factor) {
   }
 }
 
-async function useAsInput() {  if (!state.currentJob) return;
+async function useAsInput() {
+  if (!state.currentJob) return;
   try {
     const upload = await api("/api/jobs/" + state.currentJob.id + "/use-as-input", { method: "POST" });
-    const max = Number(selectedProfile()?.max_inputs || 0);
-    state.uploads = max > 1
-      ? [...state.uploads, upload].slice(0, max)
-      : [upload];
-    renderPreview();
-    const preferred = preferredEditProfile(upload.kind);
-    if (preferred) {
-      $("#profile").value = preferred.id;
-      localStorage.setItem(PROFILE_STORAGE, preferred.id);
-      const changed = updateProfileMode(selectedProfile());
-      renderProfileFields();
-      if (changed) refreshScopeData();
+    const profile = selectedProfile();
+    const max = Number(profile?.max_inputs || 0);
+    if (!profileAcceptsReference(profile, upload.kind)) {
+      state.uploads = [upload];
+      renderPreview();
+      toast(
+        `Output attached as Ref 1. Choose a profile that accepts this ` +
+          `${upload.kind} reference to use it.`,
+        "ok",
+      );
+      return;
     }
+    const base = max === 1 ? [] : state.uploads;
+    if (base.length >= max) {
+      toast(
+        `The selected profile accepts at most ${max} ${upload.kind} reference` +
+          (max === 1 ? "" : "s") + ". Nothing was attached.",
+        "error",
+      );
+      return;
+    }
+    state.uploads = [...base, upload].slice(0, max);
+    renderPreview();
     toast(max > 1 ? "Output added as a reference" : "Output attached as input", "ok");
   } catch (error) {
     toast("Could not attach: " + error.message, "error");

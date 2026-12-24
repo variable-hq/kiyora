@@ -787,6 +787,7 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         "name": "Imported portrait",
         "description": "from a shared file",
         "profile": "sdxl_fast",
+        "prompt": "A portrait in late window light",
         "presets": {"quality": "standard", "aspect": "2:3"},
         "params": {"width": 832, "height": 1216},
         "loras": [{"id": "sdxl-realism", "weight": 0.85}],
@@ -800,6 +801,7 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         assert response.status_code == 200
         entry = response.json()
         assert entry["name"] == payload["name"]
+        assert entry["prompt"] == payload["prompt"]
         assert entry["loras"] == payload["loras"]
         listed = client.get("/api/recipes").json()["recipes"]
         assert [item["id"] for item in listed] == [entry["id"]]
@@ -860,10 +862,33 @@ def test_update_recipe_from_job_by_id(temp_db_for_api, tmp_path, monkeypatch):
     entry = updated.json()
     assert entry["id"] == existing["id"]
     assert entry["description"] == "Keep me"
+    assert entry["prompt"] == "a portrait"
     assert entry["prompt_suffix"] == "soft light"
     assert entry["presets"] == {"aspect": "2:3"}
     assert entry["negative"] == "blurry"
     assert missing.status_code == 404
+
+
+def test_recipe_from_job_accepts_supplied_prompt(temp_db_for_api, tmp_path, monkeypatch):
+    from app import config, db
+    from app.main import app
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    db.create_job({
+        "id": "k" * 32,
+        "profile": "sdxl_fast",
+        "prompt": "a prompt from the job",
+        "params": {},
+        "status": "succeeded",
+        "created_at": db.now_iso(),
+    })
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/recipes/from-job/{'k' * 32}",
+            json={"name": "Edited prompt recipe", "prompt": "an edited prompt"},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["prompt"] == "an edited prompt"
 
 
 def test_enhance_and_result_controls_are_present(temp_db_for_api):

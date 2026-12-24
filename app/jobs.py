@@ -31,7 +31,7 @@ from . import (
     webhooks,
 )
 from .backends import Backend, BackendRegistry
-from .comfy import ComfyError, ComfyFreeResult
+from .comfy import ComfyError, ComfyFreeResult, ComfyTargetedInterruptUnsupported
 from .logging_setup import event, log, save_error_artifact
 from .workflows import Profile, ProfileRegistry, WorkflowError, build_workflow
 
@@ -995,19 +995,31 @@ class JobManager:
                 result["reason"] = "Prompt removal could not be verified."
                 return result
             result["pending_removed"] = True
-            result["confirmed"] = prompt_id not in (
-                self._queue_prompt_ids(state.get("queue_pending"))
-                | self._queue_prompt_ids(state.get("queue_running"))
-            )
-            if not result["confirmed"]:
-                result["reason"] = (
-                    "Owned prompt moved to running before scoped removal "
-                    "could be confirmed; no global interrupt was sent."
-                )
-            return result
+            pending_after = self._queue_prompt_ids(state.get("queue_pending"))
+            running_after = self._queue_prompt_ids(state.get("queue_running"))
+            if prompt_id not in (pending_after | running_after):
+                result["confirmed"] = True
+                return result
+            if prompt_id in pending_after:
+                result["reason"] = "Owned prompt was still pending after removal."
+                return result
+            running = running_after
         if prompt_id not in running:
             result["confirmed"] = True
             result["reason"] = "Owned prompt was no longer queued."
+            return result
+        try:
+            async with asyncio.timeout(timeout_s):
+                await client.interrupt_prompt(prompt_id)
+        except ComfyTargetedInterruptUnsupported:
+            result["reason"] = (
+                "Owned prompt was still running; this ComfyUI predates "
+                "prompt-scoped interrupt (0.3.57), so shared execution was not "
+                "interrupted."
+            )
+            return result
+        except Exception as exc:
+            result["reason"] = f"Prompt interrupt failed: {exc}"
             return result
         deadline = time.monotonic() + max(0.05, timeout_s)
         while time.monotonic() < deadline:
@@ -1019,13 +1031,16 @@ class JobManager:
             if state is None:
                 result["reason"] = "Running prompt state could not be verified."
                 return result
-            if prompt_id not in self._queue_prompt_ids(state.get("queue_running")):
+            if prompt_id not in (
+                self._queue_prompt_ids(state.get("queue_pending"))
+                | self._queue_prompt_ids(state.get("queue_running"))
+            ):
+                result["running_interrupted"] = True
                 result["confirmed"] = True
-                result["reason"] = "Owned running prompt left the queue."
                 return result
         result["reason"] = (
-            "Owned prompt was still running; ComfyUI has no prompt-scoped "
-            "interrupt, so shared execution was not interrupted."
+            "Owned running prompt interrupt was sent, but it was still in "
+            "the queue."
         )
         return result
 
