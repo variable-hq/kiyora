@@ -4735,7 +4735,7 @@ function renderJob(job) {
   state.currentJob = job;
   if (previousId !== job.id) {
     resultResetView();
-    clearResultNav();
+    clearResultNav(job.id);
   }
   if (job.id === state.latestJobId) {
     state.latestJob = job;
@@ -5046,9 +5046,19 @@ function renderJob(job) {
   renderKiyoraStatus();
 }
 
-function clearResultNav() {
+// A `stale` nav only feeds the count and arrow state until the reply arrives;
+// its neighbours may have been deleted, so ensureResultNav never returns it.
+function clearResultNav(nextId = null) {
+  const nav = state.resultNav;
+  let step = 0;
+  if (nextId && nav?.loaded && !nav.stale) {
+    if (nav.newer?.id === nextId) step = -1;
+    else if (nav.older?.id === nextId) step = 1;
+  }
   state.resultNavToken = (Number(state.resultNavToken) || 0) + 1;
-  state.resultNav = { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
+  state.resultNav = step
+    ? { jobId: nextId, newer: null, older: null, position: nav.position + step, total: nav.total, loaded: true, stale: true }
+    : { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
   state.resultNavRequest = null;
 }
 
@@ -5062,13 +5072,15 @@ function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
   if (!jobId) return Promise.resolve(null);
   if (!force) {
     const loaded = currentResultNav(jobId);
-    if (loaded) return Promise.resolve(loaded);
+    if (loaded && !loaded.stale) return Promise.resolve(loaded);
     if (state.resultNavRequest?.jobId === jobId) {
       return state.resultNavRequest.promise;
     }
   }
-  if (force || !state.resultNav || state.resultNav.jobId !== jobId) {
+  if (state.resultNav?.jobId !== jobId) {
     state.resultNav = { jobId, newer: null, older: null, position: 0, total: 0, loaded: false };
+  } else if (force) {
+    state.resultNav = { ...state.resultNav, stale: true };
   }
   const token = (Number(state.resultNavToken) || 0) + 1;
   state.resultNavToken = token;
@@ -5142,8 +5154,8 @@ function updateResultNav() {
   if (nav) {
     position = nav.position;
     total = nav.total;
-    prevDisabled = !nav.newer;
-    nextDisabled = !nav.older;
+    prevDisabled = position <= 1;
+    nextDisabled = position >= total;
   } else if (job && fallbackIndex >= 0) {
     const page = Math.max(0, Number(state.historyPage) || 0);
     total = Number(state.historyTotal) || 0;
@@ -5159,7 +5171,8 @@ function updateResultNav() {
   }
   const count = $("#result-count");
   if (count) {
-    const shown = total ? String(position).padStart(2, "0") : "0";
+    let shown = "0";
+    if (total) shown = position ? String(position).padStart(2, "0") : "–";
     count.textContent = `${shown} / ${total}`;
   }
   keepResultNavFocus(prev, next, prevDisabled, nextDisabled);

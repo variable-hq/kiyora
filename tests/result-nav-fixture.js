@@ -7,7 +7,7 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-const start = source.indexOf("function clearResultNav()");
+const start = source.indexOf("function clearResultNav(");
 const end = source.indexOf("\nfunction resultViewState", start);
 const prev = {
   disabled: false,
@@ -57,7 +57,7 @@ const state = {
 };
 const requests = [];
 let neighborPayload = { newer: null, older: null, position: 0, total: 0 };
-const { updateResultNav, ensureResultNav, refreshResultNav } = new Function(
+const { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav } = new Function(
   "state",
   "$",
   "document",
@@ -67,7 +67,7 @@ const { updateResultNav, ensureResultNav, refreshResultNav } = new Function(
   "HISTORY_PAGE_SIZE",
   "markHistorySelection",
   `${source.slice(start, end)}
-   return { updateResultNav, ensureResultNav, refreshResultNav };`,
+   return { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav };`,
 )(
   state,
   $,
@@ -173,6 +173,62 @@ async function main() {
   assert(afterNewJob.position === 1 && afterNewJob.newer === null, "history refresh kept stale neighbours");
   assert(prev.disabled === true && next.disabled === false, "new job did not update arrow state");
   assert(count.textContent === "01 / 2", "new job did not update the count");
+
+  const delayedReply = () => {
+    let resolve;
+    let reject;
+    neighborPayload = new Promise((done, fail) => { resolve = done; reject = fail; });
+    return { resolve, reject };
+  };
+  const open = (id) => {
+    state.currentJob = { id };
+    clearResultNav(id);
+    updateResultNav();
+  };
+
+  // While a refresh is pending, an open result outside the History page keeps
+  // its count and arrows, but its old neighbours are not handed out.
+  state.historyPage = 0;
+  state.historyJobs = [{ id: "job99" }];
+  state.historyTotal = 25;
+  state.currentJob = { id: "job02" };
+  state.resultNav = {
+    jobId: "job02",
+    newer: { id: "job03" },
+    older: { id: "job01" },
+    position: 24,
+    total: 25,
+    loaded: true,
+  };
+  let reply = delayedReply();
+  let pending = refreshResultNav();
+  assert(count.textContent === "24 / 25", `refresh flashed ${count.textContent}`);
+  assert(prev.disabled === false && next.disabled === false, "refresh changed the arrows");
+  assert(ensureResultNav("job02") === pending, "navigation did not wait for the refresh");
+  reply.reject(new Error("offline"));
+  assert(await pending === null, "failed refresh returned neighbours");
+  assert(count.textContent === "24 / 25", `failed refresh showed ${count.textContent}`);
+  reply = delayedReply();
+  pending = ensureResultNav("job02");
+  reply.resolve({ newer: { id: "job03" }, older: { id: "job01" }, position: 24, total: 25 });
+  assert((await pending).older.id === "job01", "stale neighbours were not refetched");
+
+  // Stepping to a neighbour shows its position before the reply.
+  reply = delayedReply();
+  open("job01");
+  pending = ensureResultNav("job01");
+  assert(count.textContent === "25 / 25", `step flashed ${count.textContent}`);
+  assert(prev.disabled === false && next.disabled === true, "step showed the wrong arrows");
+  reply.resolve({ newer: { id: "job02" }, older: null, position: 25, total: 25 });
+  await pending;
+
+  // A result with no known position never reads as number zero.
+  reply = delayedReply();
+  open("job50");
+  pending = ensureResultNav("job50");
+  assert(count.textContent === "– / 25", `unknown position showed ${count.textContent}`);
+  reply.resolve({ newer: null, older: null, position: 1, total: 1 });
+  await pending;
 
   state.currentJob = null;
   state.resultNav = { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
