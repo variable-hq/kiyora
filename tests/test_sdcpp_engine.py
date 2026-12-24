@@ -2728,6 +2728,21 @@ def test_comfyui_checks_still_block_comfyui_setup(
     assert installed.value.code == "RUNTIME_BLOCKED"
 
 
+def test_cli_setup_plan_for_sdcpp_works_before_the_database_exists(
+    temp_db_for_api, tmp_path, monkeypatch, capsys,
+):
+    from app import cli
+
+    coordinator = _comfy_blocked_coordinator(tmp_path, monkeypatch, host="linux")
+    monkeypatch.setattr(cli, "_model_coordinator", lambda: coordinator)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "fresh.db")
+
+    code = cli.main(["setup", "--plan", "--engine", "stable_diffusion_cpp"])
+
+    assert code == 0
+    assert "stable-diffusion.cpp: managed install" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("how", ["saved", "requested"])
 @pytest.mark.parametrize(
     ("engine", "variant_id"),

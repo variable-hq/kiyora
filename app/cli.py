@@ -1305,6 +1305,10 @@ def _print_setup_plan(
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
+    from . import db
+
+    # The CLI can run before the app has ever created the database.
+    db.init_db()
     coordinator = _model_coordinator()
 
     def blocked_error(plan: dict[str, Any]) -> CLIError:
