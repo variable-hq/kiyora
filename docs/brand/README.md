@@ -36,7 +36,7 @@ It uses CSS classes (`mk-neutral`, `mk-stop-*`) mapped to the `--mk-*` tokens in
   11 units of clear space on every side.
 - Outer ring: four annular arcs on a common centre, with the supplied gaps and
   slightly different arc thicknesses (about 14–18 units) retained.
-- Inner mark: seven filled shapes forming the layered diamond and folded ribbon
+- Inner mark: six filled shapes forming the layered diamond and folded ribbon
   weave. Edges are straight; no strokes, filters or raster effects.
 - Master geometry is in `kiyora-mark-on-dark.svg` and
   `kiyora-mark-on-light.svg`; inline markup uses the same paths and polygons.

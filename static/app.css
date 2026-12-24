@@ -67,8 +67,6 @@
   --mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-brand: "Avenir Next Condensed", "DIN Condensed", "Arial Narrow", sans-serif;
   --kira: #8b8cf8;
-  --star-a: #6ee7b7;
-  --star-b: #67e8f9;
   --star-kira: #67e8f9;
   --mk-bright: #67e8f9;
   --mk-soft: #5cdff2;
@@ -120,8 +118,6 @@
   --hi: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   --shadow: 0 18px 50px rgba(30, 60, 80, 0.2);
   --kira: #5b5bd6;
-  --star-a: #5b5bd6;
-  --star-b: #5b5bd6;
   --star-kira: #5b5bd6;
   --mk-bright: #5b5bd6;
   --mk-soft: #5555d0;
