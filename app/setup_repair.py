@@ -394,6 +394,11 @@ class SetupRepairService:
                 }
             )
         )
+        # Linux/WSL plans report "start"; Mac plans report an action.
+        runtime_starts = bool(runtime.get("start")) or runtime_action in {
+            "install_managed",
+            "start_managed",
+        }
         if runtime_needs_setup:
             installing = (
                 bool(runtime.get("install"))
@@ -412,10 +417,12 @@ class SetupRepairService:
                     "Run setup to install the managed ComfyUI runtime and "
                     "start ComfyUI using the configured command."
                 )
-            elif installing:
+            elif installing and runtime_starts:
                 remediation = (
                     "Run setup to install and start the managed ComfyUI runtime."
                 )
+            elif installing:
+                remediation = "Run setup to install the managed ComfyUI runtime."
             else:
                 remediation = "Run setup to start the managed ComfyUI runtime."
             issues.append(self._issue(
@@ -459,11 +466,7 @@ class SetupRepairService:
         run_setup_starts_comfy = (
             not plan_blocked
             and bool(selected_variant_ids)
-            and runtime_needs_setup
-            and (
-                runtime_installing
-                or runtime_action in {"install_managed", "start_managed"}
-            )
+            and runtime_starts
         )
         can_run_setup = (
             not plan_blocked
@@ -472,22 +475,20 @@ class SetupRepairService:
         )
         if can_run_setup:
             steps: list[str] = []
-            if runtime_needs_setup:
-                if runtime_installing:
-                    if comfy_command_configured:
-                        steps.append("Install the managed ComfyUI runtime")
+            if runtime_needs_setup and runtime_installing:
+                if comfy_command_configured or not runtime_starts:
+                    steps.append("Install the managed ComfyUI runtime")
+                    if runtime_starts:
                         steps.append("Start ComfyUI (configured command)")
-                    else:
-                        steps.append(
-                            "Install and start the managed ComfyUI runtime"
-                        )
                 else:
-                    source_label = (
-                        "configured command"
-                        if comfy_command_configured
-                        else "managed runtime"
-                    )
-                    steps.append(f"Start ComfyUI ({source_label})")
+                    steps.append("Install and start the managed ComfyUI runtime")
+            elif runtime_starts:
+                source_label = (
+                    "configured command"
+                    if comfy_command_configured
+                    else "managed runtime"
+                )
+                steps.append(f"Start ComfyUI ({source_label})")
             for variant_id in selected_variant_ids:
                 found = self.catalog.variant(variant_id)
                 name = found[1].name if found is not None else variant_id
@@ -621,9 +622,13 @@ class SetupRepairService:
                     {"run_setup", "llm_setup"} & action_ids
                 )
             elif issue["code"] in {"comfy_not_running", "llm_not_running"}:
-                issue["fixable"] = bool(
-                    {"start_comfy", "start_llm"} & action_ids
-                )
+                fixes = {"start_comfy", "start_llm"}
+                if (
+                    issue["code"] == "comfy_not_running"
+                    and run_setup_starts_comfy
+                ):
+                    fixes.add("run_setup")
+                issue["fixable"] = bool(fixes & action_ids)
 
         has_repair = (
             any(action["kind"] == "repair" for action in actions)
@@ -900,27 +905,8 @@ class SetupRepairService:
                     "ComfyUI runtime action "
                     + str(renderer_action).replace("_", " ")
                 )
-            if not renderer and result.get("runtime"):
-                try:
-                    started = await self._start_service("comfy")
-                except Exception as exc:
-                    if isinstance(exc, SetupRepairError):
-                        error = exc
-                    else:
-                        error = SetupRepairError(
-                            "SERVICE_START_FAILED",
-                            getattr(exc, "message", None)
-                            or str(exc)
-                            or exc.__class__.__name__,
-                            status_code=409,
-                        )
-                    error.operations = list(operations)
-                    if error is exc:
-                        raise
-                    raise error from exc
-                parts.append(
-                    f"ComfyUI start requested ({started['state']})"
-                )
+            if result.get("start"):
+                parts.append("ComfyUI running")
             model_operations = sum(
                 1 for item in operations if item["kind"] == "model"
             )

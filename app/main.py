@@ -142,6 +142,7 @@ stack_manager = stack.StackManager()
 model_setup = ModelSetupCoordinator(
     runtime_manager=stack_manager.comfy_runtime,
     renderer_starter=lambda: stack_manager.start("comfy"),
+    renderer_status=lambda: stack_manager.status("comfy"),
     profile_gate=registry.set_runtime_profile_ready,
     external_renderer_configured=config.COMFY_COMMAND is not None,
     llm_runtime_manager=stack_manager.llm_runtime,

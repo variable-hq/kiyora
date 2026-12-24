@@ -970,6 +970,7 @@ def _model_coordinator():
     return ModelSetupCoordinator(
         runtime_manager=manager.comfy_runtime,
         renderer_starter=lambda: manager.start("comfy"),
+        renderer_status=lambda: manager.status("comfy"),
         llm_runtime_manager=manager.llm_runtime,
         external_renderer_configured=config.COMFY_COMMAND is not None,
     )
@@ -1064,6 +1065,8 @@ def _print_setup_plan(
             if plan["runtime"].get("action") == "start_managed"
             else "managed reuse"
             if plan["runtime"].get("action") == "reuse_managed"
+            else ("install + start" if plan["runtime"]["install"] else "start")
+            if plan["runtime"].get("start")
             else "ready"
             if plan["runtime"]["ready"]
             else "install"

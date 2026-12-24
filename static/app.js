@@ -482,6 +482,11 @@ function modelRuntimeStatus(runtime) {
   if (runtime.action === "install_managed") return "ComfyUI: install + start required";
   if (runtime.action === "start_managed") return "ComfyUI: managed start required";
   if (runtime.action === "reuse_managed") return "ComfyUI: managed reuse";
+  if (runtime.start) {
+    return runtime.install
+      ? "ComfyUI: install + start required"
+      : "ComfyUI: start required";
+  }
   if (runtime.install) return "ComfyUI: managed install required";
   if (runtime.ready) return "ComfyUI: Ready";
   if (runtime.blocked) return "ComfyUI: blocked";

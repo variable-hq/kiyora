@@ -666,6 +666,7 @@ async def test_execute_starts_non_mps_runtime_after_install(tmp_path):
         "ready": False,
         "blocked": False,
         "install": True,
+        "start": True,
         "state": "provisionable",
         "actions": ["install_managed"],
         "reasons": [],
@@ -686,6 +687,7 @@ async def test_execute_starts_non_mps_runtime_after_install(tmp_path):
             "confirmed": True,
             "runtime": {"action": "install", "status": "ready"},
             "renderer": None,
+            "start": {"state": "running"},
             "operations": [],
             "llm": {"ready": True, "operation": None},
         },
@@ -710,9 +712,35 @@ async def test_execute_starts_non_mps_runtime_after_install(tmp_path):
         "variant_ids": ["starter-image-sdxl-4step"],
         "override_exceeds_specs": False,
     }]
-    assert stack_manager.start_calls == ["comfy"]
+    # Model setup starts ComfyUI and waits for it; repair must not start it again.
+    assert stack_manager.start_calls == []
     assert result["ok"] is True
-    assert "ComfyUI start requested (starting)" in result["summary"]
+    assert "ComfyUI running" in result["summary"]
+
+
+@pytest.mark.asyncio
+async def test_run_setup_covers_starting_an_installed_stopped_runtime(tmp_path):
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "installed": True,
+        "start": True,
+        "reasons": [],
+    }
+    service, _model_setup, _stack_manager = _service(
+        tmp_path,
+        _plan(runtime=runtime, recommended=["starter-image-sdxl-4step"]),
+    )
+    _stack_manager._status["services"]["comfy"]["state"] = "stopped"
+
+    plan = await service.plan()
+
+    run_setup = next(a for a in plan["actions"] if a["id"] == "run_setup")
+    assert "Start ComfyUI (managed runtime)" in run_setup["steps"]
+    assert "start_comfy" not in {action["id"] for action in plan["actions"]}
+    issue = next(i for i in plan["issues"] if i["code"] == "comfy_not_running")
+    assert issue["fixable"] is True
 
 
 @pytest.mark.asyncio
@@ -802,18 +830,15 @@ async def test_execute_rejects_preview_runtime_change_before_confirm(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_execute_keeps_queued_operations_when_followup_start_fails(
-    tmp_path,
-):
+async def test_execute_reports_a_renderer_that_did_not_start(tmp_path):
     runtime = {
         "ready": False,
         "blocked": False,
         "install": True,
-        "state": "provisionable",
-        "actions": ["install_managed"],
+        "start": True,
         "reasons": [],
     }
-    service, _model_setup, stack_manager = _service(
+    service, model_setup, stack_manager = _service(
         tmp_path,
         _plan(
             runtime=runtime,
@@ -825,112 +850,23 @@ async def test_execute_keeps_queued_operations_when_followup_start_fails(
             "requested_variant_ids": ["starter-image-sdxl-4step"],
             "override_exceeds_specs": False,
         },
-        confirm_result={
-            "confirmed": True,
-            "runtime": {"action": "install", "status": "ready"},
-            "renderer": None,
-            "operations": [{
-                "operation_id": "model-op-1",
-                "variant_id": "starter-image-sdxl-4step",
-            }],
-            "llm": {"ready": True, "operation": None},
-        },
     )
-    stack_manager._status = {
-        "services": {
-            "comfy": {"id": "comfy", "state": "stopped"},
-            "llm": {"id": "llm", "state": "running"},
-        },
-        "on": True,
-        "ready": False,
-        "summary": "partial",
-    }
-    async def stopped_start(service_id):
-        stack_manager.start_calls.append(service_id)
-        return {
-            "id": service_id,
-            "state": "stopped",
-            "detail": "process exited immediately",
-        }
 
-    stack_manager.start = stopped_start  # type: ignore[method-assign]
+    async def failed_confirm(**_kwargs):
+        raise setup_repair.SetupModelError(
+            "RENDERER_START_FAILED",
+            "ComfyUI stopped before it answered.",
+            status_code=409,
+        )
+
+    model_setup.confirm = failed_confirm  # type: ignore[method-assign]
     plan = await service.plan()
 
     result = await service.execute(confirmed=True, plan_token=plan["token"])
 
     assert result["ok"] is False
-    assert stack_manager.start_calls == ["comfy"]
-    assert result["results"][0]["ok"] is False
-    assert result["results"][0]["operations"] == [{
-        "kind": "model",
-        "operation_id": "model-op-1",
-        "variant_id": "starter-image-sdxl-4step",
-    }]
-    assert "process exited immediately" in result["results"][0]["message"]
-
-
-@pytest.mark.asyncio
-async def test_execute_keeps_queued_operations_when_launcher_raises(
-    tmp_path,
-):
-    runtime = {
-        "ready": False,
-        "blocked": False,
-        "install": True,
-        "state": "provisionable",
-        "actions": ["install_managed"],
-        "reasons": [],
-    }
-    service, _model_setup, stack_manager = _service(
-        tmp_path,
-        _plan(
-            runtime=runtime,
-            recommended=["starter-image-sdxl-4step"],
-        ),
-        preview_result={
-            "token": "preview-token",
-            "input_variant_ids": ["starter-image-sdxl-4step"],
-            "requested_variant_ids": ["starter-image-sdxl-4step"],
-            "override_exceeds_specs": False,
-        },
-        confirm_result={
-            "confirmed": True,
-            "runtime": {"action": "install", "status": "ready"},
-            "renderer": None,
-            "operations": [{
-                "operation_id": "model-op-1",
-                "variant_id": "starter-image-sdxl-4step",
-            }],
-            "llm": {"ready": True, "operation": None},
-        },
-    )
-    stack_manager._status = {
-        "services": {
-            "comfy": {"id": "comfy", "state": "stopped"},
-            "llm": {"id": "llm", "state": "running"},
-        },
-        "on": True,
-        "ready": False,
-        "summary": "partial",
-    }
-    async def missing_launcher(service_id):
-        stack_manager.start_calls.append(service_id)
-        raise FileNotFoundError("missing-comfy executable not found")
-
-    stack_manager.start = missing_launcher  # type: ignore[method-assign]
-    plan = await service.plan()
-
-    result = await service.execute(confirmed=True, plan_token=plan["token"])
-
-    assert result["ok"] is False
-    assert stack_manager.start_calls == ["comfy"]
-    assert result["results"][0]["operations"] == [{
-        "kind": "model",
-        "operation_id": "model-op-1",
-        "variant_id": "starter-image-sdxl-4step",
-    }]
-    assert "missing-comfy executable not found" in result["results"][0]["message"]
-    assert "Check the configured start command" in result["results"][0]["message"]
+    assert "stopped before it answered" in result["summary"]
+    assert stack_manager.start_calls == []
 
 
 @pytest.mark.asyncio
@@ -942,6 +878,7 @@ async def test_non_mps_install_with_configured_command_starts_once(
         "ready": False,
         "blocked": False,
         "install": True,
+        "start": True,
         "state": "provisionable",
         "actions": ["install_managed"],
         "reasons": [],
@@ -1003,7 +940,7 @@ async def test_non_mps_install_with_configured_command_starts_once(
 
     result = await service.execute(confirmed=True, plan_token=plan["token"])
 
-    assert stack_manager.start_calls == ["comfy"]
+    assert stack_manager.start_calls == []
     assert result["ok"] is True
 
 

@@ -184,13 +184,44 @@ def _hardware(**_kwargs):
     }
 
 
-def _coordinator(tmp_path, monkeypatch, *, installed=True):
-    runtime = FakeRuntime(tmp_path, installed=installed)
+class FakeRenderer:
+    """Start/status fake that reports ``states`` in order, repeating the last."""
+
+    def __init__(self, *states: str) -> None:
+        self.states = list(states or ["stopped", "starting", "running"])
+        self.start_calls = 0
+
+    def _next(self):
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return {"id": "comfy", "state": state}
+
+    async def status(self):
+        return self._next()
+
+    async def start(self):
+        self.start_calls += 1
+        return self._next()
+
+
+def _coordinator(
+    tmp_path,
+    monkeypatch,
+    *,
+    installed=True,
+    reachable=None,
+    renderer=None,
+    **options,
+):
+    runtime = FakeRuntime(tmp_path, installed=installed, reachable=reachable)
+    renderer = renderer or FakeRenderer()
     coordinator = ModelSetupCoordinator(
         catalog=_catalog(),
         runtime_manager=runtime,
         transfer=FakeTransfer(),
         hardware_probe=_hardware,
+        renderer_starter=renderer.start,
+        renderer_status=renderer.status,
+        **options,
     )
     coordinator.downloads.capacity_probe = (
         lambda path, required: CapacityStatus(required + 100, True)
@@ -415,10 +446,12 @@ async def test_setup_confirmation_installs_runtime_and_models_once(
     tmp_path,
     monkeypatch,
 ):
+    renderer = FakeRenderer()
     coordinator, runtime = _coordinator(
         tmp_path,
         monkeypatch,
         installed=False,
+        renderer=renderer,
     )
     monkeypatch.setattr(
         coordinator,
@@ -441,11 +474,100 @@ async def test_setup_confirmation_installs_runtime_and_models_once(
     assert result["confirmed"] is True
     assert result["llm"] is None
     assert runtime.install_calls == 1
+    assert renderer.start_calls == 1
+    assert result["start"]["state"] == "running"
     assert len(result["operations"]) == 1
     operation = result["operations"][0]
     assert operation["action"] == "install"
     assert operation["variant_id"] == "starter-image"
     assert operation["state"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("reachable", "states", "starts"),
+    [
+        (False, (), 1),
+        (True, (), 0),
+        # Already starting, or answering since the preview: no second process.
+        (False, ("starting", "running"), 0),
+        (False, ("running",), 0),
+    ],
+    ids=["stopped", "running", "starting", "answers-late"],
+)
+@pytest.mark.asyncio
+async def test_setup_starts_only_a_stopped_renderer(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+    reachable,
+    states,
+    starts,
+):
+    renderer = FakeRenderer(*states)
+    coordinator, runtime = _coordinator(
+        tmp_path,
+        monkeypatch,
+        reachable=reachable,
+        renderer=renderer,
+    )
+
+    preview = await coordinator.preview()
+    await coordinator.confirm(preview_token=preview["token"])
+
+    assert renderer.start_calls == starts
+    assert runtime.install_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_setup_plan_does_not_start_a_remote_renderer(tmp_path, monkeypatch):
+    coordinator, runtime = _coordinator(tmp_path, monkeypatch, reachable=False)
+    runtime.url = "http://192.0.2.10:8188"
+
+    plan = await coordinator.plan()
+
+    assert plan["runtime"]["start"] is False
+
+
+@pytest.mark.parametrize(
+    ("states", "code", "starts"),
+    [
+        (("stopped", "stopped"), "RENDERER_START_FAILED", 1),
+        (("stopped", "starting"), "RENDERER_START_TIMEOUT", 1),
+        (("error",), "RENDERER_START_TIMEOUT", 0),
+    ],
+    ids=["exited", "timeout", "hung"],
+)
+@pytest.mark.asyncio
+async def test_setup_fails_until_the_renderer_answers_then_recovers(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+    states,
+    code,
+    starts,
+):
+    renderer = FakeRenderer(*states)
+    coordinator, runtime = _coordinator(
+        tmp_path,
+        monkeypatch,
+        installed=False,
+        renderer=renderer,
+        renderer_start_timeout=0.05,
+    )
+    preview = await coordinator.preview()
+
+    with pytest.raises(SetupModelError, match=r"run setup again|Settings") as exc:
+        await coordinator.confirm(preview_token=preview["token"])
+
+    assert exc.value.code == code
+    assert renderer.start_calls == starts
+
+    renderer.states = ["stopped", "running"]
+    preview = await coordinator.preview()
+    result = await coordinator.confirm(preview_token=preview["token"])
+
+    assert result["confirmed"] is True
+    assert runtime.install_calls == 1
 
 
 @pytest.mark.asyncio

@@ -286,6 +286,7 @@ class ModelSetupCoordinator:
         managed_process: Callable[[], bool] | None = None,
         renderer_starter: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         renderer_start_timeout: float = 180.0,
+        renderer_status: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         profile_gate: Callable[[str, bool], None] | None = None,
         external_renderer_configured: bool | None = None,
         llm_runtime_manager: LlmRuntimeManager | None = None,
@@ -308,6 +309,7 @@ class ModelSetupCoordinator:
         self.hardware_probe = hardware_probe
         self.managed_process = managed_process or self._default_managed_process
         self.renderer_starter = renderer_starter
+        self.renderer_status = renderer_status
         self.renderer_start_timeout = max(0.01, float(renderer_start_timeout))
         self.profile_gate = profile_gate
         self.llm_runtime = llm_runtime_manager
@@ -989,6 +991,21 @@ class ModelSetupCoordinator:
                 **inputs.detection.as_dict(),
                 "preflight": inputs.runtime_preflight,
                 "reasons": runtime_reasons,
+                # Whether confirming setup starts ComfyUI. A running or
+                # remote renderer is left alone.
+                "start": bool(
+                    not inputs.detection.reachable
+                    and not runtime_blocked
+                    and (
+                        runtime_install
+                        or inputs.detection.installed
+                        or self.external_renderer_configured
+                    )
+                    and RuntimeDescriptor(
+                        kind="adopted",
+                        url=inputs.detection.url,
+                    ).local_host
+                ),
             }
         runtime_payload["reasons"] = [
             setup_guidance.with_remediation(reason)
@@ -1281,6 +1298,53 @@ class ModelSetupCoordinator:
         starter = StackManager(runtime_manager=self.runtime_manager)
         return await starter.start("comfy")
 
+    async def _managed_renderer_status(self) -> dict[str, Any]:
+        if self.renderer_status is not None:
+            return await self.renderer_status()
+        from .stack import StackManager
+
+        manager = StackManager(runtime_manager=self.runtime_manager)
+        return await manager.status("comfy")
+
+    async def _start_renderer_and_wait(self) -> dict[str, Any]:
+        next_step = (
+            "Check `kiyora logs comfy`, fix the problem and run setup again."
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.renderer_start_timeout
+        try:
+            status = await self._managed_renderer_status()
+            # "error" is a live process that stopped answering; starting
+            # again would add a second one.
+            if status.get("state") not in {"running", "starting", "error"}:
+                status = await self._start_managed_renderer()
+            while status.get("state") == "starting" and loop.time() < deadline:
+                await asyncio.sleep(min(1.0, self.renderer_start_timeout))
+                status = await self._managed_renderer_status()
+        except Exception as exc:
+            detail = str(exc)[:500].rstrip(".") or exc.__class__.__name__
+            raise SetupModelError(
+                "RENDERER_START_FAILED",
+                f"ComfyUI did not start: {detail}. {next_step}",
+                status_code=409,
+            ) from exc
+        state = status.get("state")
+        if state == "running":
+            return status
+        if state in {"starting", "error"}:
+            raise SetupModelError(
+                "RENDERER_START_TIMEOUT",
+                "ComfyUI is not answering yet. Check `kiyora logs comfy`. If it "
+                "is still loading, wait and run setup again; otherwise stop it "
+                "in Settings → Services first.",
+                status_code=409,
+            )
+        raise SetupModelError(
+            "RENDERER_START_FAILED",
+            f"ComfyUI stopped before it answered. {next_step}",
+            status_code=409,
+        )
+
     async def _wait_for_verified_mps(self) -> dict[str, Any]:
         deadline = asyncio.get_running_loop().time() + self.renderer_start_timeout
         while True:
@@ -1419,16 +1483,20 @@ class ModelSetupCoordinator:
         )
         renderer = await self._execute_renderer_plan(plan["runtime"])
         runtime = None
-        if renderer is None and plan["runtime"]["install"]:
-            try:
-                runtime = (await self.runtime_manager.install()).as_dict()
-            except ComfyRuntimeError as exc:
-                raise SetupModelError(
-                    "RUNTIME_INSTALL_FAILED",
-                    str(exc)[:500],
-                    status_code=409,
-                ) from exc
-            await self.renderer_inputs()
+        start = None
+        if renderer is None:
+            if plan["runtime"]["install"]:
+                try:
+                    runtime = (await self.runtime_manager.install()).as_dict()
+                except ComfyRuntimeError as exc:
+                    raise SetupModelError(
+                        "RUNTIME_INSTALL_FAILED",
+                        str(exc)[:500],
+                        status_code=409,
+                    ) from exc
+                await self.renderer_inputs()
+            if plan["runtime"].get("start"):
+                start = await self._start_renderer_and_wait()
         mac_selected = any(
             self._variant_uses_backend(variant.id, "mps")
             for _bundle_id, variant, _fit in selections
@@ -1452,6 +1520,7 @@ class ModelSetupCoordinator:
             "confirmed": True,
             "runtime": renderer or runtime,
             "renderer": renderer,
+            "start": start,
             "operations": operations,
             "llm": llm,
         }

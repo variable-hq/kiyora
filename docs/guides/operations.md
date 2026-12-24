@@ -60,6 +60,12 @@ health checks fail outside the restart flow).
   GPUs older than Turing are not supported on a CUDA 13 driver. To fix an earlier
   managed install where `torch.cuda.is_available()` is false, move
   `data/comfyui` aside and rerun `kiyora setup`.
+- **Setup starts ComfyUI (Linux and WSL):** confirming `kiyora setup`, or **Setup**
+  / **Repair**, starts a local ComfyUI that is not running (the managed runtime, or
+  `KIYORA_COMFY_COMMAND`) and waits up to three minutes for it to answer. A
+  running or remote ComfyUI is left alone. If it exits or does not answer, setup
+  fails; check `kiyora logs comfy` and run setup again. A runtime that is already
+  installed is not reinstalled.
 - **Windows/WSL:** portable `kiyora` does not assume a model disk or personal
   attach script. Configure service commands explicitly or start external
   services separately; managed setup remains a later checkpoint.
