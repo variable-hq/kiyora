@@ -351,6 +351,8 @@ licence (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Models and assets are separate.** The licence covers this repository's code only.
   Model weights, LoRAs and other downloads keep their own terms, and you must follow them.
 - **Generated content is your responsibility.** Kiyora applies no output moderation.
-- **Names and logo.** "Kiyora", "Kira" and the Viewfinder Spark logo are not licensed for
+- **Names and logo.** "Kiyora", "Kira" and the Kiyora emblem are not licensed for
   use as the branding of another product. Apache-2.0 grants no trademark rights.
+  The emblem's source artwork was generated with AI and is adopted for Kiyora's
+  use going forward.
 - **No warranty.** The software is provided "as is", as the licence states.

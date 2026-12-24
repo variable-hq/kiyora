@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Kiyora (Paid scope)">
-  <title>Kiyora (Paid scope)</title>
-  <defs><linearGradient id="spark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#eab308"/></linearGradient></defs>
-  <path d="M8 22V8h14M42 8h14v14M56 42v14H42M22 56H8V42" fill="none" stroke="#e7eef7" stroke-width="4" stroke-linecap="square"/>
-  <path d="M32 15c1.3 9.6 7.4 15.7 17 17-9.6 1.3-15.7 7.4-17 17-1.3-9.6-7.4-15.7-17-17 9.6-1.3 15.7-7.4 17-17z" fill="url(#spark)"/>
-</svg>

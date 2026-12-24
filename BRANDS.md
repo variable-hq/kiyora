@@ -72,10 +72,15 @@ theme control is a single Tide ↔ Mist toggle (sun/moon swap, no system option 
 menu). The full baseline is
 [Current implementation](#current-implementation-tide--mist).
 
-**Mark, wordmark and Kira.** The mark is Viewfinder Spark and Kira's mark is the
-spark alone; see [Brand system rules](#brand-system-rules). **The mark is accepted
-as the Kiyora logo** (2026-12-16); this is a non-commercial project, so no further
-logo design or trademark work is planned. SVG sources are in `static/brand/`.
+**Mark, wordmark and Kira.** The mark is a segmented circular ring around a
+layered diamond woven from gradient ribbons; Kira's mark is the standalone
+four-point spark. See [Brand system rules](#brand-system-rules). The emblem uses
+the brand cyan on Tide and purple on Mist, with the neutral arc taking the text
+colour. Wordmark: uppercase **KIYORA**, 700, +0.32 em tracking; minimum sizes:
+16 px mark, 12 px wordmark text. **The emblem is adopted as the Kiyora logo**
+(2026-12-24). Its source artwork was generated with AI for Kiyora and redrawn as
+vector; no third-party logo or stock asset is used, and it is cleared for
+Kiyora's use going forward. SVG sources are in `static/brand/`.
 
 **Voice.** Name the action and its consequence; answer first. UI copy is literal
 and verb-first ("Generate", "Free memory"). Kira is warm and idea-forward about
@@ -98,20 +103,25 @@ something verified in the specimens, it says so.
   (`"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", sans-serif`, 700,
   +0.32 em tracking, 16 px in the 44 px header). The full specification (geometry,
   colour mapping, motion, don'ts) is in [docs/brand/README.md](docs/brand/README.md).
-  The mark is **Viewfinder Spark**: crop-corner brackets framing a four-point
-  spark. Use the mark alone below ~96 px wide (favicon, app icon, tab, phone
-  header).
-- **Clear space:** at least one bracket arm (14 of 64 units) on all sides.
-  **Minimum size:** mark 16 px.
-- **Colour:** the frame takes the text colour (`currentColor`). On Tide (dark)
-  the spark is the mint → cyan gradient (`#6ee7b7` → `#67e8f9`, 135°); on Mist
-  (light) it is solid Kira purple `#5b5bd6` (`--star-a`/`--star-b`). In the app the mark does
-  **not** change with a paid profile: gold is a chip on the profile and on
-  Generate only (the gold-spark file is for exports). The favicon and app icons
-  set the mark on `#0a0e14`.
-- **Don't:** recolour the frame, box the spark, rotate it, add points or
-  sparkles, use the retired K marks, or write the name in all caps in running
-  text.
+  The mark is the segmented ring around the layered diamond weave. Use the mark
+  alone below ~96 px wide (favicon, app icon, tab, phone header).
+- **Clear space:** keep at least 11 of 280 units on every side (the built-in
+  margin on the 280 × 280 grid; about 4 % of the mark width). **Minimum size:**
+  mark 16 px.
+- **Colour:** on Tide (dark) the ribbons use the cyan ladder from `#67e8f9`
+  through `#1f89a2` to `#135a70`, with the bottom chevron lifted (`#196c82` →
+  `#2494aa`) so it stays visible on dark grounds; the neutral right arc is
+  `#e7eef7`. On Mist (light) the ribbons use the purple ladder from `#5b5bd6`
+  through `#2c2c8c` to `#1d1d5c`, with the bottom chevron falling to `#17173f` →
+  `#0c1622`; the neutral right arc and bottom tip are `#0c1622`. The inline app
+  mark switches with the theme through the `--mk-*` tokens. It does **not**
+  change with a paid profile: gold is a chip on the profile and on Generate only;
+  there is no gold product mark. The favicon and app icons set the cyan mark on
+  `#0a0e14`.
+- **Don't:** recolour the mark outside the Tide cyan / Mist purple variants, crop
+  or box the ring, rotate it, add points or sparkles, place Kira's spark inside
+  the ring, use the retired Viewfinder Spark or K marks, or write the name in all
+  caps in running text.
 - **Prose:** always **Kiyora** and **Kira**, title case. Uppercase KIYORA appears
   only in the lockup.
 
@@ -119,8 +129,8 @@ something verified in the specimens, it says so.
 
 - Mark: the **spark on its own**, in the Kiyora star's colour: cyan `#67e8f9` on
   Tide and purple `#5b5bd6` on Mist (`--star-kira`; `--kira` stays violet for
-  text and edges). Never gold, never inside the brackets, never a face or mascot.
-  12 px minimum; 16–20 px in the UI.
+  text and edges). Never gold, never inside the product mark, never a face or
+  mascot. 12 px minimum; 16–20 px in the UI.
 - States: idle is static; thinking and streaming pulse the opacity (2.4 s); the
   button shows a dashed outline and a muted spark when the assistant is
   unavailable (never amber, which would read as Paid); error is danger-tinted.
@@ -212,12 +222,12 @@ something verified in the specimens, it says so.
 
 | Asset | Path and format |
 |---|---|
-| Mark | `static/brand/kiyora-mark.svg` (on dark), `kiyora-mark-on-light.svg` (purple spark), `kiyora-mark-paid-on-dark.svg` (exports only); the header uses the inline SVG (`templates/index.html`, `templates/_brand_mark.html`) so the frame follows `currentColor` |
-| Kira mark | `static/brand/kira-mark.svg` (`#67e8f9`), `kira-mark-on-light.svg` (`#5b5bd6`); in the UI an inline spark filled with `--star-kira` |
+| Mark | `static/brand/kiyora-mark.svg` (Tide cyan), `kiyora-mark-on-light.svg` (Mist purple); the header includes `templates/_brand_mark.html` and switches the gradient stops through the `--mk-*` tokens in `static/app.css` |
+| Kira mark | `static/brand/kira-mark.svg` (`#67e8f9`), `kira-mark-on-light.svg` (`#5b5bd6`); in the UI an inline spark filled with `--star-kira` (unchanged) |
 | Wordmark | Live text, condensed grotesk 700, +0.32 em, uppercase. No SVG file and no web font |
-| Favicon / app icon | `static/favicon.svg` (primary, mark on a `#0a0e14` tile), `favicon-32.png`, `apple-touch-icon-180.png`, `icon-512.png`; the last two export from `static/brand/app-icon-fullbleed.svg` (full-bleed square, mark at 78 %) |
-| Tab icon (busy) | `static/tab-icon.js` swaps the favicon for eight pre-rendered mint → cyan spark frames with a pulsing halo while the queue is active (favicons cannot run CSS or SMIL animation); it restores the stock icons when idle and holds one mid-glow frame under `prefers-reduced-motion` |
-| Source files | [docs/brand/](docs/brand/README.md) holds the master SVGs and the usage spec |
+| Favicon / app icon | `static/favicon.svg` (cyan mark on a `#0a0e14` rounded tile), `favicon-32.png`, `icon-512.png`, and `apple-touch-icon-180.png` (from `static/brand/app-icon-fullbleed.svg`, full-bleed square, mark at 77 %) |
+| Tab icon (busy) | `static/tab-icon.js` swaps the favicon for eight pre-rendered cyan-mark frames with a pulsing mint → cyan halo while the queue is active (favicons cannot run CSS or SMIL animation); it restores the stock icons when idle and holds one mid-glow frame under `prefers-reduced-motion` |
+| Source files | [docs/brand/](docs/brand/README.md) holds the master SVGs, the usage spec and `logo-preview.png` |
 | Social preview | `docs/brand/social-preview-1280x640.png` (**not yet made**) |
 | Screenshots | `docs/screenshots/<view>-<theme>.png`, e.g. `create-tide.png`, `studio-mist.png`; 1440 × 900, 1×, PNG |
 

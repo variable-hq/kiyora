@@ -77,6 +77,47 @@ def test_theme_tokens_keep_required_text_and_control_contrast():
     assert "outline: 2px solid #0a0e14 !important" in css
 
 
+def test_brand_mark_uses_theme_tokens_and_new_assets_are_wired():
+    css = (ROOT / "static/app.css").read_text()
+    partial = (ROOT / "templates/_brand_mark.html").read_text()
+    dark_mark = (ROOT / "static/brand/kiyora-mark.svg").read_text()
+    light_mark = (ROOT / "static/brand/kiyora-mark-on-light.svg").read_text()
+    favicon = (ROOT / "static/favicon.svg").read_text()
+
+    assert "--mk-bright: #67e8f9;" in css
+    assert "--mk-neutral: #e7eef7;" in css
+    assert "--mk-bright: #5b5bd6;" in css
+    assert "--mk-neutral: #0c1622;" in css
+    assert ".mk-neutral { fill: var(--mk-neutral); }" in css
+    assert ".mk-stop-bright { stop-color: var(--mk-bright); }" in css
+    assert 'class="mk-neutral"' in partial
+    assert "mk-stop-floor-c" in partial
+    assert "Viewfinder" not in partial
+    assert 'M8 22V8h14' not in partial
+
+    for template in ("index.html", "outputs.html", "metrics.html"):
+        html = (ROOT / "templates" / template).read_text()
+        assert '{% include "_brand_mark.html" %}' in html
+        assert "mk-spark" not in html
+
+    assert "#67e8f9" in dark_mark and "#e7eef7" in dark_mark
+    assert "#5b5bd6" in light_mark and "#0c1622" in light_mark
+    assert "#67e8f9" in favicon and "#0a0e14" in favicon
+    for asset in (
+        "static/favicon.svg",
+        "static/favicon-32.png",
+        "static/icon-512.png",
+        "static/apple-touch-icon-180.png",
+        "static/brand/app-icon-fullbleed.svg",
+        "docs/brand/kiyora-mark-on-dark.svg",
+        "docs/brand/kiyora-mark-on-light.svg",
+        "docs/brand/favicon.svg",
+        "docs/brand/logo-preview.png",
+    ):
+        path = ROOT / asset
+        assert path.is_file() and path.stat().st_size > 0, asset
+
+
 def test_theme_preference_and_os_change_fixture():
     result = subprocess.run(
         ["node", str(ROOT / "tests/t021-theme-fixture.js")],

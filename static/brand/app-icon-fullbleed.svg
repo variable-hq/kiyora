@@ -1,9 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Kiyora">
   <title>Kiyora</title>
-  <defs><linearGradient id="spark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#67e8f9"/></linearGradient></defs>
+  <defs>
+    <linearGradient id="ky-top" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="85"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#5cdff2"/></linearGradient>
+    <linearGradient id="ky-left" gradientUnits="userSpaceOnUse" x1="0" y1="112" x2="0" y2="216"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#5cdff2"/></linearGradient>
+    <linearGradient id="ky-bottom-left" gradientUnits="userSpaceOnUse" x1="76" y1="220" x2="178" y2="270"><stop offset="0" stop-color="#5cdff2"/><stop offset="1" stop-color="#4fd2e9"/></linearGradient>
+    <linearGradient id="ky-topcap" gradientUnits="userSpaceOnUse" x1="0" y1="56.9" x2="0" y2="137.4"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#4fd2e9"/></linearGradient>
+    <linearGradient id="ky-stripe" gradientUnits="userSpaceOnUse" x1="0" y1="114" x2="0" y2="150.4"><stop offset="0" stop-color="#4fd2e9"/><stop offset="1" stop-color="#39bbd4"/></linearGradient>
+    <linearGradient id="ky-leftdiamond" gradientUnits="userSpaceOnUse" x1="0" y1="127.2" x2="0" y2="177.5"><stop offset="0" stop-color="#4fd2e9"/><stop offset="1" stop-color="#1f89a2"/></linearGradient>
+    <linearGradient id="ky-center" gradientUnits="userSpaceOnUse" x1="0" y1="114.2" x2="0" y2="186.5"><stop offset="0" stop-color="#5cdff2"/><stop offset="1" stop-color="#1f89a2"/></linearGradient>
+    <linearGradient id="ky-ribbon" gradientUnits="userSpaceOnUse" x1="0" y1="126.6" x2="0" y2="214"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#135a70"/></linearGradient>
+    <linearGradient id="ky-bottomv" gradientUnits="userSpaceOnUse" x1="0" y1="172" x2="0" y2="241.4"><stop offset="0" stop-color="#196c82"/><stop offset="0.62" stop-color="#1e8096"/><stop offset="1" stop-color="#2494aa"/></linearGradient>
+  </defs>
   <rect width="64" height="64" fill="#0a0e14"/>
-  <g transform="translate(32 32) scale(0.78) translate(-32 -32)">
-    <path d="M8 22V8h14M42 8h14v14M56 42v14H42M22 56H8V42" fill="none" stroke="#e7eef7" stroke-width="4" stroke-linecap="square"/>
-    <path d="M32 15c1.3 9.6 7.4 15.7 17 17-9.6 1.3-15.7 7.4-17 17-1.3-9.6-7.4-15.7-17-17 9.6-1.3 15.7-7.4 17-17z" fill="url(#spark)"/>
+  <g transform="translate(32 32) scale(0.192) translate(-140 -140)">
+    <g transform="translate(-40.8 -8.0)">
+      <path d="M 73.60 76.24 A 129.0 129.0 0 0 1 288.25 76.61 L 276.42 84.47 A 114.8 114.8 0 0 0 85.40 84.14 Z" fill="url(#ky-top)"/>
+      <path d="M 72.00 217.31 A 129.0 129.0 0 0 1 57.14 111.25 L 74.59 116.44 A 110.8 110.8 0 0 0 87.35 207.53 Z" fill="url(#ky-left)"/>
+      <path d="M 177.54 276.96 A 129.0 129.0 0 0 1 75.00 221.81 L 89.60 211.62 A 111.2 111.2 0 0 0 177.99 259.16 Z" fill="url(#ky-bottom-left)"/>
+      <path d="M 307.47 123.61 A 129.0 129.0 0 0 1 184.18 276.96 L 183.74 260.16 A 112.2 112.2 0 0 0 290.98 126.78 Z" fill="#e7eef7"/>
+      <polygon points="180.8,56.9 227.9,110.3 204.2,136.5 180.8,111.7 157.4,137.4 133.6,110.3" fill="url(#ky-topcap)"/>
+      <polygon points="130.2,114.0 155.1,141.9 149.5,150.4 123.7,123.6" fill="url(#ky-stripe)"/>
+      <polygon points="119.4,127.2 144.4,155.0 125.7,177.5 101.3,148.8" fill="url(#ky-leftdiamond)"/>
+      <polygon points="181.6,118.2 204.0,142.9 231.4,114.2 237.9,121.4 230.2,131.8 180.7,186.5 151.3,154.3" fill="url(#ky-center)"/>
+      <polygon points="261.2,148.8 241.2,126.6 180.6,194.9 148.1,158.9 140.5,168.5 180.7,214.0 223.1,165.2 236.8,177.6" fill="url(#ky-ribbon)"/>
+      <polygon points="223.6,172.0 232.5,181.8 180.6,241.4 129.0,182.5 137.3,173.3 180.6,222.3" fill="url(#ky-bottomv)"/>
+    </g>
   </g>
 </svg>

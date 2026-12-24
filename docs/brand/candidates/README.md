@@ -138,7 +138,7 @@ Details, tokens and a contrast table: [set-2b-obsidian-current-palette/BRANDS.md
 
 ## Open decisions these proposals do not settle
 
-- Final Kiyora mark and wordmark; every proposal draws one, none is approved.
+- Final Kiyora mark and wordmark (settled 2026-12-24; see [docs/brand/README.md](../README.md)).
 - Kira's symbol and expression states (each set offers one).
 - Whether to ship a light theme at all, and whether it follows the system setting.
 - Webfonts: pages use system-font fallbacks so they work offline. Named typefaces
