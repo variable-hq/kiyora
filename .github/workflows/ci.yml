@@ -42,7 +42,7 @@ jobs:
           if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             case "$HEAD_REF" in develop|hotfix/*) exit 0 ;; esac
           fi
-          echo "::error::Pull requests into main come from develop or hotfix/* in $GITHUB_REPOSITORY."
+          echo "::error::Pull requests into main come from develop or hotfix/* in $GITHUB_REPOSITORY. Otherwise, change the base branch to develop, then close and reopen this pull request."
           exit 1
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

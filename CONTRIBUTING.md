@@ -17,14 +17,17 @@ Use the Python environment available to you; the commands here assume the repo
 For shared configuration, dependency or cross-cutting changes, use the fast
 tier or rely on CI. CI runs the required suites.
 
-`main` holds released code and `develop` holds the next release. In the
-canonical repository both are protected: changes arrive by pull request, as
-merge commits, and deletion and non-fast-forward updates are blocked. Unless
+- **`main`** is the latest release and the default branch.
+- **`develop`** is the next release. Open pull requests here. Each one is
+  squashed into a single commit, using the PR title.
+- **Releases** merge `develop` into `main` with a normal merge commit.
+
+In the canonical repository `main` and `develop` are protected: changes arrive by
+pull request, and deletion and non-fast-forward updates are blocked. Unless
 branch rules also enforce review and required status checks, treat pull-request
 review, independent review and fresh green required CI as the default manual
-merge gates; exceptions follow [Exceptions](#exceptions). Open pull requests
-against `develop` and push work branches to a fork. `main` changes only through
-a release or hotfix pull request (see
+merge gates; exceptions follow [Exceptions](#exceptions). Push work branches to
+a fork. `main` changes only through a release or hotfix pull request (see
 [Releases and versioning](#releases-and-versioning)). This protection does not
 apply to a fork.
 
@@ -111,12 +114,12 @@ Open pull requests against `develop` using the
 - **Validation:** the local checks that ran and their results.
 - **Notes:** optional supporting context, screenshots or documents.
 
-Keep the description current with the change. Review checks the change against
-its outline. Each PR should have one primary intention or outcome; related
-tests, docs or refactors that directly support it belong in the same PR. If
-work grows beyond the PR's stated original intention or outcome, consider
-moving that additional scope to its own pull request; if it needs to stay,
-provide the reason it needs to be in the same PR.
+The title follows the commit message format. Keep the description current with
+the change. Review checks the change against its outline. Each PR should have one
+primary intention or outcome; related tests, docs or refactors that directly
+support it belong in the same PR. If work grows beyond the PR's stated original
+intention or outcome, consider moving that additional scope to its own pull
+request; if it needs to stay, provide the reason it needs to be in the same PR.
 
 ## Validation evidence
 
@@ -205,11 +208,11 @@ from a branch cut from `main`. There are no release branches.
 - **Titles:** the version bump into `develop` is `chore(version): X.Y.Z`, from a
   `chore/version-X.Y.Z` branch. The release pull request into `main` is
   `chore(release): X.Y.Z`.
-- **Cut-off:** the merge commit of the `chore(version): X.Y.Z` pull request into
+- **Cut-off:** the squash commit of the `chore(version): X.Y.Z` pull request into
   `develop`. The version changes only in that pull request, or in a hotfix.
 - **Pause:** nothing else merges into `develop` from the cut-off until the release
   is tagged, because the release pull request follows the branch. A fix needed in
-  between is an ordinary pull request whose merge commit becomes the new cut-off,
+  between is an ordinary pull request whose squash commit becomes the new cut-off,
   and the release gates are repeated.
 - **Release record:** the release pull request states the cut-off commit, the pull
   requests included and anything held back. GitHub Releases is the changelog.
