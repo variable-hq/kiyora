@@ -150,7 +150,9 @@ parameter mappings, inputs, LoRA support and defaults. Without a sidecar the
 profile is ComfyUI-only (except the engine-independent `remove_bg` utility).
 Shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`, `flux3_klein`,
 `flux3_edit`, `wan_t2v`, `wan_i2v` and `vace_edit`. `sdxl_inpaint`, `upscale`
-and Paid profiles stay ComfyUI-only.
+and Paid profiles stay ComfyUI-only. On stable-diffusion.cpp, `vace_edit` reads
+WebM, AVI and WebP video directly; MP4 and other formats also need FFmpeg on the
+system.
 
 `GET /api/profiles` reports `engines`, `engine`, `supported`,
 `requires_comfyui`, `experimental`, `qualification` and per-engine
