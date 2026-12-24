@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import re
 import shutil
 import signal
@@ -1820,14 +1821,71 @@ class LlmRuntimeManager:
         return (
             not path.is_absolute()
             and ".." not in path.parts
-            and (member.isdir() or member.isreg())
+            and (member.isdir() or member.isreg() or member.issym())
         )
+
+    @staticmethod
+    def _safe_link(
+        root: str,
+        name: tuple[str, ...],
+        links: dict[tuple[str, ...], str],
+    ) -> bool:
+        target = links[name]
+        if len(name) < 2 or name[0] != root or not target or target.startswith("/"):
+            return False
+        # The text must stay inside on its own (tarfile may normalize it) and
+        # also after following any other links in the archive.
+        lexical = posixpath.normpath(posixpath.join(*name[:-1], target))
+        if lexical.casefold().split("/")[0] != root:
+            return False
+        current = list(name[:-1])
+        pending = target.split("/")
+        followed = 0
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if len(current) == 1:
+                    return False
+                current.pop()
+                continue
+            current.append(part.casefold())
+            nested = links.get(tuple(current))
+            if nested is None:
+                continue
+            followed += 1
+            if followed > 32 or nested.startswith("/"):
+                return False
+            current.pop()
+            pending[:0] = nested.split("/")
+        return True
+
+    def _safe_archive(self, members: list[tarfile.TarInfo]) -> bool:
+        if not members or not all(self._safe_member(item) for item in members):
+            return False
+        # Names are casefolded because the default macOS volume ignores case.
+        names: set[tuple[str, ...]] = set()
+        links: dict[tuple[str, ...], str] = {}
+        for member in members:
+            name = tuple(part.casefold() for part in Path(member.name).parts)
+            if name in names:
+                return False
+            names.add(name)
+            if member.issym():
+                links[name] = member.linkname
+        if any(
+            name[:end] in links for name in names for end in range(1, len(name))
+        ):
+            return False
+        root = self.spec.server.archive_root.casefold()
+        return all(self._safe_link(root, name, links) for name in links)
 
     def _extract_server(self, archive_path: Path, destination: Path) -> None:
         try:
             with tarfile.open(archive_path, mode="r:gz") as archive:
                 members = archive.getmembers()
-                if not members or any(not self._safe_member(item) for item in members):
+                if not self._safe_archive(members):
                     raise LlmRuntimeProvisionError(
                         "The llama.cpp archive contains unsafe or unsupported members."
                     )
@@ -1841,7 +1899,7 @@ class LlmRuntimeManager:
             ) from exc
 
         executable = destination / str(self.spec.server.executable)
-        if not executable.is_file():
+        if executable.is_symlink() or not executable.is_file():
             raise LlmRuntimeProvisionError(
                 "The pinned llama.cpp archive did not contain llama-server."
             )

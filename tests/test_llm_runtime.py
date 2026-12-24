@@ -68,6 +68,32 @@ def server_archive() -> bytes:
     return output.getvalue()
 
 
+def linked_server_archive(*extra: tuple[str, bytes, str]) -> bytes:
+    """Shaped like the pinned macOS release: one root, versioned library links."""
+    import io
+
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+
+        def add(name, kind, target="", data=b""):
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            info.linkname = target
+            info.size = len(data)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(data))
+
+        add("llama-b13368", tarfile.DIRTYPE)
+        add("llama-b13368/libllama.dylib", tarfile.SYMTYPE, "libllama.0.dylib")
+        add("llama-b13368/libllama.0.dylib", tarfile.SYMTYPE, "libllama.0.0.1.dylib")
+        add("llama-b13368/libllama.0.0.1.dylib", tarfile.REGTYPE, data=b"library")
+        if not any(name == "llama-b13368/llama-server" for name, _, _ in extra):
+            add("llama-b13368/llama-server", tarfile.REGTYPE, data=b"#!/bin/sh\n")
+        for name, kind, target in extra:
+            add(name, kind, target)
+    return output.getvalue()
+
+
 def model_bytes() -> bytes:
     return b"synthetic-gguf"
 
@@ -968,6 +994,111 @@ async def test_provision_rejects_unsafe_archive_without_publishing(
     set_probe(monkeypatch, manager, ConnectionError("offline"))
 
     with pytest.raises(LlmRuntimeProvisionError, match="unsafe"):
+        await manager.provision()
+
+    assert not manager.managed_root.exists()
+
+
+@pytest.mark.asyncio
+async def test_provision_keeps_contained_library_links(tmp_path, monkeypatch):
+    payloads = {"server": linked_server_archive(), "model": model_bytes()}
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=fixture_spec(tmp_path, payloads),
+        transfer=FakeTransfer(payloads),
+    )
+    set_probe(monkeypatch, manager, ConnectionError("offline"))
+
+    assert (await manager.provision()).status == "ready"
+
+    root = manager.managed_root / "llama-b13368"
+    link = root / "libllama.dylib"
+    assert os.readlink(link) == "libllama.0.dylib"
+    assert os.readlink(root / "libllama.0.dylib") == "libllama.0.0.1.dylib"
+    assert link.read_bytes() == b"library"
+    assert (await manager._verify_installed())[0]
+
+
+SERVER = "llama-b13368/llama-server"
+LINK = "llama-b13368/link"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [(LINK, tarfile.SYMTYPE, "/etc/hosts")],
+        [(LINK, tarfile.SYMTYPE, "../outside")],
+        [(LINK, tarfile.SYMTYPE, "../../llama-b13368/llama-server")],
+        [
+            (LINK, tarfile.SYMTYPE, "."),
+            ("llama-b13368/escape", tarfile.SYMTYPE, "LINK/../llama-server"),
+        ],
+        [
+            (LINK, tarfile.SYMTYPE, "a/b"),
+            ("llama-b13368/escape", tarfile.SYMTYPE, "link/../../llama-server"),
+        ],
+        [(LINK, tarfile.SYMTYPE, "link")],
+        [("elsewhere", tarfile.SYMTYPE, "llama-b13368/llama-server")],
+        [
+            (LINK, tarfile.SYMTYPE, "."),
+            (f"{LINK}/file", tarfile.REGTYPE, ""),
+        ],
+        [
+            (LINK, tarfile.SYMTYPE, "llama-server"),
+            ("llama-b13368/LINK", tarfile.REGTYPE, ""),
+        ],
+        [("llama-b13368/hard", tarfile.LNKTYPE, SERVER)],
+        [("llama-b13368/device", tarfile.CHRTYPE, "")],
+        [("llama-b13368/fifo", tarfile.FIFOTYPE, "")],
+    ],
+)
+async def test_provision_rejects_unsafe_links_before_extracting(
+    tmp_path,
+    monkeypatch,
+    extra,
+):
+    payloads = {"server": linked_server_archive(*extra), "model": model_bytes()}
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=fixture_spec(tmp_path, payloads),
+        transfer=FakeTransfer(payloads),
+    )
+    set_probe(monkeypatch, manager, ConnectionError("offline"))
+    extracted = []
+    monkeypatch.setattr(
+        tarfile.TarFile,
+        "extract",
+        lambda _self, member, *args, **kwargs: extracted.append(member.name),
+    )
+
+    with pytest.raises(LlmRuntimeProvisionError, match="unsafe"):
+        await manager.provision()
+
+    assert not extracted
+    assert not manager.managed_root.exists()
+    assert not list(manager.managed_root.parent.glob(".llm-staging-*"))
+
+
+@pytest.mark.asyncio
+async def test_provision_rejects_linked_server_executable(tmp_path, monkeypatch):
+    payloads = {
+        "server": linked_server_archive(
+            (SERVER, tarfile.SYMTYPE, "libllama.0.0.1.dylib")
+        ),
+        "model": model_bytes(),
+    }
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=fixture_spec(tmp_path, payloads),
+        transfer=FakeTransfer(payloads),
+    )
+    set_probe(monkeypatch, manager, ConnectionError("offline"))
+
+    with pytest.raises(LlmRuntimeProvisionError, match="did not contain llama-server"):
         await manager.provision()
 
     assert not manager.managed_root.exists()
