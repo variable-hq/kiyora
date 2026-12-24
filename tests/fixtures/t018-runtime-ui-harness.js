@@ -144,7 +144,13 @@ const document = {
   activeElement: null,
   addEventListener() {},
   querySelector: bySelector,
-  querySelectorAll() {
+  querySelectorAll(selector) {
+    if (selector === "[data-resource-grid]") {
+      return [
+        bySelector("#metrics-resources"),
+        bySelector("#metrics-panel-resources"),
+      ];
+    }
     return [];
   },
   getElementById(id) {
@@ -380,6 +386,9 @@ const fetch = async (url, options = {}) => {
       );
     });
   }
+  if (url.includes("/neighbors")) {
+    return jsonResponse({ newer: null, older: null, position: 0, total: 0 });
+  }
   if (url === "/api/jobs/deep-recovery") {
     return jsonResponse({
       id: "deep-recovery",
@@ -509,6 +518,7 @@ const jobBase = () => ({
 
 async function main() {
   bySelector("#metrics-resources");
+  bySelector("#metrics-panel-resources");
   bySelector("#progress-resources");
   harness.renderResources({
     gpu: null,
@@ -516,9 +526,14 @@ async function main() {
     sampled_at: Date.now() / 1000,
   });
   assert.match(tooltips(bySelector("#metrics-resources")), /Unavailable/);
+  assert.match(tooltips(bySelector("#metrics-panel-resources")), /Unavailable/);
   assert.match(tooltips(bySelector("#progress-resources")), /VRAM unavailable/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /Unavailable/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /0\.0 GB/);
+  assert.equal(
+    text(bySelector("#metrics-panel-resources")),
+    text(bySelector("#metrics-resources")),
+  );
 
   harness.renderResources({
     gpu: {
@@ -531,6 +546,7 @@ async function main() {
     sampled_at: null,
   });
   assert.match(text(bySelector("#metrics-resources")), /available/);
+  assert.match(text(bySelector("#metrics-panel-resources")), /available/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /null%/);
   assert.doesNotMatch(text(bySelector("#progress-resources")), /stale \d+s/);
   assert.match(text(bySelector("#progress-resources")), /VRAM 0\.0 GB/);
@@ -551,6 +567,7 @@ async function main() {
     sampled_at: Date.now() / 1000 - 30,
   });
   assert.match(tooltips(bySelector("#metrics-resources")), /stale · sampled 30s ago/);
+  assert.match(tooltips(bySelector("#metrics-panel-resources")), /stale · sampled 30s ago/);
   assert.match(tooltips(bySelector("#progress-resources")), /stale · sampled 30s ago/);
   assert.doesNotMatch(text(bySelector("#metrics-resources")), /stale/i);
 
@@ -590,6 +607,16 @@ async function main() {
   assert.equal(meters()[1].querySelector(".hover-tip"), vramTip);
   assert.equal(document.activeElement, vramTip);
   assert.match(vramTip["aria-label"], /8\.0 GB of 8\.0 GB/);
+  const panelMeters = bySelector("#metrics-panel-resources").children;
+  const panelVramTip = panelMeters[1].querySelector(".hover-tip");
+  panelVramTip.focus();
+  harness.renderResources(gpuSample(40, 70, 8160));
+  assert.equal(
+    bySelector("#metrics-panel-resources").children[1].querySelector(".hover-tip"),
+    panelVramTip,
+  );
+  assert.equal(document.activeElement, panelVramTip);
+  assert.match(panelVramTip["aria-label"], /8\.0 GB of 8\.0 GB/);
 
   harness.renderResources({
     gpu: null,

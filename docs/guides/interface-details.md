@@ -16,7 +16,7 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Paid** — there is no scope switch. Paid profiles sit under the Local ones in the
   profile picker with a gold coin chip, and Generate shows the estimate. Paid stays
   disabled until a remote backend is configured and Kiyora restarted.
-- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
+- **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/VRAM/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
 - **Settings → Models → Custom models** — shows the resolved models root, ComfyUI-reported folders with authority badges, warnings, missing profile requirements and a bounded read-only inventory. **Copy path**, **Open folder**, **Reload profiles**, **Read model guide** and **Review workflow import** work without a terminal, and failed operations offer **Ask Kira**. See [custom-models.md](custom-models.md).
 - **Ask Kira handoff** — Ask Kira buttons prefill the chat input with context (never auto-send), and `/?chat=1&ask=<text>` opens Kira with the text prefilled while keeping other deep-link parameters.
 
@@ -52,7 +52,13 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 
 Live progress, the output, and actions. The header keeps **Download**,
 **Open in folder**, **Delete** and **Re-run** as icons beside the left/right
-result arrows; **Use as input**, **Upscale ×2**, **Save as recipe** (or
+result arrows. The left arrow walks toward the latest result and the right
+arrow toward past results; with focus on the Result view, **Left** and **Right**
+arrow keys follow the same order. The arrows walk every saved result, independent
+of the History tab's current page and page size. The output itself has the same zoom controls
+as Compare (− / percentage / +, 25% to 500%): click and drag a zoomed image or
+video to pan, and reset returns to 100% with pan cleared. On a zoomed video the
+native control strip still takes clicks. **Use as input**, **Upscale ×2**, **Save as recipe** (or
 **Update recipe** when the result was generated with a selected recipe),
 compare and **Stop** (running) or **Remove from queue** (queued) sit centered
 under the media. **Stop** interrupts the running ComfyUI prompt so the render
@@ -108,23 +114,30 @@ list of 12 jobs per page with thumbnails and a short
 AI-generated title (hover for the full prompt). **Newer** / **Older** move
 between pages. Re-runs and revisions are marked in the title: **Rerun · …**,
 **Revised · …**, **Revised image · …** or **Revised video · …**. Click a job to
-load it into Result with its prompt and settings. The small action button removes
-a queued job, stops a running one, or deletes a finished result (and its output
-files); deleting the result currently open advances to the next available one. A queued row's trash icon deletes the queued job from the queue entirely. **See all** opens a browser gallery of every output, with thumbnails and a filter
-box. Clicking a thumbnail reopens that job in the Result pane; extra file chips
-open inline. Each card has download, open-folder and delete actions in its
-top-right corner.
+load it into Result with its prompt and settings. Each row's action icons
+download the result, add an image to the A/B comparison, or remove a queued job,
+stop a running one, or delete a finished result (and its output files); deleting
+the result currently open advances to the next available one. A queued row's
+trash icon deletes the queued job from the queue entirely. With focus in the
+History pane, **Up** and **Down** arrows browse to the next newer or older result
+and move focus with the selected row. **See all** opens a browser gallery of
+every output, with thumbnails and a filter box. Clicking a thumbnail reopens that
+job in the Result pane; extra file chips open inline. Each card has download,
+open-folder, reference, organize and delete actions in its top-right corner.
 
 **Compare** — hover any result image and click **Compare**, or use the ⇄ button
 on a history row, to fill slots A and B. The modal switches between an overlay
 with a draggable divider, side by side, and a difference blend, and lists the
 prompt, seed, size, LoRA and duration rows that differ. **Compare with
 reference** opens the same view against the image the job was built from.
+Zoom in and out with the − / + icon CTAs (25% to 500%; the percentage resets
+both zoom and pan), or click and drag an image zoomed above 100% to move it
+within the frame. The divider still takes precedence in overlay mode.
 
 **Metrics** — sits above Result with a clickable last-run chip (outcome and age,
 or live progress while running; failures open their error log), four basics
 (today's count plus success rate, average duration, queue, and P95 — Local only;
-the Paid scope swaps P95 for the settled spend), GPU/RAM meters
+the Paid scope swaps P95 for the settled spend), live GPU/VRAM/RAM meters
 and **Free memory**. Click the
 **Metrics** heading to open `/metrics` for the full breakdown: success rate,
 volume, per-profile success and duration, the last seven days, and recent jobs.

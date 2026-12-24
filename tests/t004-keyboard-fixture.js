@@ -148,12 +148,12 @@ const $$ = (selector) => selector === "[data-create-tab]" ? tabs : [];
 const tray = element("recipes-tray");
 const tabQuery = (selector) => selector === "#recipes-tray" ? tray : null;
 const loadTabFunctions = new Function(
-  "state", "$$", "$", "document", "loadMetrics", "loadRecipes",
+  "state", "$$", "$", "document", "loadMetrics", "refreshResources", "loadRecipes",
   `${source.slice(tabStart, tabEnd)}
    return { setCreateTab, handleCreateTabKeydown };`,
 );
 const tabFunctions = loadTabFunctions(
-  tabState, $$, tabQuery, tabDocument, () => {}, () => {},
+  tabState, $$, tabQuery, tabDocument, () => {}, () => {}, () => {},
 );
 tabFunctions.setCreateTab("history");
 for (const panel of [tabPanels["create-panel-metrics"], tabPanels["create-panel-recipes"]]) {

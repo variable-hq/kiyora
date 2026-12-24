@@ -54,6 +54,8 @@ def test_create_tabs_and_status_bar_replace_the_old_bottom_bar():
         html.index('id="create-panel-metrics"') : html.index('id="create-panel-recipes"')
     ]
     assert 'id="metrics-cards"' in metrics
+    assert 'id="metrics-panel-resources"' in metrics
+    assert 'data-resource-grid' in metrics
     assert 'id="btn-metrics-open"' in metrics
     assert "icon-external" in metrics
     assert 'id="recipes-tray"' not in html
@@ -100,7 +102,10 @@ def test_history_controls_support_first_page_twenty_results_and_inline_see_all()
     assert "#btn-history-first" in js
     assert "HISTORY_PAGE_SIZES = [5, 10, 15, 20]" in js
     pane = css[css.index(".pane.r {") :]
-    assert "align-self" not in pane[: pane.index("}")]
+    pane_rule = pane[: pane.index("}")]
+    assert "align-self" not in pane_rule
+    assert "max-height: calc(100vh - 44px)" in pane_rule
+    assert "overflow-y: auto" in css[css.index(".tab-panel {") :][:300]
     assert ".statusbar .hover-tip::after { box-sizing: border-box; top: auto; bottom:" in css
 
 
@@ -213,3 +218,99 @@ def test_staged_reference_stays_visible_with_remove_control():
     assert "syncReferenceSurface();" in preview
     assert 'dropzone.classList.toggle("hidden", !needsInput && !state.uploads.length)' in app
     assert "stays staged but is not sent with this profile" in app
+
+
+def test_history_rows_include_a_download_icon_next_to_compare_and_delete():
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'download.className = "history-action"' in js
+    assert 'download.href = withToken(first.url + "?download=1")' in js
+    assert 'download.download = first.download_name || first.path?.split("/").pop() || ""' in js
+    assert 'download.appendChild(uiIcon("download"))' in js
+    assert 'download.title = "Download result"' in js
+
+
+def test_result_navigation_keys_walk_toward_latest_and_past():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+
+    assert 'class="stagecol result" aria-label="Result" tabindex="0"' in html
+    assert '$("#btn-result-prev").addEventListener("click", () => navigateResult(1))' in js
+    assert '$("#btn-result-next").addEventListener("click", () => navigateResult(-1))' in js
+    assert '$(".stagecol.result")?.addEventListener("keydown", handleResultKeydown)' in js
+    assert "function handleResultKeydown(event)" in js
+    assert 'event.key === "ArrowLeft" ? 1 : -1' in js
+    start = js.index("async function navigateResult(direction)")
+    end = js.index("\nfunction handleResultKeydown", start)
+    assert "state.historyJobs" not in js[start:end]
+    assert "/neighbors" in js
+    assert "ensureResultNav" in js
+    assert 'aria-label="Newer result (towards latest)"' in html
+    assert 'aria-label="Older result (towards past)"' in html
+    assert 'target?.closest?.("input, select, textarea, [contenteditable=\'true\'], video")' in js
+    assert "ensureResultNav(jobId, { force: true })" in js
+    assert "ensureResultNav(targetId, { force: true })" in js
+    assert "ensureResultNav(currentId, { force: true })" in js
+    assert "function refreshResultNav()" in js
+    assert "refreshResultNav();" in js
+    assert "keepResultNavFocus(prev, next, prevDisabled, nextDisabled)" in js
+
+    for fixture, marker in (
+        ("result-keyboard-fixture.js", "Result keyboard navigation fixture: PASS"),
+        ("result-nav-fixture.js", "Result navigation fixture: PASS"),
+    ):
+        result = subprocess.run(
+            ["node", str(ROOT / "tests" / fixture)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
+        assert marker in result.stdout
+
+
+def test_history_keyboard_browsing_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/history-keyboard-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "History keyboard fixture: PASS" in result.stdout
+
+
+def test_history_pane_handles_arrow_navigation():
+    app = (ROOT / "static/app.js").read_text()
+
+    assert "function handleHistoryKeydown(event)" in app
+    assert '$("#create-panel-history").addEventListener("keydown", handleHistoryKeydown)' in app
+    assert 'event.key !== "ArrowUp" && event.key !== "ArrowDown"' in app
+
+
+def test_metrics_tab_renders_resource_meters_alongside_status_bar():
+    html = (ROOT / "templates/index.html").read_text()
+    status = html[html.index('id="create-status-bar"') : html.index("</main>")]
+    metrics = html[
+        html.index('id="create-panel-metrics"') : html.index('id="create-panel-recipes"')
+    ]
+    assert 'id="metrics-resources"' in status and "data-resource-grid" in status
+    assert 'id="metrics-panel-resources"' in metrics
+    assert "data-resource-grid" in metrics
+    assert 'aria-label="Live GPU, VRAM and RAM meters"' in metrics
+    css = (ROOT / "static/app.css").read_text()
+    assert ".metrics-resources {\n  position: relative;" in css
+    assert ".metrics-resources .hover-tip { position: static; }" in css
+    assert "max-width: calc(100% - 16px);" in css
+
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/metrics-resources-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Metrics resource meters fixture: PASS" in result.stdout

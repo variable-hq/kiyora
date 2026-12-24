@@ -90,7 +90,11 @@ const state = {
   latestStatus: "idle",
   queue: {},
   queueModes: {},
-  compare: { a: null, b: null },
+  compare: { a: null, b: null, zoom: 1, panX: 0, panY: 0 },
+  resultView: { zoom: 1, panX: 0, panY: 0 },
+  resultNav: { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false },
+  resultNavRequest: null,
+  resultNavToken: 0,
   pendingCompareA: null,
   pendingCompareJobId: null,
   reviseRefs: [],
@@ -150,6 +154,10 @@ const PROFILE_STORAGE = "kiyora_profile";
 const MODE_STORAGE = "kiyora_mode";
 const GALLERY_HANDOFF_KEY = "kiyora_gallery_reference";
 const RESOURCE_STALE_MS = 10000;
+const RESULT_ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+const RESULT_BASE_ZOOM = 1;
+const RESULT_MIN_ZOOM = RESULT_ZOOM_LEVELS[0];
+const RESULT_MAX_ZOOM = RESULT_ZOOM_LEVELS[RESULT_ZOOM_LEVELS.length - 1];
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -4725,6 +4733,10 @@ function renderJobDetails(job) {
 function renderJob(job) {
   const previousId = state.currentJob && state.currentJob.id;
   state.currentJob = job;
+  if (previousId !== job.id) {
+    resultResetView();
+    clearResultNav(job.id);
+  }
   if (job.id === state.latestJobId) {
     state.latestJob = job;
     state.latestStatus = job.status;
@@ -4941,6 +4953,9 @@ function renderJob(job) {
     media.classList.add("hidden");
     actions.classList.remove("hidden");
   }
+  const hasMedia = Boolean(media.querySelector?.("img, video"));
+  $("#result-zoom")?.classList.toggle("hidden", !hasMedia);
+  resultApplyView();
 
   if (job.status === "failed" && job.error) {
     errorBox.classList.remove("hidden");
@@ -5026,34 +5041,295 @@ function renderJob(job) {
     }
   }
   updateResultNav();
+  if (previousId !== job.id) ensureResultNav(job.id);
   renderLatestStatus();
   renderKiyoraStatus();
+}
+
+// A `stale` nav only feeds the count and arrow state until the reply arrives;
+// its neighbours may have been deleted, so ensureResultNav never returns it.
+function clearResultNav(nextId = null) {
+  const nav = state.resultNav;
+  let step = 0;
+  if (nextId && nav?.loaded && !nav.stale) {
+    if (nav.newer?.id === nextId) step = -1;
+    else if (nav.older?.id === nextId) step = 1;
+  }
+  state.resultNavToken = (Number(state.resultNavToken) || 0) + 1;
+  state.resultNav = step
+    ? { jobId: nextId, newer: null, older: null, position: nav.position + step, total: nav.total, loaded: true, stale: true }
+    : { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
+  state.resultNavRequest = null;
+}
+
+function currentResultNav(jobId = state.currentJob?.id) {
+  const nav = state.resultNav;
+  if (!jobId || !nav || nav.jobId !== jobId || !nav.loaded) return null;
+  return nav;
+}
+
+function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
+  if (!jobId) return Promise.resolve(null);
+  if (!force) {
+    const loaded = currentResultNav(jobId);
+    if (loaded && !loaded.stale) return Promise.resolve(loaded);
+    if (state.resultNavRequest?.jobId === jobId) {
+      return state.resultNavRequest.promise;
+    }
+  }
+  if (state.resultNav?.jobId !== jobId) {
+    state.resultNav = { jobId, newer: null, older: null, position: 0, total: 0, loaded: false };
+  } else if (force) {
+    state.resultNav = { ...state.resultNav, stale: true };
+  }
+  const token = (Number(state.resultNavToken) || 0) + 1;
+  state.resultNavToken = token;
+  let request;
+  const promise = api(scopedPath(`/api/jobs/${encodeURIComponent(jobId)}/neighbors`, "all"))
+    .then((data) => {
+      if (token !== state.resultNavToken || state.currentJob?.id !== jobId) return null;
+      const nav = {
+        jobId,
+        newer: data?.newer || null,
+        older: data?.older || null,
+        position: Math.max(0, Number(data?.position) || 0),
+        total: Math.max(0, Number(data?.total) || 0),
+        loaded: true,
+      };
+      state.resultNav = nav;
+      updateResultNav();
+      return nav;
+    })
+    .catch((error) => {
+      if (token === state.resultNavToken && state.currentJob?.id === jobId) {
+        if (!/404|not found/i.test(String(error?.message || ""))) {
+          console.warn("result navigation failed", error);
+        }
+      }
+      return null;
+    })
+    .finally(() => {
+      if (state.resultNavRequest === request) state.resultNavRequest = null;
+    });
+  request = { jobId, promise };
+  state.resultNavRequest = request;
+  updateResultNav();
+  return promise;
+}
+
+function refreshResultNav() {
+  const jobId = state.currentJob?.id;
+  if (jobId) return ensureResultNav(jobId, { force: true });
+  updateResultNav();
+  return Promise.resolve(null);
+}
+
+function keepResultNavFocus(prev, next, prevDisabled, nextDisabled) {
+  const active = document.activeElement;
+  if (!active) return;
+  if (active === prev && prevDisabled) {
+    if (!nextDisabled) next.focus?.();
+    else document.querySelector?.(".stagecol.result")?.focus?.();
+  } else if (active === next && nextDisabled) {
+    if (!prevDisabled) prev.focus?.();
+    else document.querySelector?.(".stagecol.result")?.focus?.();
+  }
 }
 
 function updateResultNav() {
   const prev = $("#btn-result-prev");
   const next = $("#btn-result-next");
   if (!prev || !next) return;
+  const job = state.currentJob;
+  const nav = currentResultNav(job?.id);
   const jobs = state.historyJobs || [];
-  const index = state.currentJob
-    ? jobs.findIndex((job) => job.id === state.currentJob.id)
-    : -1;
-  const known = index >= 0;
-  // History is newest first: older is +1, newer is -1.
-  prev.disabled = !known || index >= jobs.length - 1;
-  next.disabled = !known || index <= 0;
-  prev.title = prev.disabled ? "No older result in this view" : "Previous result (older)";
-  next.title = next.disabled ? "No newer result in this view" : "Next result (newer)";
+  const fallbackIndex = job ? jobs.findIndex((entry) => entry.id === job.id) : -1;
+  const size = HISTORY_PAGE_SIZES.includes(Number(state.historyPageSize))
+    ? Number(state.historyPageSize)
+    : HISTORY_PAGE_SIZE;
+  let position = 0;
+  let total = 0;
+  let prevDisabled = true;
+  let nextDisabled = true;
+  if (nav) {
+    position = nav.position;
+    total = nav.total;
+    prevDisabled = position <= 1;
+    nextDisabled = position >= total;
+  } else if (job && fallbackIndex >= 0) {
+    const page = Math.max(0, Number(state.historyPage) || 0);
+    total = Number(state.historyTotal) || 0;
+    position = page * size + fallbackIndex + 1;
+    const newerPage = page > 0 && fallbackIndex === 0;
+    const olderPage = (page + 1) * size < total && fallbackIndex === jobs.length - 1;
+    prevDisabled = !(fallbackIndex > 0 || newerPage);
+    nextDisabled = !(fallbackIndex < jobs.length - 1 || olderPage);
+  } else {
+    total = job ? (Number(state.historyTotal) || 0) : 0;
+    prevDisabled = !job;
+    nextDisabled = !job;
+  }
   const count = $("#result-count");
   if (count) {
-    const size = HISTORY_PAGE_SIZES.includes(Number(state.historyPageSize))
-      ? Number(state.historyPageSize)
-      : HISTORY_PAGE_SIZE;
-    const position = known ? state.historyPage * size + index + 1 : 0;
-    const shown = state.historyTotal ? String(position).padStart(2, "0") : "0";
-    count.textContent = `${shown} / ${state.historyTotal}`;
+    let shown = "0";
+    if (total) shown = position ? String(position).padStart(2, "0") : "–";
+    count.textContent = `${shown} / ${total}`;
   }
+  keepResultNavFocus(prev, next, prevDisabled, nextDisabled);
+  prev.disabled = prevDisabled;
+  next.disabled = nextDisabled;
+  prev.title = prevDisabled ? "No newer result in this view" : "Newer result (towards latest)";
+  next.title = nextDisabled ? "No older result in this view" : "Older result (towards past)";
+  prev.setAttribute?.("aria-label", prev.title);
+  next.setAttribute?.("aria-label", next.title);
   markHistorySelection();
+}
+
+function resultViewState() {
+  if (!state.resultView || typeof state.resultView !== "object") {
+    state.resultView = { zoom: RESULT_BASE_ZOOM, panX: 0, panY: 0 };
+  }
+  const view = state.resultView;
+  const zoom = Number(view.zoom);
+  if (!Number.isFinite(zoom) || zoom <= 0) {
+    view.zoom = RESULT_BASE_ZOOM;
+  } else {
+    view.zoom = Math.max(RESULT_MIN_ZOOM, Math.min(RESULT_MAX_ZOOM, zoom));
+  }
+  view.panX = Number(view.panX) || 0;
+  view.panY = Number(view.panY) || 0;
+  return view;
+}
+
+function resultClampPan() {
+  const view = resultViewState();
+  const surface = $("#result-media");
+  if (!surface) return;
+  if (view.zoom <= RESULT_BASE_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+    return;
+  }
+  const media = surface.querySelector?.("img, video");
+  const width = Number(media?.clientWidth || surface.clientWidth || 0);
+  const height = Number(media?.clientHeight || surface.clientHeight || 0);
+  const maxX = Math.max(0, (width * (view.zoom - 1)) / 2);
+  const maxY = Math.max(0, (height * (view.zoom - 1)) / 2);
+  view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
+  view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
+}
+
+function resultApplyView() {
+  const surface = $("#result-media");
+  if (!surface) return;
+  const view = resultViewState();
+  resultClampPan();
+  surface.style?.setProperty?.("--result-zoom", String(view.zoom));
+  surface.style?.setProperty?.("--result-pan-x", view.panX + "px");
+  surface.style?.setProperty?.("--result-pan-y", view.panY + "px");
+  const stage = $("#monitor");
+  if (stage) {
+    stage.classList.toggle("is-zoomed", view.zoom > RESULT_BASE_ZOOM);
+    if (view.zoom <= RESULT_BASE_ZOOM) stage.classList.remove("is-panning");
+  }
+  const zoomOut = $("#btn-result-zoom-out");
+  const zoomIn = $("#btn-result-zoom-in");
+  const reset = $("#btn-result-zoom-reset");
+  if (zoomOut) zoomOut.disabled = view.zoom <= RESULT_MIN_ZOOM;
+  if (zoomIn) zoomIn.disabled = view.zoom >= RESULT_MAX_ZOOM;
+  if (reset) {
+    reset.disabled =
+      Math.abs(view.zoom - RESULT_BASE_ZOOM) < 0.001 &&
+      view.panX === 0 &&
+      view.panY === 0;
+    reset.textContent = Math.round(view.zoom * 100) + "%";
+  }
+}
+
+function resultSetZoom(value) {
+  const view = resultViewState();
+  const next = Math.max(
+    RESULT_MIN_ZOOM,
+    Math.min(RESULT_MAX_ZOOM, Number(value) || RESULT_MIN_ZOOM),
+  );
+  view.zoom = next;
+  if (next <= RESULT_BASE_ZOOM) {
+    view.panX = 0;
+    view.panY = 0;
+  }
+  resultApplyView();
+}
+
+function resultStepZoom(direction) {
+  const current = resultViewState().zoom;
+  const next = direction > 0
+    ? RESULT_ZOOM_LEVELS.find((level) => level > current + 0.001) ?? RESULT_MAX_ZOOM
+    : [...RESULT_ZOOM_LEVELS].reverse().find((level) => level < current - 0.001) ?? RESULT_MIN_ZOOM;
+  resultSetZoom(next);
+}
+
+function resultResetView() {
+  const view = resultViewState();
+  view.zoom = RESULT_BASE_ZOOM;
+  view.panX = 0;
+  view.panY = 0;
+  resultApplyView();
+}
+
+function bindResultView() {
+  const stage = $("#monitor");
+  const surface = $("#result-media");
+  if (!stage || !surface) return;
+  let dragging = null;
+  const start = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    const view = resultViewState();
+    if (view.zoom <= RESULT_BASE_ZOOM) return;
+    if (event.target?.closest?.("button, a, input, select, textarea")) return;
+    const onVideo = event.target?.tagName === "VIDEO" || event.target?.matches?.("video");
+    if (onVideo) {
+      const rect = event.target.getBoundingClientRect?.();
+      if (rect && rect.height > 0) {
+        const controlsHeight = Math.min(56, rect.height * 0.3);
+        if (event.clientY >= rect.bottom - controlsHeight) return;
+      }
+    }
+    dragging = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    stage.setPointerCapture?.(event.pointerId);
+    stage.classList.add("is-panning");
+    event.preventDefault?.();
+  };
+  const move = (event) => {
+    if (!dragging) return;
+    const dx = event.clientX - dragging.x;
+    const dy = event.clientY - dragging.y;
+    dragging.x = event.clientX;
+    dragging.y = event.clientY;
+    const view = resultViewState();
+    view.panX += dx;
+    view.panY += dy;
+    resultApplyView();
+  };
+  const end = () => {
+    if (!dragging) return;
+    stage.classList.remove("is-panning");
+    dragging = null;
+  };
+  stage.addEventListener("pointerdown", start);
+  stage.addEventListener("pointermove", move);
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+  $("#btn-result-zoom-out")?.addEventListener("click", () => resultStepZoom(-1));
+  $("#btn-result-zoom-reset")?.addEventListener("click", resultResetView);
+  $("#btn-result-zoom-in")?.addEventListener("click", () => resultStepZoom(1));
+  window.addEventListener("resize", () => {
+    if (!$("#result-media")?.classList.contains("hidden")) resultApplyView();
+  });
+  resultApplyView();
 }
 
 function renderTransportMeta(job) {
@@ -5108,14 +5384,50 @@ function openHistoryJob(job, { scroll = false } = {}) {
   }
 }
 
-function navigateResult(chrono) {
-  // chrono: -1 older, +1 newer.
+async function navigateResult(direction) {
+  // direction: +1 toward latest/newer, -1 toward past/older.
+  const jobId = state.currentJob?.id;
+  if (!jobId) return false;
+  const nav = await ensureResultNav(jobId);
+  if (!nav || state.currentJob?.id !== jobId) return false;
+  const target = direction > 0 ? nav.newer : nav.older;
+  if (!target) return false;
+  openHistoryJob(target);
+  return true;
+}
+
+function handleResultKeydown(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  const target = event.target;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true'], video")) return;
+  const direction = event.key === "ArrowLeft" ? 1 : -1;
+  event.preventDefault();
+  navigateResult(direction);
+}
+
+function handleHistoryKeydown(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const target = event.target;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
   const jobs = state.historyJobs || [];
+  if (!jobs.length) return;
   const index = state.currentJob
     ? jobs.findIndex((job) => job.id === state.currentJob.id)
     : -1;
-  const target = index >= 0 ? jobs[index - chrono] : null;
-  if (target) openHistoryJob(target);
+  const next = event.key === "ArrowDown"
+    ? (index < 0 ? 0 : Math.min(jobs.length - 1, index + 1))
+    : (index < 0 ? jobs.length - 1 : Math.max(0, index - 1));
+  if (next === index) return;
+  event.preventDefault();
+  const job = jobs[next];
+  openHistoryJob(job);
+  if (target?.closest?.("#history-list")) {
+    const row = $$("#history-list .history-item")
+      .find((entry) => entry.dataset.jobId === job.id);
+    row?.querySelector(".history-open")?.focus();
+  }
 }
 
 function setCreateTab(name, { focus = false } = {}) {
@@ -5179,7 +5491,7 @@ async function loadHistory(page = state.historyPage) {
       p.textContent = "No jobs yet.";
       list.appendChild(p);
       renderHistoryPager();
-      updateResultNav();
+      refreshResultNav();
       return;
     }
     for (const job of data.jobs) {
@@ -5252,6 +5564,18 @@ async function loadHistory(page = state.historyPage) {
         });
         actions.appendChild(compare);
       }
+      if (job.outputs?.length) {
+        const first = job.outputs[0];
+        const download = document.createElement("a");
+        download.className = "history-action";
+        download.href = withToken(first.url + "?download=1");
+        download.download = first.download_name || first.path?.split("/").pop() || "";
+        download.appendChild(uiIcon("download"));
+        download.title = "Download result";
+        download.setAttribute("aria-label", download.title);
+        download.addEventListener("click", (event) => event.stopPropagation());
+        actions.appendChild(download);
+      }
       const action = document.createElement("button");
       action.type = "button";
       action.className = "history-action danger";
@@ -5275,7 +5599,7 @@ async function loadHistory(page = state.historyPage) {
     }
     renderHistoryPager();
     renderHistorySelection();
-    updateResultNav();
+    refreshResultNav();
   } catch (error) {
     console.warn("history failed", error);
   }
@@ -5411,6 +5735,9 @@ async function deleteHistorySelection() {
   const skipped = running.length ? ` ${running.length} running job(s) will be skipped.` : "";
   if (!confirm(`Delete ${doomed.length} result(s) and their output files?${skipped}`)) return;
   const currentId = state.currentJob?.id;
+  const currentNav = currentId && doomed.some((job) => job.id === currentId)
+    ? await ensureResultNav(currentId, { force: true })
+    : null;
   const failed = [];
   for (const job of doomed) {
     try {
@@ -5427,6 +5754,15 @@ async function deleteHistorySelection() {
   );
   await Promise.all([loadHistory(), loadMetrics()]);
   if (currentId && !doomed.some((job) => job.id === currentId && !failed.includes(job.id))) return;
+  const deletedIds = new Set(
+    doomed.filter((job) => !failed.includes(job.id)).map((job) => job.id),
+  );
+  const neighbor = [currentNav?.newer, currentNav?.older]
+    .find((entry) => entry && !deletedIds.has(entry.id));
+  if (neighbor) {
+    openHistoryJob(neighbor);
+    return;
+  }
   const next = (state.historyJobs || [])[0] || null;
   if (next) openHistoryJob(next);
   else resetResult();
@@ -5552,8 +5888,8 @@ function resourceSampleAge(sampledAt) {
 }
 
 function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsent = false } = {}) {
-  const grid = $("#metrics-resources");
-  if (!grid) return;
+  const grids = $$("[data-resource-grid]");
+  if (!grids.length) return;
   const age = resourceSampleAge(sampledAt);
   const stale = age !== null
     && (unavailable || age * 1000 > RESOURCE_STALE_MS);
@@ -5631,12 +5967,14 @@ function renderResourceGrid(gpu, ram, sampledAt, { unavailable = false, gpuAbsen
     unavailableRow("RAM", "No readable host RAM sample");
   }
 
-  // Update meters in place: rebuilding them would drop focus from a warning icon.
+  // Update meters in place in every grid: rebuilding them would drop focus from a warning icon.
   const labels = rows.map((row) => row.label).join();
-  if ([...grid.children].map((meter) => meter.dataset.meter).join() !== labels) {
-    grid.replaceChildren(...rows.map((row) => resourceMeter(row.label)));
+  for (const grid of grids) {
+    if ([...grid.children].map((meter) => meter.dataset.meter).join() !== labels) {
+      grid.replaceChildren(...rows.map((row) => resourceMeter(row.label)));
+    }
+    rows.forEach((row, index) => updateResourceMeter(grid.children[index], row));
   }
-  rows.forEach((row, index) => updateResourceMeter(grid.children[index], row));
 }
 
 function resourceMeter(label) {
@@ -8330,11 +8668,14 @@ function goHome() {
 
 function resetResult() {
   state.currentJob = null;
+  clearResultNav();
   stopWatching();
   updateUrl({ job: null });
   $("#progress-wrap").classList.add("hidden");
   $("#result-media").innerHTML = "";
   $("#result-media").classList.add("hidden");
+  $("#result-zoom")?.classList.add("hidden");
+  resultResetView();
   $("#result-actions").classList.add("hidden");
   $("#result-error").classList.add("hidden");
   $("#result-error").textContent = "";
@@ -8361,12 +8702,20 @@ function resetResult() {
 
 async function jobAction(job) {
   const targetId = job.id;
+  const wasCurrent = Boolean(state.currentJob && state.currentJob.id === targetId);
+  let replacement = null;
+  const rememberReplacement = async () => {
+    if (!wasCurrent || job.status === "running") return;
+    const nav = await ensureResultNav(targetId, { force: true });
+    replacement = nav ? (nav.newer || nav.older) : null;
+  };
   try {
     if (job.status === "running") {
       if (!confirm("Stop this job?")) return;
       await api("/api/jobs/" + job.id + "/cancel", { method: "POST" });
       toast("Stopped", "ok");
     } else if (job.status === "queued") {
+      await rememberReplacement();
       await api("/api/jobs/" + job.id, { method: "DELETE" });
       toast("Deleted from queue", "ok");
     } else {
@@ -8374,13 +8723,10 @@ async function jobAction(job) {
         ? "Delete this result and its output files?"
         : "Delete this result?";
       if (!confirm(message)) return;
+      await rememberReplacement();
       await api("/api/jobs/" + job.id, { method: "DELETE" });
       toast("Deleted", "ok");
     }
-    const wasCurrent = Boolean(
-      state.currentJob && state.currentJob.id === targetId
-    );
-    const historyIndex = state.historyJobs.findIndex((item) => item.id === job.id);
     if (wasCurrent && job.status === "running") {
       const updated = await api("/api/jobs/" + job.id);
       if (state.currentJob?.id === targetId) renderJob(updated);
@@ -8391,11 +8737,8 @@ async function jobAction(job) {
       && job.status !== "running"
       && state.currentJob?.id === targetId
     ) {
-      const jobs = state.historyJobs || [];
-      const nextIndex = historyIndex >= 0
-        ? Math.min(historyIndex, jobs.length - 1)
-        : 0;
-      const next = jobs[nextIndex] || null;
+      const fallback = (state.historyJobs || [])[0] || null;
+      const next = replacement || (fallback && fallback.id !== targetId ? fallback : null);
       if (next) openHistoryJob(next);
       else resetResult();
     }
@@ -10393,13 +10736,16 @@ function bind() {
   $("#btn-open-folder").addEventListener("click", openResultFolder);
   $("#btn-revise-submit").addEventListener("click", reviseImage);
   $("#btn-describe-prompt").addEventListener("click", describeAsPrompt);
-  $("#btn-result-prev").addEventListener("click", () => navigateResult(-1));
-  $("#btn-result-next").addEventListener("click", () => navigateResult(1));
+  $("#btn-result-prev").addEventListener("click", () => navigateResult(1));
+  $("#btn-result-next").addEventListener("click", () => navigateResult(-1));
+  $(".stagecol.result")?.addEventListener("keydown", handleResultKeydown);
+  bindResultView();
   $("#btn-compare-parent").addEventListener("click", compareWithParent);
   $("#btn-compare-reference").addEventListener("click", compareWithReference);
   $("#btn-use-input").addEventListener("click", useAsInput);
   $("#btn-upscale-2").addEventListener("click", () => upscale(2));
   $("#btn-refresh").addEventListener("click", loadHistory);
+  $("#create-panel-history").addEventListener("keydown", handleHistoryKeydown);
   // In select mode a row click toggles the row instead of opening it.
   $("#history-list").addEventListener("click", (event) => {
     if (!state.historySelecting || event.target.closest(".history-check")) return;

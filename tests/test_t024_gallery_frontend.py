@@ -90,6 +90,17 @@ def test_gallery_preserves_scope_focus_and_both_theme_media_controls():
     assert ".output-card.failed" in css
 
 
+def test_gallery_cards_use_download_and_folder_icons():
+    html = (ROOT / "templates/outputs.html").read_text()
+    js = (ROOT / "static/outputs.js").read_text()
+
+    assert 'actionLink(first.download_url, "download", "Download")' in js
+    assert 'actionButton("folder", "Open output folder")' in js
+    assert "icon-external" not in html
+    assert "icons.svg#icon-download" in html
+    assert "icons.svg#icon-folder" in html
+
+
 def test_gallery_fixture():
     result = subprocess.run(
         ["node", str(ROOT / "tests/t024-gallery-fixture.js")],
