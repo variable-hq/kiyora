@@ -2562,3 +2562,38 @@ def test_stack_owned_service_exit_proof(tmp_path, monkeypatch):
         "stable_diffusion_cpp",
         previously_owned=True,
     ) is True
+
+
+@pytest.mark.parametrize("how", ["saved", "requested"])
+def test_chosen_sdcpp_gets_its_starter_on_a_mac_where_comfyui_is_suggested(
+    how, temp_db_for_api, tmp_path, capsys,
+):
+    from test_t030b_mac_setup import FakeMacRuntime
+
+    from app import cli
+    from app.model_setup import ModelSetupCoordinator
+
+    coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=FakeMacRuntime(
+            tmp_path, action="install_managed", installed=False, running=False,
+        ),
+        hardware_probe=lambda **_: _mac_facts("26.1", 64 * 1024),
+    )
+    engine = engine_setup.STABLE_DIFFUSION_CPP
+    kwargs = {}
+    if how == "saved":
+        engine_setup.set_engine_selection(engine)
+    else:
+        kwargs["engine"] = engine
+
+    preview = asyncio.run(coordinator.preview(**kwargs))
+
+    assert preview["suggested_engine"] == engine_setup.COMFYUI
+    assert preview["selected_engine"] == engine
+    assert preview["requested_variant_ids"] == ["starter-image-sdxl-4step-sdcpp"]
+    cli._print_setup_plan(preview)
+    printed = capsys.readouterr().out
+    assert "build macos-arm64-metal" in printed
+    assert "Model transfer: 2584858432 bytes" in printed
+    assert "ComfyUI: managed install" not in printed

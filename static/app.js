@@ -486,7 +486,10 @@ function modelFitLabel(variant) {
   return variant.fit_label || variant.verdict || "Unknown";
 }
 
-function modelRuntimeStatus(runtime) {
+function modelRuntimeStatus(runtime, engine) {
+  if (engine === "stable_diffusion_cpp" && !runtime?.blocked) {
+    return "stable-diffusion.cpp: setup installs the pinned build if it is missing";
+  }
   if (!runtime) return "ComfyUI: unknown";
   if (runtime.completion_ready) return "ComfyUI: verified MPS";
   if (runtime.action === "install_managed") return "ComfyUI: install + start required";
@@ -530,7 +533,10 @@ function renderModelSetup() {
   if (!catalog || !list) return;
   list.replaceChildren();
   const runtime = preview?.runtime || catalog.runtime || {};
-  $("#model-runtime").textContent = modelRuntimeStatus(runtime);
+  $("#model-runtime").textContent = modelRuntimeStatus(
+    runtime,
+    preview?.selected_engine || catalog.selected_engine || catalog.active_engine,
+  );
   $("#model-llm").textContent = modelLlmStatus(preview?.llm || catalog.llm);
   const blockerBox = $("#model-runtime-reasons");
   if (blockerBox) {
@@ -2166,6 +2172,13 @@ async function loadEngines() {
   return state.engines.data;
 }
 
+// The recommended starter depends on the engine, so drop the old preselection.
+async function reloadModelRecommendation() {
+  state.modelManager.selected.clear();
+  state.modelManager.selectionInitialized = false;
+  await loadModels();
+}
+
 async function selectEngine(engineId) {
   const info = engineInfo(engineId);
   if (!info || info.selectable === false) return;
@@ -2188,6 +2201,7 @@ async function selectEngine(engineId) {
     await loadEngines();
     await loadProfiles();
     await checkHealth();
+    await reloadModelRecommendation();
     toast(`${engineChoiceLabel(engineId)} selected.`, "ok");
   } catch (error) {
     state.engines.busy = false;
@@ -2280,6 +2294,7 @@ async function useCheckedEnginePath() {
     await loadEngines();
     await loadProfiles();
     await checkHealth();
+    await reloadModelRecommendation();
     toast(`${engineChoiceLabel(engineId)} will use the checked path.`, "ok");
   } catch (error) {
     state.engines.busy = false;

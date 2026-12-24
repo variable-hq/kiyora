@@ -868,7 +868,8 @@ class ModelSetupCoordinator:
             or base.get("models_root"),
         }
 
-    async def plan(self) -> dict[str, Any]:
+    async def plan(self, *, engine: str | None = None) -> dict[str, Any]:
+        """Build the setup plan; ``engine`` is a one-off choice that is not saved."""
         inputs = await self.inputs()
         variants = []
         for bundle_id, variant in self._public_variants():
@@ -974,12 +975,13 @@ class ModelSetupCoordinator:
             if item["default"]
             and item["verdict"] == "recommended"
         ]
+        chosen_engine = (
+            engine
+            or engine_setup.explicit_engine_selection()
+            or engine_plan.get("suggested")
+        )
         if strict_engine_policy:
-            suggested_engine = (
-                engine_setup.explicit_engine_selection()
-                or engine_plan.get("suggested")
-            )
-            if suggested_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
                 starter_id = (
                     (engine_plan.get("engines") or {})
                     .get(engine_setup.STABLE_DIFFUSION_CPP, {})
@@ -991,7 +993,7 @@ class ModelSetupCoordinator:
                     if item["variant_id"] == starter_id
                     and item["verdict"] in {"recommended", "runs_slower"}
                 ]
-            elif suggested_engine == engine_setup.COMFYUI:
+            elif chosen_engine == engine_setup.COMFYUI:
                 defaults = [
                     item
                     for item in defaults
@@ -1011,7 +1013,7 @@ class ModelSetupCoordinator:
                 and self._variant_uses_backend(item["variant_id"], "mps")
                 and (
                     not strict_engine_policy
-                    or engine_plan.get("suggested") == engine_setup.COMFYUI
+                    or chosen_engine == engine_setup.COMFYUI
                 )
             ]
             if mac_defaults:
@@ -1144,7 +1146,7 @@ class ModelSetupCoordinator:
             "active_engine": engine_plan.get("active_engine"),
             "suggested_engine": engine_plan.get("suggested"),
             "default_engine": engine_plan.get("default_engine"),
-            "selected_engine": engine_plan.get("selected_engine"),
+            "selected_engine": engine or engine_plan.get("selected_engine"),
             "compatible_engines": engine_plan.get("compatible_engines") or [],
             "no_default_warning": engine_plan.get("no_default_warning"),
             "warning": engine_plan.get("warning"),
@@ -1876,7 +1878,12 @@ class ModelSetupCoordinator:
         str,
         list[str],
     ]:
-        plan = await self.plan()
+        one_off = str(engine or "").strip().lower()
+        plan = await (
+            self.plan(engine=one_off)
+            if one_off in engine_setup.ENGINE_IDS
+            else self.plan()
+        )
         requested_engine, path, backend_hint, effective_engine = (
             self._normalize_engine_request(
                 plan,

@@ -1106,6 +1106,38 @@ def _print_setup_blockers(
             print(f"    fix: {remediation}", file=stream)
 
 
+def _print_sdcpp_setup(plan: dict[str, Any], selected: set[str], *, stream) -> None:
+    from . import db
+
+    engine = engine_setup.STABLE_DIFFUSION_CPP
+    runtime = sdcpp_runtime.run_plan(
+        plan["hardware"],
+        adopted_path=plan.get("engine_path") or engine_setup.stored_engine_path(engine),
+        adopted_backend=plan.get("engine_backend"),
+        settings=db.all_settings(),
+    )
+    asset = runtime.get("asset") or {}
+    action = {
+        "reuse_adopted": "reuse adopted install",
+        "reuse_managed": "reuse managed install",
+        "install_managed": (
+            f"managed install, build {asset.get('id')} "
+            f"({asset.get('size_bytes')} bytes)"
+        ),
+    }.get(runtime.get("action"), "unavailable")
+    print(f"stable-diffusion.cpp: {action}", file=stream)
+    evaluation = (plan.get("engines") or {}).get(engine) or {}
+    variants = [item for item in plan["variants"] if item["variant_id"] in selected]
+    metrics = (evaluation.get("starter_fit") or {}).get("metrics") or {}
+    print(
+        "Model transfer: "
+        f"{sum(item.get('source_bytes') or 0 for item in variants)} bytes; "
+        f"disk: {sum(item.get('disk_bytes') or 0 for item in variants)} bytes; "
+        f"free: {metrics.get('destination_free_bytes', 'unknown')} bytes",
+        file=stream,
+    )
+
+
 def _print_setup_plan(
     plan: dict[str, Any],
     *,
@@ -1208,27 +1240,35 @@ def _print_setup_plan(
             else [],
             stream=target,
         )
-    print(
-        "ComfyUI: "
-        + (
-            "verified MPS"
-            if plan["runtime"].get("completion_ready")
-            else "managed install + start"
-            if plan["runtime"].get("action") == "install_managed"
-            else "managed start"
-            if plan["runtime"].get("action") == "start_managed"
-            else "managed reuse"
-            if plan["runtime"].get("action") == "reuse_managed"
-            else ("install + start" if plan["runtime"]["install"] else "start")
-            if plan["runtime"].get("start")
-            else "ready"
-            if plan["runtime"]["ready"]
-            else "install"
-            if plan["runtime"]["install"] and not plan["runtime"]["blocked"]
-            else "blocked"
-        ),
-        file=target,
+    selected = set(
+        plan.get("requested_variant_ids") or plan["recommended"]
     )
+    sdcpp = plan.get("selected_engine") == engine_setup.STABLE_DIFFUSION_CPP
+    if sdcpp:
+        _print_sdcpp_setup(plan, selected, stream=target)
+    # A blocked ComfyUI runtime blocks either engine's setup, so keep it visible.
+    if not sdcpp or plan.get("blocked"):
+        print(
+            "ComfyUI: "
+            + (
+                "verified MPS"
+                if plan["runtime"].get("completion_ready")
+                else "managed install + start"
+                if plan["runtime"].get("action") == "install_managed"
+                else "managed start"
+                if plan["runtime"].get("action") == "start_managed"
+                else "managed reuse"
+                if plan["runtime"].get("action") == "reuse_managed"
+                else ("install + start" if plan["runtime"]["install"] else "start")
+                if plan["runtime"].get("start")
+                else "ready"
+                if plan["runtime"]["ready"]
+                else "install"
+                if plan["runtime"]["install"] and not plan["runtime"]["blocked"]
+                else "blocked"
+            ),
+            file=target,
+        )
     _print_setup_blockers(
         setup_guidance.runtime_blockers(plan),
         stream=target,
@@ -1237,9 +1277,6 @@ def _print_setup_plan(
         setup_guidance.variant_blockers(plan),
         stream=target,
         header="Selected model blocking issues:",
-    )
-    selected = set(
-        plan.get("requested_variant_ids") or plan["recommended"]
     )
     for item in plan["variants"]:
         marker = "*" if item["variant_id"] in selected else " "
@@ -1316,7 +1353,11 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                         raise
             elif exc.code not in blocked_codes:
                 raise
-            plan = await coordinator.plan()
+            plan = await (
+                coordinator.plan(engine=args.engine)
+                if getattr(args, "engine", None)
+                else coordinator.plan()
+            )
             plan["requested_variant_ids"] = list(
                 args.variant
                 or plan.get("recommended")
