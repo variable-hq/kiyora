@@ -1246,8 +1246,7 @@ def _print_setup_plan(
     sdcpp = plan.get("selected_engine") == engine_setup.STABLE_DIFFUSION_CPP
     if sdcpp:
         _print_sdcpp_setup(plan, selected, stream=target)
-    # A blocked ComfyUI runtime blocks either engine's setup, so keep it visible.
-    if not sdcpp or plan.get("blocked"):
+    if not sdcpp:
         print(
             "ComfyUI: "
             + (

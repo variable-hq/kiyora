@@ -133,6 +133,12 @@ stable-diffusion.cpp is selected and no verified runtime is present. The pinned
 release is a rolling upstream binary; upgrades require a new pinned release and
 checksum set.
 
+With stable-diffusion.cpp suggested, saved or requested, ComfyUI-only checks
+(such as a missing `git`, an old NVIDIA driver or ComfyUI's own disk need) do not
+block setup, model install or Setup & repair. Its models go to Kiyora's models
+folder. That folder's write checks and the model disk checks still apply, and a
+model made for the other engine is rejected with `VARIANT_ENGINE_UNSUPPORTED`.
+
 ## Profiles and models
 
 Manifests stay ComfyUI's `manifest.json` plus `workflow.json`. A profile opts into

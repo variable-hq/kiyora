@@ -185,7 +185,7 @@ def requirements_table(engine_id: str, hardware_facts: dict[str, Any] | None = N
                     "id": "runtime",
                     "label": "Runtime",
                     "minimum": "Python and PyTorch; managed or adopted ComfyUI runtime",
-                    "detected": "detected" if facts else "unknown",
+                    "detected": "available" if facts else "unknown",
                 },
             ],
         }
@@ -245,7 +245,7 @@ def requirements_table(engine_id: str, hardware_facts: dict[str, Any] | None = N
                 "id": "runtime",
                 "label": "Runtime",
                 "minimum": "Single native binary; no Python, PyTorch or CUDA toolkit",
-                "detected": "detected" if facts else "unknown",
+                "detected": "available" if facts else "unknown",
             },
         ],
     }
@@ -839,6 +839,11 @@ def engine_plan(
     plan["selected_engine"] = explicit or plan.get("suggested")
     plan["config_engine"] = config.ENGINE
     return plan
+
+
+def variant_engines(variant: Variant) -> tuple[str, ...]:
+    """Engines a model variant supports; an undeclared variant is ComfyUI only."""
+    return tuple(variant.engines) or (COMFYUI,)
 
 
 def explicit_engine_selection(

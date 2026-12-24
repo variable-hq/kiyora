@@ -164,6 +164,7 @@ class _FileOperation:
     verified_identity: dict[str, int] | None = None
     # Kept open between bounded `advance` calls so a file uses one connection.
     stream: _OpenTransfer | None = None
+    resolver: ModelFolderResolver | None = None
 
     def close_stream(self) -> None:
         stream, self.stream = self.stream, None
@@ -514,11 +515,13 @@ class ModelDownloadService:
                     "Retry is only allowed for a failed operation.",
                 )
             next_attempt = operation.attempt + 1
+            resolver = self._resolver_for(operation.variant)
             prepared = [
                 self._prepare_file(
                     artifact,
                     operation.operation_id,
                     next_attempt,
+                    resolver,
                 )
                 for artifact in operation.variant.artifacts
             ]
@@ -562,8 +565,9 @@ class ModelDownloadService:
         trash_id = self.operation_ids() if operation_id is None else operation_id
         self._validate_operation_id(trash_id)
         with self._io_lock:
+            resolver = self._resolver_for(variant)
             files = [
-                self._prepare_file(artifact, trash_id, 1)
+                self._prepare_file(artifact, trash_id, 1, resolver)
                 for artifact in variant.artifacts
             ]
             self._protect_shared_trash_artifacts(bundle, variant, files)
@@ -795,8 +799,9 @@ class ModelDownloadService:
         operation_key = self.operation_ids() if operation_id is None else operation_id
         self._validate_operation_id(operation_key)
         with self._io_lock:
+            resolver = self._resolver_for(variant)
             files = [
-                self._prepare_file(artifact, operation_key, 1)
+                self._prepare_file(artifact, operation_key, 1, resolver)
                 for artifact in variant.artifacts
             ]
             with self._lock:
@@ -839,11 +844,17 @@ class ModelDownloadService:
         except rating_policy.RatingPolicyError as exc:
             raise ModelDownloadError("VARIANT_UNAVAILABLE", str(exc)) from exc
 
+    def _resolver_for(self, variant: Variant) -> ModelFolderResolver:
+        """The resolver for a variant; some engines use their own model folders."""
+        select = getattr(self.resolver, "for_variant", None)
+        return select(variant) if select else self.resolver
+
     def _prepare_file(
         self,
         artifact: Artifact,
         operation_id: str,
         attempt: int,
+        resolver: ModelFolderResolver,
     ) -> _FileOperation:
         parts = Path(artifact.destination).parts
         if len(parts) < 2:
@@ -852,7 +863,7 @@ class ModelDownloadService:
                 "The catalog destination must include a folder and file name.",
                 file_id=artifact.id,
             )
-        resolved = self.resolver.resolve(parts[0])
+        resolved = resolver.resolve(parts[0])
         if (
             not resolved.authorized_root.is_absolute()
             or not resolved.path.is_absolute()
@@ -915,6 +926,7 @@ class ModelDownloadService:
             selected_folder=folder,
             partial=partial,
             sidecar=partial.with_suffix(partial.suffix + ".json"),
+            resolver=resolver,
         )
         self._validate_managed_path(item.target, folder, artifact.id)
         self._validate_managed_path(item.partial, folder, artifact.id)
@@ -1780,6 +1792,7 @@ class ModelDownloadService:
                 if not shared_artifacts:
                     continue
                 try:
+                    other_resolver = self._resolver_for(other_variant)
                     shared_files = [
                         (
                             artifact,
@@ -1787,6 +1800,7 @@ class ModelDownloadService:
                                 artifact,
                                 "trash-reference-check",
                                 1,
+                                other_resolver,
                             ),
                         )
                         for artifact in shared_artifacts
@@ -1808,6 +1822,7 @@ class ModelDownloadService:
                             artifact,
                             "trash-reference-check",
                             1,
+                            other_resolver,
                         )
                         for artifact in unique_artifacts
                     ]
@@ -1853,7 +1868,12 @@ class ModelDownloadService:
                 "The partial path has an invalid attempt.",
                 file_id=item.artifact.id,
             ) from exc
-        current = self._prepare_file(item.artifact, operation_id, attempt)
+        current = self._prepare_file(
+            item.artifact,
+            operation_id,
+            attempt,
+            item.resolver or self.resolver,
+        )
         if (
             current.target != item.target
             or current.authorized_root != item.authorized_root

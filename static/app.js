@@ -487,7 +487,7 @@ function modelFitLabel(variant) {
 }
 
 function modelRuntimeStatus(runtime, engine) {
-  if (engine === "stable_diffusion_cpp" && !runtime?.blocked) {
+  if (engine === "stable_diffusion_cpp") {
     return "stable-diffusion.cpp: setup installs the pinned build if it is missing";
   }
   if (!runtime) return "ComfyUI: unknown";
@@ -533,16 +533,17 @@ function renderModelSetup() {
   if (!catalog || !list) return;
   list.replaceChildren();
   const runtime = preview?.runtime || catalog.runtime || {};
-  $("#model-runtime").textContent = modelRuntimeStatus(
-    runtime,
-    preview?.selected_engine || catalog.selected_engine || catalog.active_engine,
-  );
+  const engine = preview?.selected_engine
+    || catalog.selected_engine
+    || catalog.active_engine;
+  $("#model-runtime").textContent = modelRuntimeStatus(runtime, engine);
   $("#model-llm").textContent = modelLlmStatus(preview?.llm || catalog.llm);
   const blockerBox = $("#model-runtime-reasons");
   if (blockerBox) {
-    const blockers = (runtime.reasons || []).filter((reason) =>
-      reason && reason.blocking
-    );
+    // Runtime reasons describe ComfyUI, which stable-diffusion.cpp does not need.
+    const blockers = engine === "stable_diffusion_cpp"
+      ? []
+      : (runtime.reasons || []).filter((reason) => reason && reason.blocking);
     blockerBox.replaceChildren();
     blockerBox.classList.toggle("hidden", blockers.length === 0);
     for (const reason of blockers) {

@@ -229,6 +229,9 @@ def blocking_reasons(reasons: Iterable[Any]) -> list[dict[str, Any]]:
 
 
 def runtime_blockers(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
+    # The runtime payload describes ComfyUI, which other engines do not need.
+    if plan.get("selected_engine") == "stable_diffusion_cpp":
+        return []
     runtime = plan.get("runtime")
     if not isinstance(runtime, Mapping) or not runtime.get("blocked"):
         return []

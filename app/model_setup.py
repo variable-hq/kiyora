@@ -143,6 +143,41 @@ class HttpModelTransfer:
         )
 
 
+class NativeModelFolderResolver:
+    """Folders under Kiyora's models root, which sd-server reads directly.
+
+    Writing there does not depend on any ComfyUI runtime check.
+    """
+
+    def __init__(self, models_root: Path) -> None:
+        self.models_root = models_root
+
+    def resolve(self, folder: str) -> ResolvedModelFolder:
+        resolved = resolve_model_folder(
+            RuntimeDescriptor(
+                kind="managed",
+                url=config.SDCPP_URL,
+                models_root=self.models_root,
+                filesystem_authority="verified_local",
+            ),
+            folder,
+        )
+        if not resolved.installable or not resolved.selected_path:
+            raise ModelDownloadError(
+                f"FOLDER_{resolved.reason_code.upper()}",
+                "The stable-diffusion.cpp model folder is not safely writable.",
+            )
+        return ResolvedModelFolder(
+            folder=resolved.folder,
+            path=Path(resolved.selected_path),
+            authorized_root=self.models_root,
+            filesystem_authority=resolved.filesystem_authority,
+            remote=False,
+        )
+
+    resolve_for_sizing = resolve
+
+
 class RuntimeModelFolderResolver:
     def __init__(
         self,
@@ -187,6 +222,13 @@ class RuntimeModelFolderResolver:
         else:
             self._descriptor = detection.descriptor(self.runtime_manager)
             self._planned_models_root = None
+
+    def for_variant(
+        self, variant: Variant,
+    ) -> RuntimeModelFolderResolver | NativeModelFolderResolver:
+        if engine_setup.COMFYUI in engine_setup.variant_engines(variant):
+            return self
+        return NativeModelFolderResolver(self.runtime_manager.models_root)
 
     def resolve(self, folder: str) -> ResolvedModelFolder:
         if self._detection is None or self._descriptor is None:
@@ -811,12 +853,13 @@ class ModelSetupCoordinator:
     def _variant_artifact_presence(self, variant: Variant) -> tuple[int, int]:
         total = len(variant.artifacts)
         present = 0
+        resolver = self.resolver.for_variant(variant)
         for artifact in variant.artifacts:
             parts = Path(artifact.destination).parts
             if len(parts) < 2:
                 continue
             try:
-                resolved = self.resolver.resolve(parts[0])
+                resolved = resolver.resolve(parts[0])
             except (ModelDownloadError, ValueError):
                 continue
             if resolved.path.joinpath(*parts[1:]).is_file():
@@ -833,12 +876,13 @@ class ModelSetupCoordinator:
         base: dict[str, Any],
     ) -> dict[str, Any]:
         roots = []
+        resolver = self.resolver.for_variant(variant)
         for artifact in variant.artifacts:
             parts = Path(artifact.destination).parts
             if len(parts) < 2:
                 continue
             try:
-                resolved = self.resolver.resolve_for_sizing(parts[0])
+                resolved = resolver.resolve_for_sizing(parts[0])
             except ModelDownloadError as exc:
                 raise SetupModelError(
                     exc.code,
@@ -1114,20 +1158,14 @@ class ModelSetupCoordinator:
             for reason in runtime_payload.get("reasons") or []
             if isinstance(reason, dict)
         ]
-        body: dict[str, Any] = {
-            "hardware": inputs.hardware,
-            "runtime": {
-                **runtime_payload,
-                "ready": runtime_ready,
-                "install": runtime_install,
-                "blocked": runtime_blocked,
-            },
-            "recommended": [
-                item["selected_variant_id"] or item["variant_id"]
-                for item in defaults
-            ],
-            "variants": variants,
-            "blocked": runtime_blocked or (
+        if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            # ComfyUI runtime checks stay in the payload but do not apply here.
+            setup_blocked = not any(
+                item["selectable"] and chosen_engine in item["engines"]
+                for item in variants
+            )
+        else:
+            setup_blocked = runtime_blocked or (
                 not defaults
                 and not any(
                     item["selectable"]
@@ -1141,7 +1179,21 @@ class ModelSetupCoordinator:
                     item["default"] and item["verdict"] == "unsupported"
                     for item in variants
                 )
-            ),
+            )
+        body: dict[str, Any] = {
+            "hardware": inputs.hardware,
+            "runtime": {
+                **runtime_payload,
+                "ready": runtime_ready,
+                "install": runtime_install,
+                "blocked": runtime_blocked,
+            },
+            "recommended": [
+                item["selected_variant_id"] or item["variant_id"]
+                for item in defaults
+            ],
+            "variants": variants,
+            "blocked": setup_blocked,
             "engine": engine_plan.get("active_engine"),
             "active_engine": engine_plan.get("active_engine"),
             "suggested_engine": engine_plan.get("suggested"),
@@ -1897,6 +1949,16 @@ class ModelSetupCoordinator:
             if variant_ids is None
             else variant_ids
         )
+        target = effective_engine or engine_setup.COMFYUI
+        for variant_id in selected_ids:
+            found = self.catalog.variant(variant_id)
+            if found and target not in engine_setup.variant_engines(found[1]):
+                raise SetupModelError(
+                    "VARIANT_ENGINE_UNSUPPORTED",
+                    f"{found[1].name} is not available on "
+                    f"{engine_setup.ENGINE_LABELS.get(target, target)}.",
+                    status_code=409,
+                )
         selections = [
             self._selection(
                 variant_id,
@@ -1906,16 +1968,6 @@ class ModelSetupCoordinator:
             )
             for variant_id in selected_ids
         ]
-        if requested_engine is not None:
-            for _bundle_id, variant, _fit in selections:
-                engines = tuple(getattr(variant, "engines", ()) or ())
-                if engines and requested_engine not in engines:
-                    raise SetupModelError(
-                        "VARIANT_ENGINE_UNSUPPORTED",
-                        f"{variant.name} is not available on "
-                        f"{engine_setup.ENGINE_LABELS.get(requested_engine, requested_engine)}.",
-                        status_code=409,
-                    )
         self._capacity_preflight(
             [variant for _bundle_id, variant, _fit in selections]
         )
@@ -2403,7 +2455,9 @@ class ModelSetupCoordinator:
                             status_code=422,
                         )
                     try:
-                        resolved = self.resolver.resolve_for_sizing(parts[0])
+                        resolved = self.resolver.for_variant(
+                            variant,
+                        ).resolve_for_sizing(parts[0])
                     except ModelDownloadError as exc:
                         raise SetupModelError(
                             exc.code,
@@ -2480,6 +2534,9 @@ class ModelSetupCoordinator:
     ) -> dict[str, Any]:
         inputs = await self.renderer_inputs()
         direct_variant = self.catalog.variant(variant_id)
+        comfy_variant = not direct_variant or (
+            engine_setup.COMFYUI in engine_setup.variant_engines(direct_variant[1])
+        )
         if direct_variant and self._variant_uses_backend(variant_id, "mps"):
             try:
                 self._require_mac_write_authority(inputs)
@@ -2492,6 +2549,7 @@ class ModelSetupCoordinator:
                 ) from exc
         if (
             action == "install"
+            and comfy_variant
             and (
                 inputs.runtime_preflight["ok"] is False
                 or (

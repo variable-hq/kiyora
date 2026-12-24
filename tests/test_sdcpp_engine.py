@@ -2597,3 +2597,158 @@ def test_chosen_sdcpp_gets_its_starter_on_a_mac_where_comfyui_is_suggested(
     assert "build macos-arm64-metal" in printed
     assert "Model transfer: 2584858432 bytes" in printed
     assert "ComfyUI: managed install" not in printed
+
+
+SDCPP_STARTER = ("starter-image-sdxl", "starter-image-sdxl-4step-sdcpp")
+
+
+def _comfy_blocked_coordinator(tmp_path, monkeypatch, *, host: str, free=20_000_000_000):
+    """A coordinator on a host where only ComfyUI cannot be set up."""
+    from test_model_setup import FakeRuntime
+    from test_t030b_mac_setup import FakeMacRuntime
+
+    from app.comfy_runtime import PreflightReason, RuntimePreflight
+    from app.model_downloads import CapacityStatus
+    from app.model_setup import ModelSetupCoordinator
+
+    if host == "linux":
+        manager = FakeRuntime(tmp_path, installed=False)
+        manager.preflight = lambda **_: RuntimePreflight(
+            ok=False,
+            available_bytes=10_000,
+            required_bytes=100,
+            reasons=(PreflightReason("git_unavailable", True, "Git is required."),),
+        )
+        facts = _linux_facts(32768)
+    else:
+        manager = FakeMacRuntime(
+            tmp_path, action=None, installed=False, running=False, external=True,
+        )
+        facts = _mac_facts("26.1", 8 * 1024)
+    facts["disk"]["destination_free_bytes"] = free
+    facts["disk"]["staging_free_bytes"] = free
+    coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=manager,
+        hardware_probe=lambda **_: facts,
+    )
+    coordinator.downloads.capacity_probe = (
+        lambda path, required: CapacityStatus(required + 100, True)
+    )
+    monkeypatch.setattr(coordinator, "_schedule", lambda operation_id: None)
+    return coordinator
+
+
+@pytest.mark.parametrize("host", ["linux", "mac"])
+def test_comfyui_only_checks_do_not_block_sdcpp_setup(
+    host, temp_db_for_api, tmp_path, monkeypatch, capsys,
+):
+    from test_setup_repair import FakeStackManager
+
+    from app import cli, setup_guidance
+    from app.setup_repair import SetupRepairService
+
+    coordinator = _comfy_blocked_coordinator(tmp_path, monkeypatch, host=host)
+    engine = engine_setup.STABLE_DIFFUSION_CPP
+    engine_setup.set_engine_selection(engine)
+    prepared = []
+
+    async def fake_prepare(plan, **_kwargs):
+        prepared.append(engine)
+        return {"engine": engine, "state": "ready", "action": "reuse_managed"}
+
+    monkeypatch.setattr(coordinator, "_prepare_sdcpp_runtime", fake_prepare)
+
+    preview = asyncio.run(coordinator.preview())
+
+    assert preview["runtime"]["blocked"] is True
+    assert preview["blocked"] is False
+    assert setup_guidance.runtime_blockers(preview) == []
+    cli._print_setup_plan(preview)
+    assert "ComfyUI: blocked" not in capsys.readouterr().out
+
+    repair = asyncio.run(SetupRepairService(
+        model_setup=coordinator, stack_manager=FakeStackManager(),
+    ).plan())
+    assert "run_setup" in [action["id"] for action in repair["actions"]]
+    assert "git_unavailable" not in {issue["code"] for issue in repair["issues"]}
+
+    asyncio.run(coordinator.confirm(preview_token=preview["token"]))
+    assert prepared
+
+    result = asyncio.run(coordinator.operation("install", *SDCPP_STARTER))
+    assert result["operation_id"]
+
+
+def test_model_disk_still_blocks_sdcpp_setup(temp_db_for_api, tmp_path, monkeypatch):
+    from app.model_setup import SetupModelError
+
+    coordinator = _comfy_blocked_coordinator(
+        tmp_path, monkeypatch, host="linux", free=1_000,
+    )
+    engine_setup.set_engine_selection(engine_setup.STABLE_DIFFUSION_CPP)
+
+    assert asyncio.run(coordinator.plan())["blocked"] is True
+    with pytest.raises(SetupModelError):
+        asyncio.run(coordinator.operation("install", *SDCPP_STARTER))
+
+
+def test_comfyui_checks_still_block_comfyui_setup(
+    temp_db_for_api, tmp_path, monkeypatch,
+):
+    from app.model_setup import SetupModelError
+
+    coordinator = _comfy_blocked_coordinator(
+        tmp_path, monkeypatch, host="linux", free=10**12,
+    )
+    monkeypatch.setattr(
+        coordinator,
+        "_fit",
+        lambda facts, variant: {
+            "verdict": "recommended",
+            "selected_variant_id": variant.id,
+            "fallback_variant_ids": [],
+            "reasons": [],
+            "metrics": {},
+            "evaluated_variant_id": variant.id,
+        },
+    )
+
+    preview = asyncio.run(coordinator.preview(engine=engine_setup.COMFYUI))
+    assert preview["blocked"] is True
+    with pytest.raises(SetupModelError) as confirmed:
+        asyncio.run(coordinator.confirm(
+            engine=engine_setup.COMFYUI, preview_token=preview["token"],
+        ))
+    assert confirmed.value.code == "SETUP_BLOCKED"
+    with pytest.raises(SetupModelError) as installed:
+        asyncio.run(coordinator.operation(
+            "install", "starter-image-sdxl", "starter-image-sdxl-4step",
+        ))
+    assert installed.value.code == "RUNTIME_BLOCKED"
+
+
+@pytest.mark.parametrize("how", ["saved", "requested"])
+@pytest.mark.parametrize(
+    ("engine", "variant_id"),
+    [
+        (engine_setup.COMFYUI, "starter-image-sdxl-4step-sdcpp"),
+        (engine_setup.STABLE_DIFFUSION_CPP, "starter-image-sdxl-4step"),
+    ],
+)
+def test_setup_rejects_a_model_for_another_engine(
+    how, engine, variant_id, temp_db_for_api, tmp_path, monkeypatch,
+):
+    from app.model_setup import SetupModelError
+
+    coordinator = _comfy_blocked_coordinator(tmp_path, monkeypatch, host="linux")
+    kwargs = {"variant_ids": [variant_id]}
+    if how == "saved":
+        engine_setup.set_engine_selection(engine)
+    else:
+        kwargs["engine"] = engine
+
+    for call in (coordinator.preview, coordinator.confirm):
+        with pytest.raises(SetupModelError) as exc:
+            asyncio.run(call(**kwargs))
+        assert exc.value.code == "VARIANT_ENGINE_UNSUPPORTED"
