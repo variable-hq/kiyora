@@ -119,3 +119,81 @@ def test_api_free_is_blocked_while_a_job_is_active(temp_db_for_api, monkeypatch)
         assert forced.status_code == 200
         assert forced.json()["deferred"] is True
         assert called["free"] is True
+
+
+def test_stack_owns_service_requires_an_owned_pid(
+    tmp_path,
+    monkeypatch,
+):
+    from app import stack
+
+    service = stack.SERVICES["comfy"]
+    monkeypatch.setattr(stack, "_read_pid", lambda _service: 42)
+    monkeypatch.setattr(stack, "_owned", lambda _service, pid: pid == 42)
+    manager = stack.StackManager()
+
+    assert manager.owns_service("comfy") is True
+    assert manager.owns_service("comfy", url=service.url + "/") is True
+    assert manager.owns_service("comfy", url="http://127.0.0.1:9999") is False
+    assert manager.owns_service("unknown") is False
+
+    monkeypatch.setattr(stack, "_owned", lambda _service, pid: False)
+    assert manager.owns_service("comfy") is False
+
+
+def test_stack_wait_ready_reports_starting_then_ready(monkeypatch):
+    from app import stack
+
+    manager = stack.StackManager()
+    states = iter(
+        [
+            {"state": "starting"},
+            {"state": "running"},
+        ]
+    )
+
+    async def status(service_id):
+        return next(states)
+
+    monkeypatch.setattr(manager, "status", status)
+    assert asyncio.run(manager.wait_ready("comfy", timeout_s=0.5))["state"] == "running"
+
+
+def test_stack_wait_ready_fails_clearly_when_stopped(monkeypatch):
+    from app import stack
+
+    manager = stack.StackManager()
+
+    async def status(service_id):
+        return {"state": "stopped", "detail": None}
+
+    monkeypatch.setattr(manager, "status", status)
+    try:
+        asyncio.run(manager.wait_ready("comfy", timeout_s=0.5))
+    except stack.StackError as exc:
+        assert "did not become ready" in str(exc)
+    else:
+        raise AssertionError("wait_ready should have failed")
+
+
+def test_stack_restart_stops_then_starts(monkeypatch):
+    from app import stack
+
+    manager = stack.StackManager()
+    calls = []
+
+    async def stop(service_id):
+        calls.append(("stop", service_id))
+        return {"state": "stopped"}
+
+    async def start(service_id):
+        calls.append(("start", service_id))
+        return {"state": "running"}
+
+    monkeypatch.setattr(manager, "stop", stop)
+    monkeypatch.setattr(manager, "start", start)
+
+    result = asyncio.run(manager.restart("comfy"))
+
+    assert result["state"] == "running"
+    assert calls == [("stop", "comfy"), ("start", "comfy")]

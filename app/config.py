@@ -304,6 +304,111 @@ LLM_WORKDIR = _path(
     default=DATA_DIR,
 )
 
+JOB_STALL_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_STALL_TIMEOUT_S",
+        ("jobs", "stall_timeout_s"),
+        default=180,
+    ),
+    "KIYORA_JOB_STALL_TIMEOUT_S",
+)
+JOB_STALL_VIDEO_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_STALL_VIDEO_TIMEOUT_S",
+        ("jobs", "stall_video_timeout_s"),
+        default=600,
+    ),
+    "KIYORA_JOB_STALL_VIDEO_TIMEOUT_S",
+)
+JOB_LOAD_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_LOAD_TIMEOUT_S",
+        ("jobs", "load_timeout_s"),
+        default=900,
+    ),
+    "KIYORA_JOB_LOAD_TIMEOUT_S",
+)
+JOB_QUEUE_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_QUEUE_TIMEOUT_S",
+        ("jobs", "queue_timeout_s"),
+        default=300,
+    ),
+    "KIYORA_JOB_QUEUE_TIMEOUT_S",
+)
+JOB_DECODE_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_DECODE_TIMEOUT_S",
+        ("jobs", "decode_timeout_s"),
+        default=1800,
+    ),
+    "KIYORA_JOB_DECODE_TIMEOUT_S",
+)
+JOB_CANCEL_RECOVERY_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_CANCEL_RECOVERY_TIMEOUT_S",
+        ("jobs", "cancel_recovery_timeout_s"),
+        default=60,
+    ),
+    "KIYORA_JOB_CANCEL_RECOVERY_TIMEOUT_S",
+)
+JOB_INTERRUPT_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_INTERRUPT_TIMEOUT_S",
+        ("jobs", "interrupt_timeout_s"),
+        default=3,
+    ),
+    "KIYORA_JOB_INTERRUPT_TIMEOUT_S",
+)
+JOB_RAM_MIN_AVAILABLE_MB = _integer(
+    _value(
+        "KIYORA_JOB_RAM_MIN_AVAILABLE_MB",
+        ("jobs", "ram_min_available_mb"),
+        default=4096,
+    ),
+    "KIYORA_JOB_RAM_MIN_AVAILABLE_MB",
+)
+JOB_MAX_SWAP_USED_MB = _integer(
+    _value(
+        "KIYORA_JOB_MAX_SWAP_USED_MB",
+        ("jobs", "max_swap_used_mb"),
+        default=1024,
+    ),
+    "KIYORA_JOB_MAX_SWAP_USED_MB",
+)
+JOB_AUTO_RESTART_LIMIT = _integer(
+    _value(
+        "KIYORA_JOB_AUTO_RESTART_LIMIT",
+        ("jobs", "auto_restart_limit"),
+        default=2,
+    ),
+    "KIYORA_JOB_AUTO_RESTART_LIMIT",
+)
+JOB_AUTO_RESTART_WINDOW_S = _integer(
+    _value(
+        "KIYORA_JOB_AUTO_RESTART_WINDOW_S",
+        ("jobs", "auto_restart_window_s"),
+        default=600,
+    ),
+    "KIYORA_JOB_AUTO_RESTART_WINDOW_S",
+)
+JOB_COMFY_RESTART_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_COMFY_RESTART_TIMEOUT_S",
+        ("jobs", "comfy_restart_timeout_s"),
+        default=240,
+    ),
+    "KIYORA_JOB_COMFY_RESTART_TIMEOUT_S",
+)
+JOB_AUTO_RESTART_ENABLED = _boolean(
+    _value(
+        "KIYORA_JOB_AUTO_RESTART_ENABLED",
+        ("jobs", "auto_restart_enabled"),
+        default=True,
+    ),
+    "KIYORA_JOB_AUTO_RESTART_ENABLED",
+)
+
 BACKENDS_FILE_BASE = _configured_path(
     ("backends", "file"),
     ("paths", "backends_file"),

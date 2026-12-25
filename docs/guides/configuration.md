@@ -114,6 +114,26 @@ variables below; a repository `.env` is not loaded implicitly.
 | `KIYORA_LLM_URL` | `http://127.0.0.1:8080` | llama.cpp server |
 | `KIYORA_BACKENDS_FILE` | `<assets>/backends.json` | optional multi-backend config |
 
+### Jobs
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `KIYORA_JOB_STALL_TIMEOUT_S` | `180` | max seconds without progress while sampling an image job |
+| `KIYORA_JOB_STALL_VIDEO_TIMEOUT_S` | `600` | max seconds without progress while sampling a video job |
+| `KIYORA_JOB_LOAD_TIMEOUT_S` | `900` | max seconds waiting for cold load / first progress |
+| `KIYORA_JOB_QUEUE_TIMEOUT_S` | `300` | max seconds waiting for ComfyUI to start a queued prompt |
+| `KIYORA_JOB_DECODE_TIMEOUT_S` | `1800` | max seconds for VAE decode without progress events |
+| `KIYORA_JOB_CANCEL_RECOVERY_TIMEOUT_S` | `60` | bounded deadline before cancellation cleanup escalates |
+| `KIYORA_JOB_INTERRUPT_TIMEOUT_S` | `3` | timeout for prompt/global interrupt verification steps |
+| `KIYORA_JOB_RAM_MIN_AVAILABLE_MB` | `4096` | preflight available-RAM guard; `0` disables |
+| `KIYORA_JOB_MAX_SWAP_USED_MB` | `1024` | preflight swap guard; `0` disables |
+| `KIYORA_JOB_AUTO_RESTART_ENABLED` | `1` | allow automatic restart of Kiyora-owned ComfyUI |
+| `KIYORA_JOB_AUTO_RESTART_LIMIT` | `2` | automatic ComfyUI restarts allowed per window |
+| `KIYORA_JOB_AUTO_RESTART_WINDOW_S` | `600` | circuit-breaker window in seconds |
+| `KIYORA_JOB_COMFY_RESTART_TIMEOUT_S` | `240` | seconds to wait for restarted ComfyUI readiness |
+
+Each can also be set under `[jobs]` in `kiyora.toml`.
+
 ### Storage
 
 | Variable | Default | Purpose |

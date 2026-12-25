@@ -518,6 +518,54 @@ class StackManager:
                 raise result
         return await self.all_status()
 
+    def owns_service(self, service_id: str, *, url: str | None = None) -> bool:
+        """Whether Kiyora owns the running process for this service."""
+        service = SERVICES.get(service_id)
+        if service is None:
+            return False
+        if url is not None and url.rstrip("/") != service.url.rstrip("/"):
+            return False
+        if (
+            service_id == "llm"
+            and self.llm_runtime is not None
+            and not self.llm_runtime.externally_configured
+            and service.command is None
+        ):
+            pid_path = getattr(self.llm_runtime, "pid_path", None)
+            return bool(pid_path is not None and Path(pid_path).exists())
+        pid = _read_pid(service)
+        return _owned(service, pid)
+
+    async def wait_ready(
+        self,
+        service_id: str,
+        *,
+        timeout_s: float | None = None,
+    ) -> dict:
+        if service_id not in SERVICES:
+            raise StackError(f"unknown service: {service_id}")
+        service = SERVICES[service_id]
+        limit = service.start_timeout if timeout_s is None else max(0.05, timeout_s)
+        deadline = time.monotonic() + limit
+        current = await self.status(service_id)
+        while current["state"] != "running":
+            if current["state"] in {"stopped", "error"}:
+                detail = current.get("detail")
+                reason = f": {detail}" if detail else ""
+                raise StackError(f"{service.label} did not become ready{reason}")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise StackError(f"{service.label} did not become ready within {limit:g}s")
+            await asyncio.sleep(min(0.2, remaining))
+            current = await self.status(service_id)
+        return current
+
+    async def restart(self, service_id: str) -> dict:
+        if service_id not in SERVICES:
+            raise StackError(f"unknown service: {service_id}")
+        await self.stop(service_id)
+        return await self.start(service_id)
+
     @staticmethod
     def _signal(pid: int, sig: int) -> None:
         # Only signal the process group when the service is its own group

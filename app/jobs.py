@@ -28,6 +28,7 @@ from . import (
     postprocess,
     rating_policy,
     region_edit,
+    sysmon,
     webhooks,
 )
 from .backends import Backend, BackendRegistry
@@ -57,6 +58,42 @@ class JobRuntimeState:
 
 
 @dataclass
+class ProgressWatch:
+    started_at: float = field(default_factory=time.monotonic)
+    last_progress_at: float = field(default_factory=time.monotonic)
+    last_progress_iso: str = field(default_factory=db.now_iso)
+    phase: str = "queued"
+    progress_seen: bool = False
+    sampling_done: bool = False
+    last_progress_value: int | None = None
+    last_progress_max: int | None = None
+
+    def mark_event(self, now: float, *, phase: str | None = None) -> None:
+        self.last_progress_at = now
+        self.last_progress_iso = db.now_iso()
+        if phase is not None:
+            self.phase = phase
+
+    def mark_progress(self, now: float, value: int, maximum: int) -> None:
+        changed = (
+            not self.progress_seen
+            or value != self.last_progress_value
+            or maximum != self.last_progress_max
+        )
+        if changed:
+            self.last_progress_at = now
+            self.last_progress_iso = db.now_iso()
+        self.progress_seen = True
+        self.last_progress_value = value
+        self.last_progress_max = maximum
+        if maximum > 0 and value >= maximum:
+            self.sampling_done = True
+            self.phase = "decoding"
+        else:
+            self.phase = "sampling"
+
+
+@dataclass
 class RuntimeRecovery:
     job_id: str
     client: Any
@@ -64,10 +101,33 @@ class RuntimeRecovery:
     runtime: JobRuntimeState
     attempts: int = 0
     last_result: dict[str, Any] = field(default_factory=dict)
+    backend: Any = None
+    exhausted: bool = False
+    last_logged_attempt: int = 0
+    last_logged_reason: str | None = None
 
 
 class OutputCleanupError(RuntimeError):
     pass
+
+
+class ComfyStall(ComfyError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        stall: dict[str, Any] | None = None,
+        recovery: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            detail=json.dumps(
+                {"stall": stall or {}, "recovery": recovery or {}},
+                ensure_ascii=False,
+            )[:4000],
+        )
+        self.stall = stall or {}
+        self.recovery = recovery or {}
 
 
 class JobManager:
@@ -77,11 +137,13 @@ class JobManager:
         backends: BackendRegistry,
         loras: Any = None,
         assistant_provider: Any = None,
+        stack_manager: Any = None,
     ) -> None:
         self.registry = registry
         self.backends = backends
         self.loras = loras
         self.assistant_provider = assistant_provider
+        self.stack_manager = stack_manager
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
@@ -93,6 +155,8 @@ class JobManager:
         self._local_assistant_owners: set[str] = set()
         self._runtime_recoveries: dict[str, RuntimeRecovery] = {}
         self._runtime_recovery_tasks: dict[str, asyncio.Task[None]] = {}
+        self._llm_stopped_by_memory_guard = False
+        self._comfy_restart_times: list[float] = []
 
     def set_assistant_provider(self, provider: Any = None) -> None:
         self.assistant_provider = provider
@@ -125,6 +189,7 @@ class JobManager:
         recovery = self._runtime_recoveries.get(job_id)
         if recovery is None:
             return False
+        recovery.exhausted = False
         self._record_runtime_recovery(
             job_id,
             {
@@ -138,8 +203,9 @@ class JobManager:
         return self._start_runtime_recovery(job_id)
 
     def runtime_recovery_live(self, job_id: str) -> bool:
+        recovery = self._runtime_recoveries.get(job_id)
         return (
-            job_id in self._runtime_recoveries
+            (recovery is not None and not recovery.exhausted)
             or job_id in self._runtime_recovery_tasks
         )
 
@@ -634,6 +700,11 @@ class JobManager:
             if oom_type:
                 error_type = oom_type
                 error_message = oom_message
+            if isinstance(exc, ComfyStall):
+                error_type = "ComfyStall"
+                error_message = str(exc)[:2000] or error_type
+                metrics["stall"] = dict(exc.stall)
+                metrics["stall_recovery"] = dict(exc.recovery)
             metrics.update({
                 "total_ms": int((time.monotonic() - started) * 1000),
                 "run_ms": _ms_between(started_iso, finished_iso),
@@ -698,6 +769,7 @@ class JobManager:
                     prompt_id=str(current.get("comfy_prompt_id") or ""),
                     runtime=runtime,
                     last_result=cancellation,
+                    backend=backend,
                 )
                 cancellation_unresolved = True
             recovery_error = None
@@ -707,6 +779,8 @@ class JobManager:
                 recovery_error = await self._recover_runtime(job_id, runtime)
                 if runtime.local_gpu_lease:
                     await self._release_local_job(job_id)
+            if not cancellation_unresolved:
+                await self._restore_llm_if_idle()
             current = db.get_job(job_id)
             if current is not None and (
                 runtime.metrics
@@ -796,7 +870,8 @@ class JobManager:
         return await asyncio.shield(task)
 
     def _start_runtime_recovery(self, job_id: str) -> bool:
-        if job_id not in self._runtime_recoveries:
+        recovery = self._runtime_recoveries.get(job_id)
+        if recovery is None or recovery.exhausted:
             return False
         if job_id in self._runtime_recovery_tasks:
             return False
@@ -820,17 +895,33 @@ class JobManager:
             return
         client = recovery.client
         if client is None:
+            recovery.exhausted = True
+            recovery_error = await self._recover_runtime(
+                job_id,
+                recovery.runtime,
+            )
+            if recovery.runtime.local_gpu_lease:
+                await self._release_local_job(job_id)
+            reason = "Cancellation backend is unavailable."
+            if recovery_error:
+                reason = f"{reason} Assistant runtime reload failed: {recovery_error}"
             self._record_runtime_recovery(
                 job_id,
                 {
                     **recovery.last_result,
                     "confirmed": False,
-                    "recovering": True,
-                    "reason": "Cancellation backend is unavailable.",
+                    "recovering": False,
+                    "exhausted": True,
+                    "reason": reason,
                 },
             )
+            await self._restore_llm_if_idle()
             return
+        deadline = time.monotonic() + max(0.05, float(config.JOB_CANCEL_RECOVERY_TIMEOUT_S))
         while not self._stop.is_set():
+            if time.monotonic() >= deadline:
+                await self._escalate_runtime_recovery(job_id, recovery)
+                return
             recovery.attempts += 1
             self._record_runtime_recovery(
                 job_id,
@@ -842,7 +933,12 @@ class JobManager:
                 },
             )
             delay = 0.05 if recovery.attempts <= 6 else 0.5
-            await asyncio.sleep(delay)
+            remaining = deadline - time.monotonic()
+            await asyncio.sleep(min(delay, max(0.0, remaining)))
+            if self._stop.is_set():
+                return
+            if time.monotonic() >= deadline:
+                continue
             result = await self._cancel_owned_prompt(
                 client,
                 recovery.prompt_id,
@@ -875,6 +971,7 @@ class JobManager:
                         },
                     )
                 self._runtime_recoveries.pop(job_id, None)
+                await self._restore_llm_if_idle()
                 return
             if recovery.attempts == 6:
                 self._record_runtime_recovery(
@@ -891,6 +988,74 @@ class JobManager:
                     },
                 )
 
+    async def _escalate_runtime_recovery(
+        self,
+        job_id: str,
+        recovery: RuntimeRecovery,
+    ) -> None:
+        result = await self._resolve_stuck_prompt(
+            job_id,
+            recovery.client,
+            recovery.prompt_id,
+            recovery.backend,
+            include_targeted=False,
+            timeout_s=float(config.JOB_INTERRUPT_TIMEOUT_S),
+        )
+        recovery.last_result = result
+        if result.get("confirmed"):
+            self._record_runtime_recovery(
+                job_id,
+                {
+                    **result,
+                    "recovering": False,
+                    "attempts": recovery.attempts,
+                },
+            )
+            recovery_error = await self._recover_runtime(
+                job_id,
+                recovery.runtime,
+            )
+            if recovery.runtime.local_gpu_lease:
+                await self._release_local_job(job_id)
+            if recovery_error:
+                self._record_runtime_recovery(
+                    job_id,
+                    {
+                        **result,
+                        "recovering": False,
+                        "attempts": recovery.attempts,
+                        "reason": recovery_error,
+                    },
+                )
+            self._runtime_recoveries.pop(job_id, None)
+            await self._restore_llm_if_idle()
+            return
+        final = {
+            **result,
+            "confirmed": False,
+            "recovering": False,
+            "attempts": recovery.attempts,
+            "exhausted": True,
+        }
+        recovery_error = await self._recover_runtime(job_id, recovery.runtime)
+        if recovery.runtime.local_gpu_lease:
+            await self._release_local_job(job_id)
+        if recovery_error:
+            final["reason"] = (
+                f"{final.get('reason') or 'Cancellation recovery exhausted.'} "
+                f"Assistant runtime reload failed: {recovery_error}"
+            )
+        recovery.exhausted = True
+        self._record_runtime_recovery(job_id, final)
+        event(
+            "job_runtime_recovery_exhausted",
+            job_id=job_id,
+            prompt_id=recovery.prompt_id,
+            action=result.get("action"),
+            reason=final.get("reason"),
+        )
+        await self._restore_llm_if_idle()
+
     def _record_runtime_recovery(
         self,
         job_id: str,
@@ -902,11 +1067,28 @@ class JobManager:
         metrics = dict(current.get("metrics") or {})
         metrics.update(self._cancellation_metrics(result))
         db.update_job(job_id, metrics=metrics)
-        event(
-            "job_runtime_recovery",
-            job_id=job_id,
-            **metrics["prompt_cancellation"],
-        )
+        recovery = self._runtime_recoveries.get(job_id)
+        log_event = True
+        if recovery is not None:
+            attempts = int(result.get("attempts") or recovery.attempts or 0)
+            reason = result.get("reason")
+            if (
+                attempts > 0
+                and attempts not in {1, 6}
+                and attempts % 10 != 0
+                and reason == recovery.last_logged_reason
+                and not result.get("confirmed")
+            ):
+                log_event = False
+            if log_event:
+                recovery.last_logged_attempt = attempts
+                recovery.last_logged_reason = reason
+        if log_event:
+            event(
+                "job_runtime_recovery",
+                job_id=job_id,
+                **metrics["prompt_cancellation"],
+            )
 
     async def _wait_cancel_operation(
         self,
@@ -937,6 +1119,9 @@ class JobManager:
                 "reason": result.get("reason"),
                 "recovering": bool(result.get("recovering")),
                 "attempts": int(result.get("attempts") or 0),
+                "global_interrupted": bool(result.get("global_interrupted")),
+                "comfy_restarted": bool(result.get("comfy_restarted")),
+                "action": result.get("action"),
             }
         }
 
@@ -1043,6 +1228,303 @@ class JobManager:
             "the queue."
         )
         return result
+
+    async def _resolve_stuck_prompt(
+        self,
+        job_id: str,
+        client: Any,
+        prompt_id: str,
+        backend: Any = None,
+        *,
+        include_targeted: bool = True,
+        timeout_s: float | None = None,
+    ) -> dict[str, Any]:
+        prompt_id = str(prompt_id or "").strip()
+        timeout = max(
+            0.05,
+            float(timeout_s if timeout_s is not None else config.JOB_INTERRUPT_TIMEOUT_S),
+        )
+        result: dict[str, Any] = {
+            "confirmed": False,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": False,
+            "global_interrupted": False,
+            "comfy_restarted": False,
+            "action": "none",
+            "reason": None,
+        }
+        if not prompt_id:
+            result.update(
+                confirmed=True,
+                verified=True,
+                action="none",
+                reason="No prompt was submitted.",
+            )
+            return result
+
+        def apply_targeted(targeted: dict[str, Any], *, action: str) -> bool:
+            for key in ("pending_removed", "running_interrupted", "verified"):
+                if key in targeted:
+                    result[key] = bool(targeted[key])
+            if targeted.get("reason"):
+                result["reason"] = targeted["reason"]
+            if targeted.get("confirmed"):
+                result["confirmed"] = True
+                result["action"] = action
+            return bool(targeted.get("confirmed"))
+
+        if include_targeted:
+            targeted = await self._cancel_owned_prompt(
+                client,
+                prompt_id,
+                timeout_s=timeout,
+            )
+            if apply_targeted(targeted, action="targeted_interrupt"):
+                return result
+
+        sets = await self._queue_sets(client, timeout)
+        if sets is None:
+            result["action"] = "queue_unavailable"
+            result["reason"] = (
+                result.get("reason")
+                or "Owned prompt queue state could not be verified during recovery."
+            )
+            return result
+        pending, running = sets
+        if prompt_id not in pending and prompt_id not in running:
+            result.update(
+                confirmed=True,
+                verified=True,
+                action="already_stopped" if not include_targeted else "targeted_interrupt",
+            )
+            result["reason"] = result.get("reason") or "Owned prompt was no longer queued."
+            return result
+        if not include_targeted and prompt_id in pending:
+            targeted = await self._cancel_owned_prompt(
+                client,
+                prompt_id,
+                timeout_s=timeout,
+            )
+            if apply_targeted(targeted, action="pending_removed"):
+                return result
+            sets = await self._queue_sets(client, timeout)
+            if sets is None:
+                result["action"] = "queue_unavailable"
+                result["reason"] = (
+                    result.get("reason") or "Owned prompt queue state could not be verified."
+                )
+                return result
+            pending, running = sets
+            if prompt_id not in pending and prompt_id not in running:
+                result.update(confirmed=True, verified=True, action="already_stopped")
+                result["reason"] = result.get("reason") or "Owned prompt was no longer queued."
+                return result
+
+        if prompt_id in running:
+            other_running = running - {prompt_id}
+            if other_running:
+                result["action"] = "blocked_by_other_prompt"
+                result["reason"] = (
+                    "Owned prompt remained stuck while "
+                    f"{len(other_running)} other prompt(s) were running; "
+                    "Kiyora did not interrupt global execution or restart ComfyUI."
+                )
+                return result
+            try:
+                async with asyncio.timeout(timeout):
+                    await client.interrupt()
+                event(
+                    "job_stall_global_interrupt",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                )
+            except Exception as exc:
+                result["reason"] = f"Global interrupt failed: {exc}"
+            gone, verify_reason = await self._wait_prompt_gone(
+                client,
+                prompt_id,
+                timeout,
+            )
+            if gone:
+                result.update(
+                    confirmed=True,
+                    running_interrupted=True,
+                    verified=True,
+                    global_interrupted=True,
+                    action="global_interrupt",
+                )
+                result["reason"] = "Global interrupt cleared the sole running owned prompt."
+                return result
+            if not result.get("reason"):
+                result["reason"] = verify_reason or (
+                    "Owned prompt remained after global interrupt."
+                )
+
+            owned = False
+            owns = (
+                getattr(self.stack_manager, "owns_service", None)
+                if self.stack_manager is not None
+                else None
+            )
+            if callable(owns) and bool(getattr(backend, "is_local", False)):
+                try:
+                    try:
+                        owned = bool(owns("comfy", url=getattr(backend, "url", None)))
+                    except TypeError:
+                        owned = bool(owns("comfy"))
+                except Exception:
+                    owned = False
+            if not owned:
+                where = getattr(backend, "url", None) or "unknown backend"
+                result["action"] = "external_unresolved"
+                result["reason"] = (
+                    "Owned prompt remained stuck on an external or remote "
+                    f"ComfyUI ({where}); Kiyora did not restart it. Restart "
+                    f"ComfyUI or clear prompt {prompt_id} manually, then retry."
+                )
+                return result
+            if not bool(config.JOB_AUTO_RESTART_ENABLED):
+                result["action"] = "auto_recovery_disabled"
+                result["reason"] = (
+                    "Owned prompt remained stuck and automatic ComfyUI restart is disabled."
+                )
+                return result
+            now = time.monotonic()
+            window_s = max(0.0, float(config.JOB_AUTO_RESTART_WINDOW_S))
+            self._comfy_restart_times = [
+                started
+                for started in self._comfy_restart_times
+                if window_s <= 0 or now - started < window_s
+            ]
+            limit = max(0, int(config.JOB_AUTO_RESTART_LIMIT))
+            if limit and len(self._comfy_restart_times) >= limit:
+                event(
+                    "job_auto_recovery_paused",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                    restarts=len(self._comfy_restart_times),
+                    window_s=window_s,
+                )
+                current_job = db.get_job(job_id) or {}
+                if current_job.get("status") == "running":
+                    self._set_runtime(
+                        job_id,
+                        phase="stalled",
+                        auto_recovery_paused=True,
+                        stalled_prompt_id=prompt_id,
+                    )
+                result["action"] = "auto_recovery_paused"
+                result["reason"] = (
+                    f"Automatic ComfyUI restart paused after "
+                    f"{len(self._comfy_restart_times)} restart(s) within "
+                    f"{window_s:g}s. Restart ComfyUI manually or retry after "
+                    "the window."
+                )
+                return result
+            self._comfy_restart_times.append(now)
+            event(
+                "job_stall_recovery",
+                job_id=job_id,
+                prompt_id=prompt_id,
+                action="restarting_comfyui",
+            )
+            current_job = db.get_job(job_id) or {}
+            if current_job.get("status") == "running":
+                self._set_runtime(
+                    job_id,
+                    phase="restarting_comfyui",
+                    stalled_prompt_id=prompt_id,
+                    stall_recovery="restarting_comfyui",
+                )
+            try:
+                restart = getattr(self.stack_manager, "restart", None)
+                if callable(restart):
+                    await restart("comfy")
+                else:
+                    await self.stack_manager.stop("comfy")
+                    await self.stack_manager.start("comfy")
+                wait_ready = getattr(self.stack_manager, "wait_ready", None)
+                if callable(wait_ready):
+                    try:
+                        await wait_ready(
+                            "comfy",
+                            timeout_s=float(config.JOB_COMFY_RESTART_TIMEOUT_S),
+                        )
+                    except TypeError:
+                        await wait_ready("comfy")
+            except Exception as exc:
+                event(
+                    "job_stall_recovery_failed",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                    action="restart_comfyui",
+                    error=str(exc)[:500],
+                )
+                result["action"] = "restart_failed"
+                result["reason"] = f"Restarting Kiyora-managed ComfyUI failed: {exc}"
+                return result
+            result["comfy_restarted"] = True
+            result["running_interrupted"] = True
+            result["action"] = "restart_comfyui"
+            sets = await self._queue_sets(client, timeout)
+            if sets is not None and prompt_id not in (sets[0] | sets[1]):
+                result["confirmed"] = True
+                result["verified"] = True
+                result["reason"] = (
+                    "Kiyora restarted its managed local ComfyUI and confirmed "
+                    "the stuck prompt was cleared."
+                )
+            else:
+                result["confirmed"] = True
+                result["reason"] = (
+                    "Kiyora restarted its managed local ComfyUI after the owned "
+                    "prompt remained stuck."
+                )
+            return result
+
+        result["action"] = "pending_stuck"
+        result["reason"] = (
+            result.get("reason") or "Owned prompt remained pending after removal attempts."
+        )
+        return result
+
+    @staticmethod
+    async def _queue_sets(
+        client: Any,
+        timeout_s: float,
+    ) -> tuple[set[str], set[str]] | None:
+        state = await JobManager._queue_after_timeout(client, timeout_s)
+        if state is None:
+            return None
+        return (
+            JobManager._queue_prompt_ids(state.get("queue_pending")),
+            JobManager._queue_prompt_ids(state.get("queue_running")),
+        )
+
+    async def _wait_prompt_gone(
+        self,
+        client: Any,
+        prompt_id: str,
+        timeout_s: float,
+    ) -> tuple[bool, str | None]:
+        deadline = time.monotonic() + max(0.05, timeout_s)
+        last_state: tuple[set[str], set[str]] | None = None
+        while time.monotonic() < deadline:
+            await asyncio.sleep(min(0.05, max(0.001, deadline - time.monotonic())))
+            sets = await self._queue_sets(
+                client,
+                max(0.01, deadline - time.monotonic()),
+            )
+            if sets is None:
+                continue
+            last_state = sets
+            pending, running = sets
+            if prompt_id not in pending and prompt_id not in running:
+                return True, None
+        if last_state is None:
+            return False, "Queue state could not be verified."
+        return False, "Owned prompt was still in the queue."
 
     @staticmethod
     async def _queue_after_timeout(
@@ -1155,6 +1637,9 @@ class JobManager:
         if not acquired:
             return
         runtime.local_gpu_lease = True
+        await self._preflight_memory_guard(job_id, profile, runtime)
+        if self._job_cancelled(job_id):
+            return
         self._set_runtime(job_id, phase="unloading_assistant")
         provider = self.assistant_provider
         capabilities = getattr(provider, "capabilities", None)
@@ -1202,6 +1687,145 @@ class JobManager:
                     outcome_data["outcome"],
                     outcome_data["warning"],
                 )
+
+    async def _preflight_memory_guard(
+        self,
+        job_id: str,
+        profile: Profile,
+        runtime: JobRuntimeState,
+    ) -> None:
+        stack_manager = self.stack_manager
+        if stack_manager is None:
+            return
+        threshold = max(0, int(config.JOB_RAM_MIN_AVAILABLE_MB))
+        max_swap = max(0, int(config.JOB_MAX_SWAP_USED_MB))
+        if threshold <= 0 and max_swap <= 0:
+            return
+
+        def pressure(snapshot: dict[str, Any]) -> tuple[bool, Any, Any]:
+            ram = snapshot.get("ram") or {}
+            available = ram.get("available_mb")
+            swap_used = ram.get("swap_used_mb")
+            low_ram = (
+                threshold > 0 and isinstance(available, (int, float)) and available < threshold
+            )
+            high_swap = (
+                max_swap > 0 and isinstance(swap_used, (int, float)) and swap_used >= max_swap
+            )
+            return bool(low_ram or high_swap), available, swap_used
+
+        before = sysmon.snapshot(ttl=0)
+        constrained, available_before, swap_before = pressure(before)
+        if not constrained:
+            return
+        llm_stopped = False
+        llm_state = "unknown"
+        warning: str | None = None
+        try:
+            status = await stack_manager.status("llm")
+            if isinstance(status, dict):
+                llm_state = str(status.get("state") or "unknown")
+        except Exception as exc:
+            llm_state = "error"
+            warning = f"Could not inspect the local LLM before the job: {exc}"
+        if llm_state in {"running", "starting"}:
+            owns = getattr(stack_manager, "owns_service", None)
+            managed = False
+            if callable(owns):
+                try:
+                    managed = bool(owns("llm"))
+                except Exception:
+                    managed = False
+            if not managed:
+                warning = (
+                    "Available RAM is low, and the local LLM is running "
+                    "outside Kiyora so it was not stopped. Stop it "
+                    "manually or free memory before large local jobs."
+                )
+            else:
+                try:
+                    stopped = await stack_manager.stop("llm")
+                    llm_stopped = bool(isinstance(stopped, dict) and stopped.get("managed_stopped"))
+                    if llm_stopped:
+                        self._llm_stopped_by_memory_guard = True
+                        event(
+                            "job_preflight_stopped_llm",
+                            job_id=job_id,
+                            profile=profile.id,
+                            available_mb=available_before,
+                            swap_used_mb=swap_before,
+                        )
+                    else:
+                        warning = (
+                            "Low memory, but Kiyora could not verify that it stopped the local LLM."
+                        )
+                except Exception as exc:
+                    warning = f"Low memory, but stopping the local LLM failed: {exc}"
+
+        after = sysmon.snapshot(ttl=0) if llm_stopped else before
+        still_constrained, available_after, swap_after = pressure(after)
+        if still_constrained:
+            low_message = (
+                f"Available RAM is {available_after} MiB (threshold "
+                f"{threshold} MiB; swap used {swap_after} MiB)."
+            )
+            warning = f"{warning} {low_message}" if warning else low_message
+            event(
+                "job_preflight_low_memory",
+                job_id=job_id,
+                profile=profile.id,
+                available_mb=available_after,
+                swap_used_mb=swap_after,
+                threshold_mb=threshold,
+                max_swap_used_mb=max_swap,
+                llm_stopped=llm_stopped,
+                warning=warning,
+            )
+            log.warning(
+                "job_preflight_low_memory job=%s profile=%s warning=%s",
+                job_id,
+                profile.id,
+                warning,
+            )
+            runtime.metrics["memory_warning"] = warning
+        record: dict[str, Any] = {
+            "available_before_mb": available_before,
+            "swap_used_before_mb": swap_before,
+            "available_after_mb": available_after,
+            "swap_used_after_mb": swap_after,
+            "threshold_mb": threshold,
+            "max_swap_used_mb": max_swap,
+            "llm_state": llm_state,
+            "llm_stopped": llm_stopped,
+        }
+        if warning:
+            record["warning"] = warning
+        runtime.metrics["preflight_memory"] = record
+
+    async def _restore_llm_if_idle(self) -> None:
+        if (
+            not self._llm_stopped_by_memory_guard
+            or self.stack_manager is None
+            or self._stop.is_set()
+        ):
+            return
+        counts = db.active_counts_by_mode().get("local") or {}
+        if int(counts.get("queued") or 0) + int(counts.get("running") or 0) > 0:
+            return
+        self._llm_stopped_by_memory_guard = False
+        try:
+            result = await self.stack_manager.start("llm")
+        except Exception as exc:
+            log.warning("job_preflight_llm_restore_failed error=%s", exc)
+            event(
+                "job_preflight_llm_restore_failed",
+                error=str(exc)[:500],
+            )
+            return
+        event(
+            "job_preflight_llm_restored",
+            state=result.get("state") if isinstance(result, dict) else None,
+        )
 
     async def _acquire_local_job(self, job_id: str) -> bool:
         async with self._runtime_condition:
@@ -1282,24 +1906,122 @@ class JobManager:
         await asyncio.to_thread(postprocess.remove_background, source, destination)
         return [str(destination.relative_to(config.OUTPUT_DIR))]
 
+    def _profile_is_video(self, job_id: str) -> bool:
+        job = db.get_job(job_id) or {}
+        registry = getattr(self, "registry", None)
+        profile = (
+            getattr(registry, "profiles", {}).get(job.get("profile"))
+            if registry is not None
+            else None
+        )
+        return getattr(profile, "kind", None) == "video"
+
+    @staticmethod
+    def _watch_timeout_s(watch: ProgressWatch, *, video: bool) -> float | None:
+        phase = watch.phase
+        if phase == "queued":
+            seconds = config.JOB_QUEUE_TIMEOUT_S
+        elif phase == "loading":
+            seconds = config.JOB_LOAD_TIMEOUT_S
+        elif phase == "sampling":
+            seconds = config.JOB_STALL_VIDEO_TIMEOUT_S if video else config.JOB_STALL_TIMEOUT_S
+        elif phase == "decoding":
+            seconds = config.JOB_DECODE_TIMEOUT_S
+        else:
+            return None
+        value = float(seconds)
+        return value if value > 0 else None
+
+    @staticmethod
+    def _stall_info(
+        watch: ProgressWatch,
+        now: float,
+        timeout_s: float,
+        job: dict[str, Any],
+    ) -> dict[str, Any]:
+        value = (
+            watch.last_progress_value
+            if watch.last_progress_value is not None
+            else job.get("progress_value")
+        )
+        maximum = (
+            watch.last_progress_max
+            if watch.last_progress_max is not None
+            else job.get("progress_max")
+        )
+        return {
+            "phase": watch.phase,
+            "stalled_for_s": round(max(0.0, now - watch.last_progress_at), 3),
+            "timeout_s": round(timeout_s, 3),
+            "last_progress_at": watch.last_progress_iso,
+            "progress_value": int(value) if isinstance(value, int) else None,
+            "progress_max": int(maximum) if isinstance(maximum, int) else None,
+        }
+
+    @staticmethod
+    def _stall_message(
+        stall: dict[str, Any],
+        recovery: dict[str, Any],
+    ) -> str:
+        progress = ""
+        value = stall.get("progress_value")
+        maximum = stall.get("progress_max")
+        if isinstance(value, int) and isinstance(maximum, int) and maximum > 0:
+            progress = f" at step {value}/{maximum}"
+        message = (
+            f"ComfyUI stopped making progress during {stall.get('phase')}"
+            f"{progress} for {stall.get('stalled_for_s', 0):.1f}s "
+            f"(timeout {stall.get('timeout_s', 0):.1f}s)."
+        )
+        if recovery.get("confirmed"):
+            if recovery.get("comfy_restarted"):
+                action = (
+                    "Kiyora restarted its managed local ComfyUI and confirmed "
+                    "the stuck prompt was cleared."
+                )
+            elif recovery.get("global_interrupted"):
+                action = (
+                    "Kiyora interrupted the sole running prompt and confirmed it left the queue."
+                )
+            elif recovery.get("running_interrupted"):
+                action = "Kiyora interrupted the owned prompt and confirmed it left the queue."
+            else:
+                action = "Kiyora confirmed the owned prompt left the queue."
+            return f"{message} {action} Retry the job."
+        reason = recovery.get("reason") or (
+            "Kiyora could not confirm that the stuck prompt stopped."
+        )
+        return f"{message} {reason}"
+
     async def _monitor(
         self, job_id: str, client_id: str, prompt_id: str, backend: Backend
     ) -> tuple[dict, dict[str, float]]:
         timings: dict[str, float] = {}
+        watch = ProgressWatch()
         ws_task = asyncio.create_task(
-            self._ws_monitor(job_id, client_id, prompt_id, backend, timings)
+            self._ws_monitor(
+                job_id,
+                client_id,
+                prompt_id,
+                backend,
+                timings,
+                watch=watch,
+            )
         )
         try:
             while True:
                 current = db.get_job(job_id)
                 if current is None or current["status"] == "cancelled":
                     return {}, timings
-                if rating_policy.job_execution_provenance(
-                    current,
-                    self.registry,
-                    self.backends,
-                    self.loras,
-                ) is None:
+                if (
+                    rating_policy.job_execution_provenance(
+                        current,
+                        self.registry,
+                        self.backends,
+                        self.loras,
+                    )
+                    is None
+                ):
                     raise rating_policy.RatingPolicyError(
                         "Job became unavailable under the active content policy"
                     )
@@ -1314,7 +2036,37 @@ class JobManager:
                             detail=json.dumps(messages, ensure_ascii=False)[:4000],
                         )
                     return entry, timings
-                await asyncio.sleep(1.0)
+                now = time.monotonic()
+                timeout_s = self._watch_timeout_s(
+                    watch,
+                    video=self._profile_is_video(job_id),
+                )
+                if timeout_s is not None and now - watch.last_progress_at >= timeout_s:
+                    latest = db.get_job(job_id)
+                    if latest is None or latest.get("status") == "cancelled":
+                        return {}, timings
+                    stall = self._stall_info(watch, now, timeout_s, latest)
+                    event("job_stalled", job_id=job_id, **stall)
+                    self._set_runtime(
+                        job_id,
+                        phase="stalled",
+                        last_progress_at=stall["last_progress_at"],
+                        stalled_for_s=stall["stalled_for_s"],
+                        stall_phase=stall["phase"],
+                    )
+                    recovery = await self._resolve_stuck_prompt(
+                        job_id,
+                        backend.client(),
+                        prompt_id,
+                        backend,
+                    )
+                    raise ComfyStall(
+                        self._stall_message(stall, recovery),
+                        stall=stall,
+                        recovery=recovery,
+                    )
+                poll_s = 1.0 if timeout_s is None else max(0.01, min(1.0, timeout_s / 4))
+                await asyncio.sleep(poll_s)
         finally:
             ws_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1327,8 +2079,11 @@ class JobManager:
         prompt_id: str,
         backend: Backend,
         timings: dict[str, float] | None = None,
+        *,
+        watch: ProgressWatch | None = None,
     ) -> None:
         timings = timings if timings is not None else {}
+        watch = watch if watch is not None else ProgressWatch()
         scheme = "wss" if backend.url.startswith("https") else "ws"
         host_path = backend.url.split("://", 1)[-1].rstrip("/")
         uri = f"{scheme}://{host_path}/ws?clientId={client_id}"
@@ -1356,9 +2111,25 @@ class JobManager:
                     now = time.monotonic()
                     if msg_type == "execution_start":
                         timings.setdefault("start", now)
+                        watch.mark_event(
+                            now,
+                            phase="sampling" if watch.progress_seen else "loading",
+                        )
                         self._set_runtime(job_id, phase="sampling")
                     elif msg_type == "executing":
                         node = data.get("node") or data.get("display_node")
+                        watch.mark_event(
+                            now,
+                            phase=(
+                                "decoding"
+                                if watch.sampling_done
+                                else (
+                                    "sampling"
+                                    if watch.progress_seen
+                                    else "loading"
+                                )
+                            ),
+                        )
                         self._set_runtime(
                             job_id,
                             phase="sampling",
@@ -1367,6 +2138,7 @@ class JobManager:
                     elif msg_type == "progress":
                         value, maximum = data.get("value"), data.get("max")
                         if isinstance(value, int) and isinstance(maximum, int) and maximum > 0:
+                            watch.mark_progress(now, value, maximum)
                             if "first" not in timings:
                                 timings["first"] = now
                                 timings["first_value"] = value
@@ -1398,6 +2170,7 @@ class JobManager:
                             )
                     elif msg_type == "execution_success":
                         timings["end"] = now
+                        watch.mark_event(now, phase="fetching_outputs")
                         self._set_runtime(job_id, phase="fetching_outputs")
                     elif msg_type in {"execution_error", "execution_interrupted"}:
                         event("comfy_execution_error", job_id=job_id,

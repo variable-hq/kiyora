@@ -128,6 +128,37 @@ often the difference between the next run fitting and hitting an OOM.
   little VRAM free for the Windows desktop. `--lowvram` is a no-op on
   ComfyUI 0.48 because dynamic VRAM is enabled by default.
 
+### Job stall detection and recovery
+
+Before a local job starts, Kiyora checks available RAM and swap. When pressure
+is high and a Kiyora-owned local LLM is resident, Kiyora stops the LLM for the
+job, keeps it stopped while local jobs remain queued, and starts it again when
+the local queue drains. An external or unowned LLM is never stopped; Kiyora
+records a warning with actionable detail instead.
+
+While a job runs, Kiyora watches ComfyUI progress events with phase-aware
+timeouts: loading and video sampling get longer windows, sampling waits are
+bounded, and VAE decode uses its own longer timeout instead of the sampling
+window. When a prompt stops making progress, recovery escalates:
+
+1. Interrupt the owned prompt and verify it left the queue.
+2. If it remains and it is the only running prompt, send a global interrupt.
+   Another running prompt is never interrupted.
+3. If it still remains and Kiyora owns the local ComfyUI process, restart
+   ComfyUI, wait for it to become reachable, and fail the job with a
+   `ComfyStall` error plus the Retry action. External or remote ComfyUI is never
+   restarted; the job fails with the blocking prompt id and manual recovery
+   advice instead.
+4. Automatic ComfyUI restarts are rate-limited. After the limit within the
+   window, auto-recovery pauses and records why.
+
+Cancellation cleanup uses the same escalation path after a bounded deadline and
+with throttled recovery events, so a stuck prompt cannot loop forever or hold
+the local GPU lease indefinitely. The failed job is not retried automatically.
+Tune the thresholds with the `KIYORA_JOB_*` settings in
+[configuration.md](configuration.md); `KIYORA_JOB_AUTO_RESTART_ENABLED=0`
+disables automatic owned-ComfyUI restarts.
+
 ### Windows / WSL
 
 - Services do **not** autostart with WSL. One `kiyora start` per session is enough.

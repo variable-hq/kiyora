@@ -137,8 +137,13 @@ BOOT_ID = os.environ.get("KIYORA_BOOT_ID", "").strip() or uuid.uuid4().hex
 registry = ProfileRegistry()
 lora_registry = LoraRegistry()
 backends = BackendRegistry()
-manager = JobManager(registry, backends, lora_registry)
 stack_manager = stack.StackManager()
+manager = JobManager(
+    registry,
+    backends,
+    lora_registry,
+    stack_manager=stack_manager,
+)
 model_setup = ModelSetupCoordinator(
     runtime_manager=stack_manager.comfy_runtime,
     renderer_starter=lambda: stack_manager.start("comfy"),
