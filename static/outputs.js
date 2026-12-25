@@ -349,7 +349,6 @@
     trash.dataset.action = state.trashed ? "restore" : "trash";
     if (!state.trashed) trash.classList.add("output-action-danger");
     actions.appendChild(trash);
-    card.appendChild(actions);
 
     const cardBody = document.createElement("div");
     cardBody.className = "output-body";
@@ -396,6 +395,7 @@
       cardBody.appendChild(files);
     }
     card.appendChild(cardBody);
+    card.appendChild(actions);
     return card;
   }
 

@@ -146,12 +146,12 @@
 .output-play .ui-icon { width: 20px; height: 20px; }
 
 .output-actions {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+  margin-top: auto;
+  padding: 0 12px 12px;
   opacity: 0.82;
   transition: opacity 0.15s ease;
 }

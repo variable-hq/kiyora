@@ -134,7 +134,8 @@ History pane, **Up** and **Down** arrows browse to the next newer or older resul
 and move focus with the selected row. **See all** opens a browser gallery of
 every output, with thumbnails and a filter box. Clicking a thumbnail reopens that
 job in the Result pane; extra file chips open inline. Each card has download,
-open-folder, reference, organize and delete actions in its top-right corner.
+open-folder, reference, organize and delete icon actions in a footer at the
+bottom of each card, below its details.
 
 **Compare** — hover any result image and click **Compare**, or use the ⇄ button
 on a history row, to fill slots A and B. The modal switches between an overlay

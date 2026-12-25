@@ -95,16 +95,6 @@
           {% endif %}
           <span class="output-kind">{{ card.profile }}</span>
         </a>
-        <div class="output-actions">
-          <a class="output-action" href="{{ card.files[0].download_url }}" download
-             title="Download" aria-label="Download">
-            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-download"></use></svg>
-          </a>
-          <button class="output-action" type="button" data-folder="{{ card.id }}"
-                  title="Open output folder" aria-label="Open output folder">
-            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-folder"></use></svg>
-          </button>
-        </div>
         <div class="output-body">
           <a class="output-title" href="{{ card.job_url }}"
              title="{{ card.prompt or card.title }}">{{ card.title }}</a>
@@ -117,6 +107,16 @@
             {% endfor %}
           </div>
           {% endif %}
+        </div>
+        <div class="output-actions">
+          <a class="output-action" href="{{ card.files[0].download_url }}" download
+             title="Download" aria-label="Download">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-download"></use></svg>
+          </a>
+          <button class="output-action" type="button" data-folder="{{ card.id }}"
+                  title="Open output folder" aria-label="Open output folder">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-folder"></use></svg>
+          </button>
         </div>
       </article>
       {% endfor %}
