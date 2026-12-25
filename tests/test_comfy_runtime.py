@@ -221,7 +221,14 @@ async def test_mps_python_uses_running_kiyora_312_without_path(
         python_executable=None,
     )
     _mps_python_host(monkeypatch)
-    monkeypatch.setattr(manager, "_uv_executable", lambda: None)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(
+        manager,
+        "_uv_python_find",
+        lambda _uv, _version: (_ for _ in ()).throw(
+            AssertionError("a verified earlier candidate must win")
+        ),
+    )
     monkeypatch.setattr(
         manager,
         "_python_interpreter_probe",
@@ -677,7 +684,7 @@ async def test_mps_install_downloads_python_with_uv_before_venv(
     )
 
     def probe():
-        if not installed:
+        if not installed or manager.python_executable != "/managed/uv/python3.12":
             return {"error": "FileNotFoundError"}
         return {
             "version": (3, 12),

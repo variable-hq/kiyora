@@ -1742,15 +1742,21 @@ class ComfyRuntimeManager:
 
         if self._explicit_python_executable is not None:
             candidates = (self._explicit_python_executable,)
+            deferred_uv: tuple[str, str] | None = None
         else:
-            version = ".".join(str(value) for value in self.spec.python_version or ())
-            uv = self._uv_executable()
-            uv_python = self._uv_python_find(uv, version) if uv else None
             candidates = (
                 sys.executable,
                 shutil.which("python3.12"),
                 "/opt/homebrew/bin/python3.12",
-                uv_python,
+            )
+            uv = self._uv_executable()
+            deferred_uv = (
+                (
+                    uv,
+                    ".".join(str(value) for value in self.spec.python_version or ()),
+                )
+                if uv
+                else None
             )
 
         last_probe: dict[str, Any] = {
@@ -1767,6 +1773,17 @@ class ComfyRuntimeManager:
             if self._mps_python_verified(probe):
                 self._resolved_mps_python = (candidate, probe)
                 return probe
+        if deferred_uv is not None:
+            uv, version = deferred_uv
+            candidate = self._uv_python_find(uv, version)
+            if candidate and candidate not in candidates:
+                self.python_executable = candidate
+                probe = dict(self._python_interpreter_probe())
+                probe.setdefault("candidate", candidate)
+                last_probe = probe
+                if self._mps_python_verified(probe):
+                    self._resolved_mps_python = (candidate, probe)
+                    return probe
         return last_probe
 
     async def _ensure_mps_install_python(
@@ -1776,7 +1793,7 @@ class ComfyRuntimeManager:
         *,
         step_prefix: str,
     ) -> None:
-        interpreter = self._resolve_mps_python()
+        interpreter = await asyncio.to_thread(self._resolve_mps_python)
         if self._mps_python_verified(interpreter):
             return
         uv = self._uv_executable()
@@ -1800,7 +1817,7 @@ class ComfyRuntimeManager:
                 "again."
             ) from exc
         self._clear_mps_python_cache()
-        interpreter = self._resolve_mps_python()
+        interpreter = await asyncio.to_thread(self._resolve_mps_python)
         if not self._mps_python_verified(interpreter):
             raise ComfyRuntimeCommandError(
                 "uv reported Python 3.12 installed, but Kiyora could not verify a "
@@ -3308,7 +3325,11 @@ class ComfyRuntimeManager:
         operation: RuntimeOperation | None = None,
     ) -> RuntimeOperation:
         operation = operation or RuntimeOperation("install")
-        preflight = await asyncio.to_thread(self.preflight)
+        preflight = (
+            await asyncio.to_thread(self.preflight)
+            if self.spec.runtime_id == MACOS_MPS_RUNTIME_ID
+            else self.preflight()
+        )
         if not preflight.ok:
             raise ComfyRuntimePreflightError(json.dumps(
                 preflight.as_dict(),
@@ -3440,7 +3461,11 @@ class ComfyRuntimeManager:
             raise ComfyRuntimeOwnershipError(
                 "Refusing to repair a ComfyUI path without a verified managed marker."
             )
-        preflight = await asyncio.to_thread(self.preflight)
+        preflight = (
+            await asyncio.to_thread(self.preflight)
+            if self.spec.runtime_id == MACOS_MPS_RUNTIME_ID
+            else self.preflight()
+        )
         if not preflight.ok:
             raise ComfyRuntimePreflightError(json.dumps(
                 preflight.as_dict(),
