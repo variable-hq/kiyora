@@ -1080,6 +1080,81 @@ async def test_execute_retries_service_start_while_peer_is_starting(
 
 
 @pytest.mark.asyncio
+async def test_execute_does_not_retry_after_service_cleanup_failure(
+    tmp_path,
+    monkeypatch,
+):
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "action": "reuse_managed",
+        "actions": ["reuse_managed"],
+        "reasons": [],
+    }
+    llm = {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+    service, _model_setup, stack_manager = _service(
+        tmp_path,
+        _plan(runtime=runtime, llm=llm),
+    )
+    service.service_start_retry_interval = 0
+    service.service_start_retry_timeout = 1.0
+    stack_manager._status = {
+        "services": {
+            "comfy": {"id": "comfy", "state": "stopped"},
+            "llm": {"id": "llm", "state": "stopped"},
+        },
+        "on": False,
+        "ready": False,
+        "summary": "off",
+    }
+    monkeypatch.setitem(
+        setup_repair.stack.SERVICES,
+        "comfy",
+        dataclasses.replace(
+            setup_repair.stack.SERVICES["comfy"],
+            command=("comfy-start",),
+        ),
+    )
+    monkeypatch.setitem(
+        setup_repair.stack.SERVICES,
+        "llm",
+        dataclasses.replace(
+            setup_repair.stack.SERVICES["llm"],
+            command=("llm-start",),
+        ),
+    )
+
+    async def start(service_id):
+        stack_manager.start_calls.append(service_id)
+        if service_id == "llm":
+            stack_manager._status["services"]["llm"]["state"] = "stopped"
+            raise setup_repair.stack.StackCleanupError(
+                "could not stop the failed LLM startup process group (pid 4242)"
+            )
+        stack_manager._status["services"][service_id]["state"] = "starting"
+        return {"id": service_id, "state": "starting"}
+
+    stack_manager.start = start  # type: ignore[method-assign]
+    plan = await service.plan()
+
+    result = await service.execute(confirmed=True, plan_token=plan["token"])
+
+    assert result["ok"] is False
+    assert stack_manager.start_calls == ["comfy", "llm"]
+    assert result["results"][1]["ok"] is False
+    assert "process group could not be stopped" in result["results"][1]["message"]
+    assert "pid 4242" in result["results"][1]["message"]
+
+
+@pytest.mark.asyncio
 async def test_execute_stops_service_retry_at_deadline_without_relaunch(
     tmp_path,
     monkeypatch,

@@ -26,6 +26,10 @@ class StackError(RuntimeError):
     """A service could not be started or stopped."""
 
 
+class StackCleanupError(StackError):
+    """A failed service launch left a process group that could not be stopped."""
+
+
 @dataclass(frozen=True)
 class Service:
     id: str
@@ -109,6 +113,10 @@ def _pid_path(service: Service) -> Path:
 
 def _identity_path(service: Service) -> Path:
     return STATE_DIR / f"{service.id}.json"
+
+
+def _pending_cleanup_path(service: Service) -> Path:
+    return STATE_DIR / f"{service.id}.cleanup.json"
 
 
 def _read_pid(service: Service) -> int | None:
@@ -504,6 +512,7 @@ class StackManager:
             raise StackError(f"unknown service: {service_id}")
         service = SERVICES[service_id]
         async with self._locks[service_id]:
+            self._assert_no_unstopped_startup(service)
             current = await self.status(service_id)
             if current["state"] in {"running", "starting"}:
                 return current
@@ -601,6 +610,7 @@ class StackManager:
     async def _start_service(self, service_id: str, service: Service) -> dict:
         if not service.command:
             raise StackError(f"{service.label} start command is not configured.")
+        self._assert_no_unstopped_startup(service)
         service.working_dir.mkdir(parents=True, exist_ok=True)
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         log_path = STATE_DIR / service.log_name
@@ -645,12 +655,14 @@ class StackManager:
                 )
         except BaseException as exc:
             cleaned = await self._cleanup_spawned_process(process)
-            self._clear_service_records(service)
             if not cleaned:
-                raise StackError(
+                self._record_pending_cleanup(service, process.pid)
+                raise StackCleanupError(
                     f"could not stop the failed {service.label} startup "
-                    "process group"
+                    f"process group (pid {process.pid})"
                 ) from exc
+            self._clear_pending_cleanup(service)
+            self._clear_service_records(service)
             raise
         return status
 
@@ -664,6 +676,62 @@ class StackManager:
         for path in (_pid_path(service), _identity_path(service)):
             with contextlib.suppress(OSError):
                 path.unlink()
+
+    @staticmethod
+    def _clear_pending_cleanup(service: Service) -> None:
+        with contextlib.suppress(OSError):
+            _pending_cleanup_path(service).unlink()
+
+    @classmethod
+    def _record_pending_cleanup(cls, service: Service, pid: int) -> None:
+        path = _pending_cleanup_path(service)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"pid": int(pid)}) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            raise StackCleanupError(
+                f"could not stop the failed {service.label} startup process "
+                f"group (pid {pid}) and could not record it before a retry: "
+                f"{exc}"
+            ) from exc
+
+    @classmethod
+    def _assert_no_unstopped_startup(cls, service: Service) -> None:
+        path = _pending_cleanup_path(service)
+        if not path.exists():
+            return
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            pid = payload.get("pid") if isinstance(payload, dict) else None
+        except (OSError, json.JSONDecodeError):
+            pid = None
+        if not isinstance(pid, int) or pid <= 0:
+            raise StackCleanupError(
+                f"cannot start {service.label}: the failed startup cleanup "
+                "could not be verified. Confirm the old process group is gone "
+                f"before removing {path}."
+            )
+        if not cls._group_gone(pid):
+            raise StackCleanupError(
+                f"cannot start {service.label}: the process group from a "
+                f"failed startup (pid {pid}) could not be stopped. Stop it "
+                "manually before retrying."
+            )
+        cls._clear_pending_cleanup(service)
+        cls._clear_service_records(service)
+
+    @staticmethod
+    def _group_gone(pid: int) -> bool:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        return False
 
     @staticmethod
     def _signal_spawned_group(pid: int, sig: int) -> None:
@@ -706,13 +774,7 @@ class StackManager:
             and cls._process_poll(process) is None
         ):
             return False
-        try:
-            os.killpg(process.pid, 0)
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False
-        return False
+        return cls._group_gone(process.pid)
 
     async def start_all(self) -> dict:
         keys = active_service_ids()

@@ -781,6 +781,98 @@ def test_start_service_cleans_up_spawned_group_after_identity_failure(
     assert not (tmp_path / "llm.json").exists()
 
 
+def test_start_service_refuses_relaunch_until_failed_cleanup_group_gone(
+    tmp_path,
+    monkeypatch,
+):
+    from app import stack
+
+    service = dataclasses.replace(
+        stack.SERVICES["llm"],
+        command=("/tmp/start-llm.sh",),
+        working_dir=tmp_path,
+    )
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+
+    class FakeProcess:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+    spawns = 0
+
+    def popen(*args, **kwargs):
+        nonlocal spawns
+        spawns += 1
+        return FakeProcess()
+
+    cleanup_ok = False
+    identity_ok = False
+    group_gone = False
+    identity = {
+        "pid": 4242,
+        "argv": ["/bin/bash", "/tmp/start-llm.sh"],
+        "executable": "/usr/bin/bash",
+        "start_id": "start-a",
+        "working_dir": str(tmp_path),
+        "session_id": 4242,
+    }
+
+    async def cleanup(process):
+        assert process.pid == 4242
+        return cleanup_ok
+
+    def process_identity(_pid):
+        return identity if identity_ok else None
+
+    monkeypatch.setattr(stack.subprocess, "Popen", popen)
+    monkeypatch.setattr(stack, "_process_identity", process_identity)
+    monkeypatch.setattr(
+        stack.StackManager,
+        "_cleanup_spawned_process",
+        classmethod(lambda cls, process: cleanup(process)),
+    )
+    monkeypatch.setattr(
+        stack.StackManager,
+        "_group_gone",
+        staticmethod(lambda _pid: group_gone),
+    )
+    manager = stack.StackManager()
+
+    with pytest.raises(stack.StackCleanupError, match="process group"):
+        asyncio.run(manager._start_service("llm", service))
+
+    assert spawns == 1
+    assert (tmp_path / "llm.cleanup.json").is_file()
+
+    with pytest.raises(stack.StackCleanupError, match="could not be stopped"):
+        asyncio.run(manager._start_service("llm", service))
+
+    assert spawns == 1
+    assert (tmp_path / "llm.cleanup.json").is_file()
+
+    async def status(_service_id):
+        return {
+            "id": "llm",
+            "label": "LLM",
+            "state": "starting",
+            "ok": False,
+        }
+
+    monkeypatch.setattr(manager, "status", status)
+    cleanup_ok = True
+    identity_ok = True
+    group_gone = True
+
+    result = asyncio.run(manager._start_service("llm", service))
+
+    assert result["state"] == "starting"
+    assert spawns == 2
+    assert not (tmp_path / "llm.cleanup.json").exists()
+    assert (tmp_path / "llm.pid").read_text().strip() == "4242"
+
+
 def test_start_service_keeps_pid_after_wrapper_exec(tmp_path, monkeypatch):
     from app import stack
 

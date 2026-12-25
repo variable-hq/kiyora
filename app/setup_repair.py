@@ -1032,6 +1032,13 @@ class SetupRepairService:
             status = await self.stack_manager.start(service_id)
         except SetupRepairError:
             raise
+        except stack.StackCleanupError as exc:
+            raise SetupRepairError(
+                "SERVICE_START_CLEANUP_FAILED",
+                f"{label} startup failed and its process group could not "
+                f"be stopped: {exc}",
+                status_code=409,
+            ) from exc
         except Exception as exc:
             detail = (
                 getattr(exc, "message", None)
