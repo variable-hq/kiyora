@@ -470,6 +470,7 @@ async def test_mps_python_missing_without_uv_is_blocked(
     reason = next(
         reason for reason in plan.reasons if reason.code == "python_unavailable"
     )
+    assert reason.detected is None
     assert "Kiyora can run on the current Python" in reason.message
     assert "nothing needs to be replaced" in reason.message.lower()
 

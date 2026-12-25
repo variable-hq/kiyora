@@ -1594,7 +1594,7 @@ class ComfyRuntimeManager:
                             "ComfyUI on macOS needs native arm64 Python 3.12 "
                             "alongside it. Nothing needs to be replaced."
                         ),
-                        interpreter.get("candidate") or None,
+                        None,
                         expected,
                     ))
                 elif interpreter.get("error"):
