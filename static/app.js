@@ -5128,6 +5128,7 @@ function renderJob(job) {
   if (previousId !== job.id) {
     resultResetView();
     clearResultNav(job.id);
+    document.querySelector(".stagecol.result")?.classList.add("is-active");
   }
   if (job.id === state.latestJobId) {
     state.latestJob = job;
@@ -5505,11 +5506,22 @@ function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
       updateResultNav();
       return nav;
     })
-    .catch((error) => {
-      if (token === state.resultNavToken && state.currentJob?.id === jobId) {
-        if (!/404|not found/i.test(String(error?.message || ""))) {
-          console.warn("result navigation failed", error);
+    .catch(async (error) => {
+      if (token !== state.resultNavToken || state.currentJob?.id !== jobId) return null;
+      const missing = error?.status === 404 || /404|not found/i.test(String(error?.message || ""));
+      if (!missing) {
+        console.warn("result navigation failed", error);
+        return null;
+      }
+      try {
+        const nav = await fallbackResultNav(jobId, token);
+        if (nav && token === state.resultNavToken && state.currentJob?.id === jobId) {
+          state.resultNav = nav;
+          updateResultNav();
+          return nav;
         }
+      } catch (fallbackError) {
+        console.warn("result navigation fallback failed", fallbackError);
       }
       return null;
     })
@@ -5520,6 +5532,47 @@ function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
   state.resultNavRequest = request;
   updateResultNav();
   return promise;
+}
+
+async function fallbackResultNav(jobId, token) {
+  const limit = 200;
+  let offset = 0;
+  let total = 0;
+  let seen = 0;
+  let position = 0;
+  let newer = null;
+  let older = null;
+  let found = false;
+  while (true) {
+    const data = await api(
+      scopedPath(`/api/jobs?limit=${limit}&offset=${offset}`, "all"),
+    );
+    if (token !== state.resultNavToken || state.currentJob?.id !== jobId) return null;
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+    const reported = Number(data?.total);
+    if (Number.isFinite(reported) && reported >= 0) total = reported;
+    for (let index = 0; index < jobs.length; index += 1) {
+      const job = jobs[index];
+      seen += 1;
+      if (!found) {
+        if (job.id === jobId) {
+          found = true;
+          position = seen;
+          older = jobs[index + 1] || null;
+        } else {
+          newer = job;
+        }
+      } else if (!older) {
+        older = job;
+      }
+    }
+    if (!jobs.length || jobs.length < limit) break;
+    if (total && seen >= total) break;
+    if (found && older) break;
+    offset += jobs.length;
+  }
+  if (!found) return null;
+  return { jobId, newer, older, position, total: total || seen, loaded: true };
 }
 
 function refreshResultNav() {
@@ -5809,6 +5862,30 @@ function handleResultKeydown(event) {
   const direction = event.key === "ArrowLeft" ? 1 : -1;
   event.preventDefault();
   navigateResult(direction);
+}
+
+function resultViewIsActive(target) {
+  const section = document.querySelector?.(".stagecol.result");
+  if (!section) return false;
+  const create = document.querySelector?.("#view-create");
+  if (create?.classList?.contains("hidden")) return false;
+  if (document.querySelector?.(
+    ".modal:not(.hidden), dialog[open], #cmdk:not(.hidden), #chat-drawer:not(.hidden)",
+  )) return false;
+  if (target?.closest?.("input, select, textarea, [contenteditable='true'], video")) return false;
+  const active = document.activeElement;
+  if (active && active !== document.body && (active === section || section.contains?.(active))) {
+    return true;
+  }
+  return !active || active === document.body || section.classList?.contains?.("is-active");
+}
+
+function handleResultDocumentKeydown(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  if (event.target?.closest?.(".stagecol.result")) return;
+  if (!resultViewIsActive(event.target)) return;
+  handleResultKeydown(event);
 }
 
 function handleHistoryKeydown(event) {
@@ -9173,6 +9250,7 @@ function goHome() {
 function resetResult() {
   state.currentJob = null;
   clearResultNav();
+  document.querySelector(".stagecol.result")?.classList.remove("is-active");
   stopWatching();
   updateUrl({ job: null });
   $("#progress-wrap").classList.add("hidden");
@@ -11287,7 +11365,14 @@ function bind() {
   $("#btn-describe-prompt").addEventListener("click", describeAsPrompt);
   $("#btn-result-prev").addEventListener("click", () => navigateResult(1));
   $("#btn-result-next").addEventListener("click", () => navigateResult(-1));
-  $(".stagecol.result")?.addEventListener("keydown", handleResultKeydown);
+  const resultView = $(".stagecol.result");
+  resultView?.addEventListener("keydown", handleResultKeydown);
+  resultView?.addEventListener("focusin", () => resultView.classList.add("is-active"));
+  document.addEventListener("keydown", handleResultDocumentKeydown);
+  document.addEventListener("pointerdown", (event) => {
+    const section = $(".stagecol.result");
+    if (section) section.classList.toggle("is-active", section.contains(event.target));
+  }, true);
   bindResultView();
   $("#btn-compare-parent").addEventListener("click", compareWithParent);
   $("#btn-compare-reference").addEventListener("click", compareWithReference);

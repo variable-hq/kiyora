@@ -296,8 +296,11 @@ def test_result_navigation_keys_walk_toward_latest_and_past():
     assert 'class="stagecol result" aria-label="Result" tabindex="0"' in html
     assert '$("#btn-result-prev").addEventListener("click", () => navigateResult(1))' in js
     assert '$("#btn-result-next").addEventListener("click", () => navigateResult(-1))' in js
-    assert '$(".stagecol.result")?.addEventListener("keydown", handleResultKeydown)' in js
+    assert 'resultView?.addEventListener("keydown", handleResultKeydown)' in js
+    assert 'document.addEventListener("keydown", handleResultDocumentKeydown)' in js
     assert "function handleResultKeydown(event)" in js
+    assert "function handleResultDocumentKeydown(event)" in js
+    assert "function resultViewIsActive(target)" in js
     assert 'event.key === "ArrowLeft" ? 1 : -1' in js
     start = js.index("async function navigateResult(direction)")
     end = js.index("\nfunction handleResultKeydown", start)

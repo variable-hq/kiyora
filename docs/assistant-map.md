@@ -156,7 +156,7 @@ and [kira.md](guides/kira.md).
   **Ask Kira** actions.
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
-  `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows: left toward latest, right toward past across all results independently of History pagination; Left/Right keys work on the focused Result view) and the icon group
+  `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows: left toward latest, right toward past across all results independently of History pagination; Left/Right keys work while the Result view is active) and the icon group
   `#result-icon-group` with `#btn-download`, `#btn-open-folder`, `#btn-delete`
   and `#btn-retry`, the `#result-zoom` controls (`#btn-result-zoom-out`,
   `#btn-result-zoom-reset`, `#btn-result-zoom-in`) and drag-to-pan on `#monitor`,

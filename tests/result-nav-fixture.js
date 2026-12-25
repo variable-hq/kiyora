@@ -57,6 +57,8 @@ const state = {
 };
 const requests = [];
 let neighborPayload = { newer: null, older: null, position: 0, total: 0 };
+let neighborError = null;
+let jobsPages = {};
 const { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav } = new Function(
   "state",
   "$",
@@ -74,7 +76,15 @@ const { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav } = n
   document,
   async (url) => {
     requests.push(url);
-    return neighborPayload;
+    if (url.includes("/neighbors")) {
+      if (neighborError) throw neighborError;
+      return neighborPayload;
+    }
+    if (url.includes("/api/jobs?")) {
+      const match = /[?&]offset=(\d+)/.exec(url);
+      return jobsPages[Number(match?.[1] || 0)] || { jobs: [], total: 0 };
+    }
+    throw new Error(`unexpected URL ${url}`);
   },
   (path) => path,
   [5, 10, 15, 20],
@@ -229,6 +239,31 @@ async function main() {
   assert(count.textContent === "– / 25", `unknown position showed ${count.textContent}`);
   reply.resolve({ newer: null, older: null, position: 1, total: 1 });
   await pending;
+
+  // An older backend without /neighbors still navigates by scanning the paged
+  // jobs listing for the same full-history position.
+  neighborError = Object.assign(new Error("Not Found"), { status: 404 });
+  state.currentJob = { id: "job02" };
+  state.resultNav = {
+    jobId: "job02",
+    newer: { id: "job03" },
+    older: { id: "job01" },
+    position: 2,
+    total: 3,
+    loaded: true,
+  };
+  jobsPages = {
+    0: {
+      jobs: [{ id: "job03" }, { id: "job02" }, { id: "job01" }],
+      total: 3,
+    },
+  };
+  const fallback = await ensureResultNav("job02", { force: true });
+  assert(fallback?.newer?.id === "job03" && fallback?.older?.id === "job01", "fallback neighbours were wrong");
+  assert(fallback.position === 2 && fallback.total === 3, "fallback position was wrong");
+  assert(requests.some((url) => url.includes("/api/jobs?limit=200&offset=0")), "fallback did not scan jobs");
+  assert(count.textContent === "02 / 3", `fallback count was wrong: ${count.textContent}`);
+  neighborError = null;
 
   state.currentJob = null;
   state.resultNav = { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };

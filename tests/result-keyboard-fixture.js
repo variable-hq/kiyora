@@ -42,20 +42,48 @@ const navs = {
   },
 };
 const opened = [];
+let activeClasses = new Set(["is-active"]);
+let overlayOpen = false;
+const body = { tagName: "BODY" };
+const resultSection = {
+  tagName: "SECTION",
+  classList: {
+    contains: (name) => activeClasses.has(name),
+    add: (name) => activeClasses.add(name),
+    remove: (name) => activeClasses.delete(name),
+  },
+  contains(node) {
+    return node === resultSection;
+  },
+};
+const fakeDocument = {
+  activeElement: resultSection,
+  body,
+  querySelector(selector) {
+    if (selector === ".stagecol.result") return resultSection;
+    if (selector === "#view-create") {
+      return { classList: { contains: () => false } };
+    }
+    if (selector.includes("dialog[open]")) return overlayOpen ? {} : null;
+    return null;
+  },
+};
 const load = new Function(
   "state",
   "openHistoryJob",
   "ensureResultNav",
+  "document",
   `${source.slice(start, end)}
-   return { navigateResult, handleResultKeydown };`,
+   return { navigateResult, handleResultKeydown, handleResultDocumentKeydown };`,
 );
-const { navigateResult, handleResultKeydown } = load(
+const { navigateResult, handleResultKeydown, handleResultDocumentKeydown } = load(
   state,
   (job) => {
     opened.push(job.id);
     state.currentJob = job;
   },
   async (jobId) => navs[jobId] || null,
+  fakeDocument,
 );
 
 async function main() {
@@ -113,6 +141,63 @@ async function main() {
   assert(press("ArrowLeft", { altKey: true }) === false, "modified ArrowRight was handled");
   assert(press("ArrowUp") === false, "unrelated keys were handled");
   assert(opened.length === beforeIgnored, "ignored keys changed the open result");
+
+  function pressDocument(key, {
+    target = { closest: () => null },
+    activeElement = resultSection,
+    sectionActive = true,
+    overlay = false,
+  } = {}) {
+    fakeDocument.activeElement = activeElement;
+    activeClasses = new Set(sectionActive ? ["is-active"] : []);
+    overlayOpen = overlay;
+    let prevented = false;
+    handleResultDocumentKeydown({
+      key,
+      target,
+      defaultPrevented: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      preventDefault() { prevented = true; },
+    });
+    return prevented;
+  }
+
+  state.currentJob = { id: "middle" };
+  assert(pressDocument("ArrowLeft") === true, "document handler ignored the active Result view");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert(opened.at(-1) === "latest", "document ArrowLeft did not move toward latest");
+
+  state.currentJob = { id: "middle" };
+  assert(
+    pressDocument("ArrowRight", { activeElement: body, sectionActive: false }) === true,
+    "document handler ignored a focused-less Result page",
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  assert(opened.at(-1) === "past-page", "document ArrowRight did not move toward past");
+
+  state.currentJob = { id: "middle" };
+  const beforeInactive = opened.length;
+  assert(
+    pressDocument("ArrowLeft", { activeElement: { tagName: "BUTTON" }, sectionActive: false }) === false,
+    "document handler intercepted an inactive Result view",
+  );
+  assert(
+    pressDocument("ArrowLeft", { target: { closest: (selector) => (selector.includes(".stagecol.result") ? {} : null) } }) === false,
+    "document handler duplicated the Result section keydown",
+  );
+  assert(
+    pressDocument("ArrowLeft", { target: { closest: (selector) => (selector.includes("input") ? {} : null) } }) === false,
+    "document handler intercepted a form field",
+  );
+  assert(
+    pressDocument("ArrowLeft", { overlay: true }) === false,
+    "document handler navigated behind an open dialog",
+  );
+  assert(opened.length === beforeInactive, "inactive Result view keys changed the open result");
 
   console.log("Result keyboard navigation fixture: PASS");
 }
