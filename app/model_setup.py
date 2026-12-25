@@ -5,7 +5,7 @@ import copy
 import hashlib
 import json
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -1158,6 +1158,25 @@ class ModelSetupCoordinator:
             for reason in runtime_payload.get("reasons") or []
             if isinstance(reason, dict)
         ]
+        runtime_payload["reasons"] = self._python_reasons_for_engine(
+            runtime_payload["reasons"],
+            selected_engine=chosen_engine,
+            engine_plan=engine_plan,
+        )
+        if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            preflight = runtime_payload.get("preflight")
+            if isinstance(preflight, dict) and isinstance(
+                preflight.get("reasons"),
+                list,
+            ):
+                runtime_payload["preflight"] = {
+                    **preflight,
+                    "reasons": self._python_reasons_for_engine(
+                        preflight["reasons"],
+                        selected_engine=chosen_engine,
+                        engine_plan=engine_plan,
+                    ),
+                }
         if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
             # ComfyUI runtime checks stay in the payload but do not apply here.
             setup_blocked = not any(
@@ -1215,6 +1234,68 @@ class ModelSetupCoordinator:
             ]
             body["llm"] = llm
         return body
+
+    @staticmethod
+    def _python_reasons_for_engine(
+        reasons: list[dict[str, Any]],
+        *,
+        selected_engine: str | None,
+        engine_plan: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        python_codes = {
+            "python_unavailable",
+            "mps_python_unverified",
+            "mps_python_version_unsupported",
+            "mps_python_architecture_unsupported",
+            "mps_python_uv_download_planned",
+        }
+        if selected_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            return [
+                reason
+                for reason in reasons
+                if reason.get("code") not in python_codes
+            ]
+        if selected_engine != engine_setup.COMFYUI:
+            return reasons
+
+        evaluation = (engine_plan.get("engines") or {}).get(
+            engine_setup.STABLE_DIFFUSION_CPP
+        )
+        if not isinstance(evaluation, Mapping):
+            return reasons
+        starter_fit = evaluation.get("starter_fit")
+        if not isinstance(starter_fit, Mapping):
+            return reasons
+        viable_verdicts = {"recommended", "runs_slower"}
+        if (
+            evaluation.get("verdict") not in viable_verdicts
+            or starter_fit.get("verdict") not in viable_verdicts
+            or not evaluation.get("starter_variant_id")
+        ):
+            return reasons
+
+        missing_python_codes = python_codes - {
+            "mps_python_architecture_unsupported"
+        }
+        suggestion = (
+            "Or choose stable-diffusion.cpp, which does not need Python 3.12 "
+            "(`kiyora setup --engine stable_diffusion_cpp`; "
+            "Settings → Models → Local engine)."
+        )
+        decorated: list[dict[str, Any]] = []
+        suggestion_added = False
+        for reason in reasons:
+            item = dict(reason)
+            if (
+                not suggestion_added
+                and item.get("code") in missing_python_codes
+            ):
+                item["message"] = (
+                    f"{str(item.get('message') or '').rstrip()} {suggestion}"
+                ).strip()
+                suggestion_added = True
+            decorated.append(item)
+        return decorated
 
     @staticmethod
     def _llm_payload(inputs: SetupInputs) -> dict[str, Any] | None:
@@ -2870,6 +2951,7 @@ class ModelSetupCoordinator:
             "active_engine": plan.get("active_engine"),
             "suggested_engine": plan.get("suggested_engine"),
             "default_engine": plan.get("default_engine"),
+            "selected_engine": plan.get("selected_engine"),
             "compatible_engines": plan.get("compatible_engines") or [],
             "no_default_warning": plan.get("no_default_warning"),
             "engines": plan.get("engines") or {},

@@ -102,7 +102,8 @@ health checks fail outside the restart flow).
 - **Managed ComfyUI on macOS:** Kiyora can run on Python 3.12 or newer. Its
   managed ComfyUI keeps a separate Python 3.12 environment because the pinned
   native MPS wheels require it; setup finds an installed 3.12 or downloads it
-  with `uv` without changing the system or Kiyora Python.
+  with `uv` without changing the system or Kiyora Python. A qualifying
+  stable-diffusion.cpp starter is an alternative that does not need Python 3.12.
 - **Windows/WSL:** portable `kiyora` does not assume a model disk or personal
   attach script. Configure service commands explicitly or start external
   services separately; managed setup remains a later checkpoint.

@@ -475,6 +475,16 @@ class SetupRepairService:
                 ),
                 None,
             )
+            if planned_python_download is not None:
+                issues.append(self._issue(
+                    str(planned_python_download.get("code")),
+                    str(
+                        planned_python_download.get("message")
+                        or "Setup will download Python 3.12 for managed ComfyUI."
+                    ),
+                    severity="warn",
+                    source="runtime",
+                ))
         for reason in setup_guidance.llm_blockers(setup_plan):
             issues.append(self._issue(
                 str(reason.get("code") or "llm_blocked"),

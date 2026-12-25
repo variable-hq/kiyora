@@ -2684,6 +2684,200 @@ def test_chosen_sdcpp_gets_its_starter_on_a_mac_where_comfyui_is_suggested(
     assert "ComfyUI: managed install" not in printed
 
 
+def test_python_alternative_is_shown_once_only_when_sdcpp_fits():
+    from app.model_setup import ModelSetupCoordinator
+
+    reasons = [
+        {
+            "code": "python_unavailable",
+            "blocking": True,
+            "message": "Python 3.12 is missing for managed ComfyUI.",
+        },
+        {
+            "code": "mps_python_unverified",
+            "blocking": True,
+            "message": "The selected interpreter could not be verified.",
+        },
+    ]
+    fitting = {
+        "engines": {
+            engine_setup.STABLE_DIFFUSION_CPP: {
+                "verdict": "runs_slower",
+                "starter_variant_id": "starter-image-sdxl-4step-sdcpp",
+                "starter_fit": {"verdict": "recommended"},
+            }
+        }
+    }
+
+    shown = ModelSetupCoordinator._python_reasons_for_engine(
+        reasons,
+        selected_engine=engine_setup.COMFYUI,
+        engine_plan=fitting,
+    )
+    messages = " ".join(reason["message"] for reason in shown)
+    assert messages.count("Or choose stable-diffusion.cpp") == 1
+    assert "--engine stable_diffusion_cpp" in messages
+    assert "Settings → Models → Local engine" in messages
+
+    for verdict in ("unsupported", "exceeds_specs", "unknown"):
+        not_fitting = {
+            "engines": {
+                engine_setup.STABLE_DIFFUSION_CPP: {
+                    "verdict": verdict,
+                    "starter_variant_id": "starter-image-sdxl-4step-sdcpp",
+                    "starter_fit": {"verdict": "recommended"},
+                }
+            }
+        }
+        hidden = ModelSetupCoordinator._python_reasons_for_engine(
+            reasons,
+            selected_engine=engine_setup.COMFYUI,
+            engine_plan=not_fitting,
+        )
+        assert "Or choose stable-diffusion.cpp" not in " ".join(
+            reason["message"] for reason in hidden
+        )
+
+    starter_unfit = {
+        "engines": {
+            engine_setup.STABLE_DIFFUSION_CPP: {
+                "verdict": "recommended",
+                "starter_variant_id": "starter-image-sdxl-4step-sdcpp",
+                "starter_fit": {"verdict": "unsupported"},
+            }
+        }
+    }
+    assert "Or choose stable-diffusion.cpp" not in " ".join(
+        reason["message"]
+        for reason in ModelSetupCoordinator._python_reasons_for_engine(
+            reasons,
+            selected_engine=engine_setup.COMFYUI,
+            engine_plan=starter_unfit,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_python_uv_alternative_reaches_catalog_cli_and_repair(
+    temp_db_for_api,
+    tmp_path,
+    capsys,
+):
+    from test_setup_repair import FakeStackManager
+    from test_t030b_mac_setup import FakeMacRuntime, _Payload
+
+    from app import cli
+    from app.model_setup import ModelSetupCoordinator
+    from app.setup_repair import SetupRepairService
+
+    manager = FakeMacRuntime(
+        tmp_path,
+        action="install_managed",
+        installed=False,
+        running=False,
+    )
+    base_plan = manager.plan
+
+    async def missing_python_plan(**kwargs):
+        payload = (await base_plan(**kwargs)).as_dict()
+        payload["reasons"] = [{
+            "code": "mps_python_uv_download_planned",
+            "blocking": False,
+            "message": "Setup will download Python 3.12 with uv for ComfyUI only.",
+        }]
+        payload["preflight"]["reasons"] = payload["reasons"]
+        return _Payload(payload)
+
+    manager.plan = missing_python_plan
+    coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=manager,
+        hardware_probe=lambda **_: _mac_facts("26.1", 64 * 1024),
+    )
+
+    catalog = await coordinator.catalog_public()
+    preview = await coordinator.preview()
+    for plan in (catalog, preview):
+        messages = [
+            reason["message"]
+            for reason in plan["runtime"]["reasons"]
+            if reason["code"] == "mps_python_uv_download_planned"
+        ]
+        assert len(messages) == 1
+        assert "Or choose stable-diffusion.cpp" in messages[0]
+
+    cli._print_setup_plan(preview)
+    assert "--engine stable_diffusion_cpp" in capsys.readouterr().out
+
+    repair = await SetupRepairService(
+        model_setup=coordinator,
+        stack_manager=FakeStackManager(),
+    ).plan()
+    issue = next(
+        item
+        for item in repair["issues"]
+        if item["code"] == "mps_python_uv_download_planned"
+    )
+    assert "Or choose stable-diffusion.cpp" in issue["message"]
+
+
+@pytest.mark.asyncio
+async def test_selected_sdcpp_hides_python_notice_and_uv_action(
+    temp_db_for_api,
+    tmp_path,
+):
+    from test_setup_repair import FakeStackManager
+    from test_t030b_mac_setup import FakeMacRuntime, _Payload
+
+    from app.model_setup import ModelSetupCoordinator
+    from app.setup_repair import SetupRepairService
+
+    manager = FakeMacRuntime(
+        tmp_path,
+        action="install_managed",
+        installed=False,
+        running=False,
+    )
+    base_plan = manager.plan
+
+    async def missing_python_plan(**kwargs):
+        payload = (await base_plan(**kwargs)).as_dict()
+        payload["reasons"] = [{
+            "code": "mps_python_uv_download_planned",
+            "blocking": False,
+            "message": "Setup will download Python 3.12 with uv for ComfyUI only.",
+        }]
+        payload["preflight"]["reasons"] = payload["reasons"]
+        return _Payload(payload)
+
+    manager.plan = missing_python_plan
+    engine_setup.set_engine_selection(engine_setup.STABLE_DIFFUSION_CPP)
+    coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=manager,
+        hardware_probe=lambda **_: _mac_facts("26.1", 64 * 1024),
+    )
+
+    catalog = await coordinator.catalog_public()
+    preview = await coordinator.preview()
+    assert all(
+        reason["code"] != "mps_python_uv_download_planned"
+        for plan in (catalog, preview)
+        for reason in plan["runtime"]["reasons"]
+    )
+
+    repair = await SetupRepairService(
+        model_setup=coordinator,
+        stack_manager=FakeStackManager(),
+    ).plan()
+    assert not any("Python 3.12" in issue["message"] for issue in repair["issues"])
+    assert not any(
+        "Python 3.12" in step
+        for action in repair["actions"]
+        for step in action["steps"]
+    )
+
+
 SDCPP_STARTER = ("starter-image-sdxl", "starter-image-sdxl-4step-sdcpp")
 
 

@@ -535,7 +535,8 @@ function renderModelSetup() {
   const runtime = preview?.runtime || catalog.runtime || {};
   const engine = preview?.selected_engine
     || catalog.selected_engine
-    || catalog.active_engine;
+    || catalog.active_engine
+    || catalog.suggested_engine;
   $("#model-runtime").textContent = modelRuntimeStatus(runtime, engine);
   $("#model-llm").textContent = modelLlmStatus(preview?.llm || catalog.llm);
   const blockerBox = $("#model-runtime-reasons");
