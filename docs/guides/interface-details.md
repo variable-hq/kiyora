@@ -5,7 +5,9 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 
 **Header**
 
-- **Command bar (⌘K / Ctrl+K)** — search, run a command or ask Kira.
+- **Command bar (⌘K / Ctrl+K)** — search, run a command or ask Kira. It shrinks
+  between the brand and the right-hand controls as the window narrows, so it never
+  overlaps the Create / Studio switch.
 - **Create / Studio** — switches between the prompt workspace and the project
   workspace.
 - **Status pill** — Ready, Starting, Partial, Offline or Error for the active local

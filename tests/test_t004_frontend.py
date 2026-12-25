@@ -121,6 +121,20 @@ def test_engine_cards_use_the_radio_without_duplicate_select_buttons():
     assert 'info.active ? "Active" :' not in render
 
 
+def test_header_command_bar_resizes_without_overlapping_right_controls():
+    css = (ROOT / "static/app.css").read_text()
+    topbar = css[css.index("\n.topbar {") :]
+    topbar = topbar[: topbar.index("}")]
+    assert (
+        "grid-template-columns: minmax(0, 1fr) minmax(180px, 440px) minmax(max-content, 1fr);"
+        in topbar
+    )
+    cmd = css[css.index("\n.cmd {") :]
+    cmd = cmd[: cmd.index("}")]
+    assert "width: 100%;" in cmd
+    assert "min-width: 0;" in cmd
+
+
 def test_status_bar_spans_create_below_the_panes():
     html = (ROOT / "templates/index.html").read_text()
     css = (ROOT / "static/app.css").read_text()

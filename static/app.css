@@ -617,7 +617,7 @@ button.chip:hover { filter: brightness(1.15); }
   top: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: 1fr minmax(180px, 440px) 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 440px) minmax(max-content, 1fr);
   align-items: center;
   gap: 12px;
   height: 44px;
