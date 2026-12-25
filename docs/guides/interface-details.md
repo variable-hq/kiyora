@@ -50,7 +50,9 @@ The full behaviour of the Create view, result viewer, history, compare and metri
   (prompt included); apply, save, import or manage from the item's icon menu
   without leaving Create. Recipe rows show `ref: N` when references are saved;
   the prompt appears as an editable field in the recipe form and view, not in
-  the recipe row label.
+  the recipe row label. Applying a recipe restores usable references in saved
+  order and marks missing or unavailable slots **Needs replacement** with their
+  Ref name.
 - **Generate** — queues the job. `Ctrl/Cmd+Enter` works too. A reference staged
   while a text-only profile is selected stays visible in the Reference card with
   its remove button so it can be dropped or used after picking a compatible

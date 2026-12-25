@@ -28,7 +28,7 @@ set, send it as `X-API-Token`.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/jobs` | create a job |
-| GET | `/api/jobs` | list (`limit`, `offset`, `status`) |
+| GET | `/api/jobs` | list full history (`limit`, `offset`, `status`; returns accurate `total` and `complete: true`) |
 | GET | `/api/jobs/{id}` | one job |
 | GET | `/api/jobs/{id}/neighbors` | adjacent full-history results (`newer`, `older`, 1-based `position`, `total`; `?mode=all`), policy-filtered off the request loop |
 | GET | `/api/jobs/{id}/events` | SSE live progress |
@@ -44,7 +44,7 @@ set, send it as `X-API-Token`.
 | POST | `/api/jobs/{id}/use-as-input` | feed output back in |
 | POST | `/api/uploads` | upload media |
 | GET | `/api/uploads` | recent uploads |
-| GET | `/api/uploads/{upload_id}` | one policy-visible upload record, used to restore recipe pointers |
+| GET | `/api/uploads/{upload_id}` | one policy-visible upload record whose file still exists, used to restore recipe pointers (`404` when the file is missing) |
 | GET | `/media/outputs/{job}/{file}` | output file |
 | GET | `/media/inputs/{upload_id}` | input file |
 | GET | `/media/thumbnails/{job}.jpg` | thumbnail |

@@ -4569,6 +4569,32 @@ async def workflow_import(data: WorkflowImportRequest):
     }
 
 
+def _list_jobs_sync(
+    limit: int,
+    offset: int,
+    status: str | None,
+    scope: str | None,
+) -> dict[str, Any]:
+    policy = rating_policy.current()
+    allowed = [
+        entry
+        for entry in db.list_job_policy_rows(mode=scope, status=status)
+        if _job_allowed(entry, policy=policy)
+    ]
+    jobs = []
+    for entry in allowed[offset:offset + limit]:
+        job = db.get_job(entry["id"])
+        if job is not None:
+            jobs.append(_job_snapshot(job))
+    return {
+        "jobs": jobs,
+        "total": len(allowed),
+        "limit": limit,
+        "offset": offset,
+        "complete": True,
+    }
+
+
 @app.get("/api/jobs")
 async def list_jobs(
     limit: int = 40,
@@ -4579,20 +4605,7 @@ async def list_jobs(
     limit = min(max(limit, 1), 200)
     offset = max(offset, 0)
     scope = _mode_scope(mode)
-    all_jobs = db.list_jobs(
-        limit=min(limit + offset + 200, 1000),
-        offset=0,
-        status=status,
-        mode=scope,
-    )
-    allowed = [job for job in all_jobs if _job_allowed(job)]
-    jobs = allowed[offset:offset + limit]
-    return {
-        "jobs": [_job_snapshot(j) for j in jobs],
-        "total": len(allowed),
-        "limit": limit,
-        "offset": offset,
-    }
+    return await asyncio.to_thread(_list_jobs_sync, limit, offset, status, scope)
 
 
 @app.get("/api/gallery")
@@ -5347,7 +5360,10 @@ async def uploads(limit: int = 30):
 
 @app.get("/api/uploads/{upload_id}")
 async def upload_detail(upload_id: str):
-    return _require_upload(upload_id)
+    record = _require_upload(upload_id)
+    if not Path(record["path"]).is_file():
+        raise HTTPException(404, "Upload not found")
+    return record
 
 
 @app.get("/api/queue")

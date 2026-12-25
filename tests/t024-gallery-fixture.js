@@ -595,6 +595,9 @@ function handoffRun({
     "renderProfileFields",
     "renderPreview",
     "GALLERY_HANDOFF_KEY",
+    "attachedUploads",
+    "invalidateRecipeApply",
+    "placeReferenceUpload",
     `${handoffFunctions}
      return { profileAcceptsReference, consumeGalleryReference };`,
   );
@@ -615,6 +618,17 @@ function handoffRun({
     () => { renderedFields += 1; },
     () => { renderedPreview += 1; },
     "kiyora_gallery_reference",
+    () => state.uploads.filter((upload) => upload && !upload.missing_ref && upload.id),
+    () => {},
+    (upload) => {
+      const slot = state.uploads.findIndex((item) => item?.missing_ref);
+      if (slot >= 0) {
+        state.uploads[slot] = upload;
+        return slot + 1;
+      }
+      state.uploads.push(upload);
+      return state.uploads.length;
+    },
   );
   helpers.consumeGalleryReference();
   return {

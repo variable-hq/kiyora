@@ -18,8 +18,14 @@ const renderProfileWarnings = new Function(
   "state",
   "$",
   "renderEngineProfileNote",
+  "attachedUploads",
   `${source.slice(warnStart, warnEnd)}; return renderProfileWarnings;`,
-)(state, (selector) => (selector === "#profile-warnings" ? warningsEl : null), () => {});
+)(
+  state,
+  (selector) => (selector === "#profile-warnings" ? warningsEl : null),
+  () => {},
+  () => state.uploads.filter((upload) => upload && !upload.missing_ref && upload.id),
+);
 renderProfileWarnings({
   available: true,
   max_inputs: 0,
@@ -98,8 +104,14 @@ const renderReferenceWarnings = new Function(
   "state",
   "$",
   "renderEngineProfileNote",
+  "attachedUploads",
   `${source.slice(warnStart, warnEnd)}; return renderProfileWarnings;`,
-)(referenceState, (selector) => referenceNodes[selector] || null, () => {});
+)(
+  referenceState,
+  (selector) => referenceNodes[selector] || null,
+  () => {},
+  () => referenceState.uploads.filter((upload) => upload && !upload.missing_ref && upload.id),
+);
 const { renderPreview } = new Function(
   "state",
   "$",
@@ -110,6 +122,8 @@ const { renderPreview } = new Function(
   "uploadUrl",
   "uiIcon",
   "updateComposerHint",
+  "attachedUploads",
+  "invalidateRecipeApply",
   `${source.slice(previewStart, previewEnd)}
    return { renderPreview };`,
 )(
@@ -121,6 +135,8 @@ const { renderPreview } = new Function(
   renderReferenceWarnings,
   (upload) => "/media/inputs/" + upload.id,
   () => new FakeElement("svg"),
+  () => {},
+  () => referenceState.uploads.filter((upload) => upload && !upload.missing_ref && upload.id),
   () => {},
 );
 

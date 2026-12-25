@@ -63,7 +63,7 @@ def test_gallery_reference_uses_reviewed_registration_and_prefill_only():
     assert "preferredEditProfile" not in app
     assert "galleryReferenceProfile" not in app
     assert "maybeAutoProfile" not in app
-    assert "state.uploads = [...base, upload].slice(0, max)" in app
+    assert "placeReferenceUpload(upload)" in app
     consume = app[app.index("function consumeGalleryReference"):app.index(
         "/* ---------- jobs ---------- */"
     )]

@@ -59,6 +59,7 @@ const requests = [];
 let neighborPayload = { newer: null, older: null, position: 0, total: 0 };
 let neighborError = null;
 let jobsPages = {};
+let jobsPage = null;
 const { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav } = new Function(
   "state",
   "$",
@@ -82,7 +83,9 @@ const { clearResultNav, updateResultNav, ensureResultNav, refreshResultNav } = n
     }
     if (url.includes("/api/jobs?")) {
       const match = /[?&]offset=(\d+)/.exec(url);
-      return jobsPages[Number(match?.[1] || 0)] || { jobs: [], total: 0 };
+      const pageOffset = Number(match?.[1] || 0);
+      if (typeof jobsPage === "function") return jobsPage(pageOffset);
+      return jobsPages[pageOffset] || { jobs: [], total: 0 };
     }
     throw new Error(`unexpected URL ${url}`);
   },
@@ -263,6 +266,54 @@ async function main() {
   assert(fallback.position === 2 && fallback.total === 3, "fallback position was wrong");
   assert(requests.some((url) => url.includes("/api/jobs?limit=200&offset=0")), "fallback did not scan jobs");
   assert(count.textContent === "02 / 3", `fallback count was wrong: ${count.textContent}`);
+
+  // A complete listing reports the real total and pages beyond the old 1,000
+  // row cap; the latest result keeps that total without scanning every page.
+  const allJobs = Array.from({ length: 1002 }, (_, index) => ({
+    id: `capjob${String(1001 - index).padStart(4, "0")}`,
+  }));
+  jobsPage = (pageOffset, pageLimit = 200) => ({
+    jobs: allJobs.slice(pageOffset, pageOffset + pageLimit),
+    total: allJobs.length,
+    complete: true,
+  });
+  state.currentJob = { id: allJobs[0].id };
+  clearResultNav(allJobs[0].id);
+  updateResultNav();
+  const latestCap = await ensureResultNav(allJobs[0].id, { force: true });
+  assert(latestCap.position === 1 && latestCap.total === 1002, "complete listing returned a truncated total");
+  assert(latestCap.older?.id === allJobs[1].id, "latest result lost its older neighbour");
+  assert(count.textContent === "01 / 1002", `complete count was wrong: ${count.textContent}`);
+
+  const capTarget = allJobs[1000];
+  state.currentJob = { id: capTarget.id };
+  clearResultNav(capTarget.id);
+  updateResultNav();
+  const acrossCap = await ensureResultNav(capTarget.id, { force: true });
+  assert(acrossCap.position === 1001 && acrossCap.total === 1002, "result past the cap had the wrong position");
+  assert(acrossCap.newer?.id === allJobs[999].id, "newer neighbour across the cap was wrong");
+  assert(acrossCap.older?.id === allJobs[1001].id, "older neighbour across the cap was wrong");
+  assert(requests.some((url) => url.includes("offset=1000")), "fallback did not page past the cap");
+  assert(count.textContent === "1001 / 1002", `cross-cap count was wrong: ${count.textContent}`);
+
+  // An older backend that caps its listing cannot prove history is complete;
+  // report the known boundary explicitly instead of a false final count.
+  jobsPage = (pageOffset, pageLimit = 200) => {
+    const fetched = allJobs.slice(0, Math.min(pageOffset + pageLimit + 200, 1000));
+    return {
+      jobs: fetched.slice(pageOffset, pageOffset + pageLimit),
+      total: fetched.length,
+    };
+  };
+  state.currentJob = { id: allJobs[0].id };
+  clearResultNav(allJobs[0].id);
+  updateResultNav();
+  const capped = await ensureResultNav(allJobs[0].id, { force: true });
+  assert(capped.limited === true, "capped listing was reported as complete");
+  assert(capped.total === 1000, `capped listing total was wrong: ${capped.total}`);
+  assert(count.textContent === "01 / 1000+", `capped count was wrong: ${count.textContent}`);
+  assert(jobsPage !== null, "legacy listing fixture missing");
+  jobsPage = null;
   neighborError = null;
 
   state.currentJob = null;

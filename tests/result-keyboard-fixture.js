@@ -74,9 +74,14 @@ const load = new Function(
   "ensureResultNav",
   "document",
   `${source.slice(start, end)}
-   return { navigateResult, handleResultKeydown, handleResultDocumentKeydown };`,
+   return { navigateResult, handleResultKeydown, handleResultSectionKeydown, handleResultDocumentKeydown };`,
 );
-const { navigateResult, handleResultKeydown, handleResultDocumentKeydown } = load(
+const {
+  navigateResult,
+  handleResultKeydown,
+  handleResultSectionKeydown,
+  handleResultDocumentKeydown,
+} = load(
   state,
   (job) => {
     opened.push(job.id);
@@ -198,6 +203,46 @@ async function main() {
     "document handler navigated behind an open dialog",
   );
   assert(opened.length === beforeInactive, "inactive Result view keys changed the open result");
+
+  function pressSection(key, {
+    target = { closest: () => null },
+    activeElement = resultSection,
+    sectionActive = true,
+    overlay = false,
+  } = {}) {
+    fakeDocument.activeElement = activeElement;
+    activeClasses = new Set(sectionActive ? ["is-active"] : []);
+    overlayOpen = overlay;
+    let prevented = false;
+    handleResultSectionKeydown({
+      key,
+      target,
+      defaultPrevented: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      preventDefault() { prevented = true; },
+    });
+    return prevented;
+  }
+
+  state.currentJob = { id: "middle" };
+  assert(pressSection("ArrowLeft") === true, "section handler ignored the active Result view");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert(opened.at(-1) === "latest", "section ArrowLeft did not move toward latest");
+
+  state.currentJob = { id: "middle" };
+  const beforeOverlay = opened.length;
+  assert(
+    pressSection("ArrowLeft", { overlay: true }) === false,
+    "section handler navigated behind an open dialog",
+  );
+  assert(
+    pressSection("ArrowRight", { overlay: true, activeElement: body, sectionActive: true }) === false,
+    "section handler navigated behind a dialog with body focus",
+  );
+  assert(opened.length === beforeOverlay, "section keys changed the result behind a dialog");
 
   console.log("Result keyboard navigation fixture: PASS");
 }

@@ -89,6 +89,7 @@ const state = {
   createTab: "history",
   uploads: [],
   expectedRefs: [],
+  recipeApplyToken: 0,
   currentJob: null,
   historyJobs: [],
   historyPage: 0,
@@ -3543,6 +3544,7 @@ function updateProfileMode(profile, { persist = true } = {}) {
 }
 
 function selectProfileForMode(mode) {
+  invalidateRecipeApply();
   const candidates = (state.profiles || []).filter(
     (profile) => profile.available && profileScope(profile) === mode && !isT2VProfile(profile),
   );
@@ -4042,13 +4044,13 @@ function renderProfileWarnings(profile) {
       "Experimental on stable-diffusion.cpp: not yet live-qualified on the pinned build.",
     );
   }
-  if (profile.requires_input && !state.uploads.length) {
+  if (profile.requires_input && !attachedUploads().length) {
     warnings.push(
       Number(profile.max_inputs) > 1
         ? `This profile needs 1–${profile.max_inputs} image references.`
         : "This profile needs an image input.",
     );
-  } else if (!profile.requires_input && state.uploads.length) {
+  } else if (!profile.requires_input && attachedUploads().length) {
     warnings.push(
       "The attached reference stays staged but is not sent with this profile. " +
       "Choose a profile that accepts a reference, or remove it.",
@@ -4070,6 +4072,7 @@ function renderProfileFields() {
   container.innerHTML = "";
   state.fields = [];
   state.expectedRefs = [];
+  state.uploads = state.uploads.filter((upload) => !upload?.missing_ref);
   const weightWraps = [];
   if (!profile) {
     $("#profile-hint").replaceChildren();
@@ -4342,22 +4345,26 @@ function updateComposerHint() {
     return;
   }
   const expected = state.expectedRefs.length;
+  const attached = attachedUploads();
   let text;
   if (expected) {
-    if (state.uploads.length < expected) {
-      text = `${state.uploads.length} of ${expected} recipe references attached — attach them in order, Ref 1 first.`;
+    const missing = missingRecipeRefLabels();
+    if (missing.length) {
+      text = `${attached.length} of ${expected} recipe reference${expected === 1 ? "" : "s"} attached — replace ${missing.join(", ")}.`;
+    } else if (attached.length < expected) {
+      text = `${attached.length} of ${expected} recipe references attached — attach them in order, Ref 1 first.`;
     } else if (!uploadsMatchRecipe(state.expectedRefs)) {
       text = `Attached files differ from the recipe (${recipeRefLabels()}). Replace them or generate anyway.`;
     } else {
       text = `${expected} recipe reference${expected === 1 ? "" : "s"} attached. Ready to generate.`;
     }
-  } else if (profile.requires_input && !state.uploads.length) {
+  } else if (profile.requires_input && !attached.length) {
     text = Number(profile.max_inputs) > 1
       ? `Attach 1–${profile.max_inputs} images above to use this profile.`
       : "Attach an image or video above to use this profile.";
-  } else if (profile.requires_input && state.uploads.length) {
+  } else if (profile.requires_input && attached.length) {
     text = Number(profile.max_inputs) > 1
-      ? `${state.uploads.length} of ${profile.max_inputs} references attached. Ready to generate.`
+      ? `${attached.length} of ${profile.max_inputs} references attached. Ready to generate.`
       : "Input attached. Ready to generate.";
   } else {
     text = "Tip: open Advanced to control size, steps, or seed.";
@@ -4642,6 +4649,42 @@ function maxUploads() {
   return profile ? Number(profile.max_inputs || 0) : 0;
 }
 
+function nextRecipeApplyToken() {
+  state.recipeApplyToken = (Number(state.recipeApplyToken) || 0) + 1;
+  return state.recipeApplyToken;
+}
+
+function invalidateRecipeApply() {
+  nextRecipeApplyToken();
+}
+
+function isAttachedUpload(upload) {
+  return Boolean(upload && !upload.missing_ref && upload.id);
+}
+
+function attachedUploads() {
+  return (state.uploads || []).filter(isAttachedUpload);
+}
+
+function recipePlaceholder(ref) {
+  return {
+    missing_ref: true,
+    id: "",
+    kind: ref?.kind || "unknown",
+    original_name: ref?.name || "",
+  };
+}
+
+function placeReferenceUpload(upload) {
+  const slot = state.uploads.findIndex((item) => item?.missing_ref);
+  if (slot >= 0) {
+    state.uploads[slot] = upload;
+    return slot + 1;
+  }
+  state.uploads.push(upload);
+  return state.uploads.length;
+}
+
 function uploadUrl(upload) {
   return withToken("/media/inputs/" + upload.id);
 }
@@ -4649,6 +4692,7 @@ function uploadUrl(upload) {
 function moveUpload(index, delta) {
   const target = index + delta;
   if (target < 0 || target >= state.uploads.length) return;
+  invalidateRecipeApply();
   const [item] = state.uploads.splice(index, 1);
   state.uploads.splice(target, 0, item);
   renderPreview();
@@ -4670,6 +4714,7 @@ function renderPreview() {
   syncReferenceSurface();
   preview.innerHTML = "";
   const uploads = state.uploads;
+  const attached = attachedUploads();
   if (!uploads.length) {
     preview.classList.add("hidden");
     inner.classList.remove("hidden");
@@ -4683,7 +4728,7 @@ function renderPreview() {
   if (max > 1) {
     const count = document.createElement("p");
     count.className = "tiny muted preview-count";
-    count.textContent = `${uploads.length} / ${max} references`;
+    count.textContent = `${attached.length} / ${max} references`;
     preview.appendChild(count);
   }
   const grid = document.createElement("div");
@@ -4691,7 +4736,13 @@ function renderPreview() {
   uploads.forEach((upload, index) => {
     const card = document.createElement("figure");
     card.className = "preview-item";
-    if (upload.kind === "image") {
+    if (upload.missing_ref) {
+      card.classList.add("missing");
+      const placeholder = document.createElement("div");
+      placeholder.className = "file-chip preview-missing";
+      placeholder.append(uiIcon("file"), document.createTextNode("Needs replacement"));
+      card.appendChild(placeholder);
+    } else if (upload.kind === "image") {
       const img = document.createElement("img");
       img.src = uploadUrl(upload);
       img.alt = upload.original_name || "reference";
@@ -4717,12 +4768,28 @@ function renderPreview() {
       card.appendChild(tag);
     }
     const name = document.createElement("figcaption");
-    name.textContent = upload.original_name || upload.id;
-    name.title = upload.original_name || upload.id;
+    name.textContent = upload.original_name || upload.id || "Missing reference";
+    name.title = upload.original_name || upload.id || "Missing reference";
     card.appendChild(name);
 
     const actions = document.createElement("div");
     actions.className = "preview-actions";
+    if (upload.missing_ref) {
+      const replace = document.createElement("button");
+      replace.type = "button";
+      replace.className = "ghost small";
+      replace.textContent = "Replace";
+      replace.title = "Attach a replacement reference";
+      replace.setAttribute("aria-label", replace.title);
+      replace.addEventListener("click", (event) => {
+        event.stopPropagation();
+        $("#file-input").click();
+      });
+      actions.appendChild(replace);
+      card.appendChild(actions);
+      grid.appendChild(card);
+      return;
+    }
     if (uploads.length > 1) {
       const earlier = document.createElement("button");
       earlier.type = "button";
@@ -4756,6 +4823,7 @@ function renderPreview() {
     remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
+      invalidateRecipeApply();
       state.uploads.splice(index, 1);
       renderPreview();
     });
@@ -4763,7 +4831,7 @@ function renderPreview() {
     card.appendChild(actions);
     grid.appendChild(card);
   });
-  if (max > 1 && uploads.length < max) {
+  if (max > 1 && (attached.length < max || uploads.some((upload) => upload.missing_ref))) {
     const add = document.createElement("button");
     add.type = "button";
     add.className = "preview-add";
@@ -4789,28 +4857,26 @@ async function uploadFiles(fileList) {
   if (kind && files.some((file) => file.type && !file.type.startsWith(kind + "/"))) {
     return toast("This profile needs " + (kind === "video" ? "a video" : "an image") + ".", "error");
   }
-  const replace = max === 1;
-  const base = replace ? [] : state.uploads;
-  const room = Math.max(0, max - base.length);
+  const room = Math.max(0, max - (max === 1 ? 0 : attachedUploads().length));
   if (room <= 0) {
     return toast(
       `This profile takes up to ${max} ${kind}${max === 1 ? "" : "s"}.`,
       "error",
     );
   }
+  invalidateRecipeApply();
+  if (max === 1) state.uploads = [];
   const accepted = files.slice(0, room);
   if (accepted.length < files.length) {
     toast(`Only ${room} more ${room === 1 ? "file fits" : "files fit"} here; extras were skipped.`, "error");
   }
-  if (replace) state.uploads = [];
   for (const file of accepted) {
-    if (state.uploads.length >= max) break;
     const form = new FormData();
     form.append("file", file);
     toast("Uploading " + file.name + "…");
     try {
       const upload = await api("/api/uploads", { method: "POST", body: form });
-      state.uploads.push(upload);
+      placeReferenceUpload(upload);
     } catch (error) {
       toast("Upload failed: " + error.message, "error");
       break;
@@ -4818,8 +4884,9 @@ async function uploadFiles(fileList) {
   }
   state.uploads = state.uploads.slice(0, max);
   renderPreview();
-  if (state.uploads.length) {
-    toast(`${state.uploads.length} reference${state.uploads.length === 1 ? "" : "s"} attached`, "ok");
+  const attached = attachedUploads().length;
+  if (attached) {
+    toast(`${attached} reference${attached === 1 ? "" : "s"} attached`, "ok");
   }
 }
 
@@ -4861,6 +4928,7 @@ function consumeGalleryReference() {
   if (!profileAcceptsReference(profile, kind)) {
     // Keep the selected profile and stage the reference so a compatible
     // profile can pick it up when the user chooses one.
+    invalidateRecipeApply();
     state.uploads = [upload];
     renderPreview();
     toast(
@@ -4871,8 +4939,7 @@ function consumeGalleryReference() {
     return;
   }
   const max = Number(profile.max_inputs || 0);
-  const base = max === 1 ? [] : state.uploads;
-  if (base.length >= max) {
+  if (max > 1 && attachedUploads().length >= max) {
     toast(
       `The selected profile accepts at most ${max} ${kind} reference` +
         (max === 1 ? "" : "s") + ". Nothing was attached.",
@@ -4880,10 +4947,12 @@ function consumeGalleryReference() {
     );
     return;
   }
-  state.uploads = [...base, upload].slice(0, max);
+  invalidateRecipeApply();
+  if (max === 1) state.uploads = [];
+  const slot = placeReferenceUpload(upload);
   renderPreview();
   toast(
-    `${name} attached as Ref ${state.uploads.length}. ` +
+    `${name} attached as Ref ${slot}. ` +
       "Review the prompt, then Generate.",
     "ok",
   );
@@ -4899,7 +4968,7 @@ async function generate() {
   const prompt = $("#prompt").value.trim();
   if (!profile) return toast("Choose a profile first.", "error");
   if (!prompt && !profile.prompt_optional) return toast("Write a prompt first.", "error");
-  if (profile.requires_input && !state.uploads.length) {
+  if (profile.requires_input && !attachedUploads().length) {
     return toast("This profile needs an image or video input.", "error");
   }
   if (
@@ -4927,7 +4996,7 @@ async function generate() {
   button.disabled = true;
   button.textContent = "Queuing…";
   const inputIds = Number(profile.max_inputs || 0) > 0
-    ? state.uploads.map((upload) => upload.id)
+    ? attachedUploads().map((upload) => upload.id)
     : [];
   try {
     const job = await api("/api/jobs", {
@@ -5463,7 +5532,16 @@ function clearResultNav(nextId = null) {
   }
   state.resultNavToken = (Number(state.resultNavToken) || 0) + 1;
   state.resultNav = step
-    ? { jobId: nextId, newer: null, older: null, position: nav.position + step, total: nav.total, loaded: true, stale: true }
+    ? {
+        jobId: nextId,
+        newer: null,
+        older: null,
+        position: nav.position + step,
+        total: nav.total,
+        limited: Boolean(nav.limited),
+        loaded: true,
+        stale: true,
+      }
     : { jobId: null, newer: null, older: null, position: 0, total: 0, loaded: false };
   state.resultNavRequest = null;
 }
@@ -5500,6 +5578,7 @@ function ensureResultNav(jobId = state.currentJob?.id, { force = false } = {}) {
         older: data?.older || null,
         position: Math.max(0, Number(data?.position) || 0),
         total: Math.max(0, Number(data?.total) || 0),
+        limited: false,
         loaded: true,
       };
       state.resultNav = nav;
@@ -5543,6 +5622,7 @@ async function fallbackResultNav(jobId, token) {
   let newer = null;
   let older = null;
   let found = false;
+  let complete = false;
   while (true) {
     const data = await api(
       scopedPath(`/api/jobs?limit=${limit}&offset=${offset}`, "all"),
@@ -5550,7 +5630,13 @@ async function fallbackResultNav(jobId, token) {
     if (token !== state.resultNavToken || state.currentJob?.id !== jobId) return null;
     const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
     const reported = Number(data?.total);
-    if (Number.isFinite(reported) && reported >= 0) total = reported;
+    const responseComplete = data?.complete === true;
+    if (responseComplete) {
+      complete = true;
+      if (Number.isFinite(reported) && reported >= 0) total = reported;
+    } else if (Number.isFinite(reported) && reported >= 0) {
+      total = Math.max(total, reported);
+    }
     for (let index = 0; index < jobs.length; index += 1) {
       const job = jobs[index];
       seen += 1;
@@ -5566,13 +5652,27 @@ async function fallbackResultNav(jobId, token) {
         older = job;
       }
     }
-    if (!jobs.length || jobs.length < limit) break;
-    if (total && seen >= total) break;
-    if (found && older) break;
-    offset += jobs.length;
+    if (!jobs.length) break;
+    const pageEnd = offset + jobs.length;
+    if (responseComplete) {
+      if (pageEnd >= total) break;
+      if (found && older) break;
+    } else if (jobs.length < limit) {
+      break;
+    }
+    offset = pageEnd;
   }
   if (!found) return null;
-  return { jobId, newer, older, position, total: total || seen, loaded: true };
+  const limited = !complete && seen >= 1000;
+  return {
+    jobId,
+    newer,
+    older,
+    position,
+    total: total || seen,
+    limited,
+    loaded: true,
+  };
 }
 
 function refreshResultNav() {
@@ -5631,13 +5731,17 @@ function updateResultNav() {
   if (count) {
     let shown = "0";
     if (total) shown = position ? String(position).padStart(2, "0") : "–";
-    count.textContent = `${shown} / ${total}`;
+    count.textContent = `${shown} / ${total}${nav?.limited ? "+" : ""}`;
   }
   keepResultNavFocus(prev, next, prevDisabled, nextDisabled);
   prev.disabled = prevDisabled;
   next.disabled = nextDisabled;
   prev.title = prevDisabled ? "No newer result in this view" : "Newer result (towards latest)";
-  next.title = nextDisabled ? "No older result in this view" : "Older result (towards past)";
+  next.title = nextDisabled
+    ? (nav?.limited && position >= total
+        ? "Older results are unavailable from this Kiyora backend"
+        : "No older result in this view")
+    : "Older result (towards past)";
   prev.setAttribute?.("aria-label", prev.title);
   next.setAttribute?.("aria-label", next.title);
   markHistorySelection();
@@ -5878,6 +5982,11 @@ function resultViewIsActive(target) {
     return true;
   }
   return !active || active === document.body || section.classList?.contains?.("is-active");
+}
+
+function handleResultSectionKeydown(event) {
+  if (!resultViewIsActive(event.target)) return;
+  handleResultKeydown(event);
 }
 
 function handleResultDocumentKeydown(event) {
@@ -7722,6 +7831,7 @@ function renderRecipes() {
 
 function deselectRecipe(recipe) {
   if (state.activeRecipeId !== recipe.id) return;
+  invalidateRecipeApply();
   state.activeRecipeId = null;
   state.expectedRefs = [];
   const box = $("#prompt");
@@ -7753,35 +7863,67 @@ function deselectRecipe(recipe) {
   toast("Recipe unselected — inputs cleared", "ok");
 }
 
+function recipeRefLabel(ref, index) {
+  return `Ref ${index + 1}${ref?.name ? " " + ref.name : ""}`;
+}
+
 function recipeRefLabels() {
   return state.expectedRefs
-    .map((ref, index) => `Ref ${index + 1}${ref.name ? " " + ref.name : ""}`)
+    .map((ref, index) => recipeRefLabel(ref, index))
     .join(", ");
 }
 
-function uploadsMatchRecipe(refs) {
-  if (state.uploads.length !== refs.length) return false;
-  return refs.every((ref, index) => {
-    const upload = state.uploads[index];
-    if (ref.kind && ref.kind !== "unknown" && upload.kind !== ref.kind) return false;
-    if (ref.upload_id && upload.id === ref.upload_id) return true;
-    const expected = String(ref.name || "").toLowerCase();
-    return !expected || String(upload.original_name || "").toLowerCase() === expected;
-  });
+function missingRecipeRefLabels() {
+  return state.uploads
+    .map((upload, index) => (
+      upload?.missing_ref ? recipeRefLabel(state.expectedRefs[index], index) : null
+    ))
+    .filter(Boolean);
 }
 
-async function resolveRecipeUploads(refs) {
-  if (!refs.length || refs.some((ref) => !ref.upload_id)) return null;
-  try {
-    const uploads = await Promise.all(
-      refs.map((ref) => api("/api/uploads/" + encodeURIComponent(ref.upload_id))),
-    );
-    return uploads.every((upload, index) => upload?.id === refs[index].upload_id)
-      ? uploads
-      : null;
-  } catch {
+function uploadMatchesRecipeRef(upload, ref) {
+  if (!isAttachedUpload(upload)) return false;
+  if (ref?.kind && ref.kind !== "unknown" && upload.kind !== ref.kind) return false;
+  if (ref?.upload_id && upload.id === ref.upload_id) return true;
+  const expected = String(ref?.name || "").toLowerCase();
+  return !expected || String(upload.original_name || "").toLowerCase() === expected;
+}
+
+function uploadsMatchRecipe(refs) {
+  const attached = attachedUploads();
+  if (attached.length !== refs.length) return false;
+  return refs.every((ref, index) => uploadMatchesRecipeRef(attached[index], ref));
+}
+
+async function resolveRecipeUploads(refs, currentUploads = []) {
+  if (!refs.length) return [];
+  const fetched = await Promise.all(refs.map(async (ref) => {
+    if (!ref?.upload_id) return null;
+    try {
+      const upload = await api("/api/uploads/" + encodeURIComponent(ref.upload_id));
+      if (upload?.id !== ref.upload_id) return null;
+      if (ref.kind && ref.kind !== "unknown" && upload.kind !== ref.kind) return null;
+      return upload;
+    } catch {
+      return null;
+    }
+  }));
+  const pool = currentUploads.filter(isAttachedUpload);
+  const used = new Set(fetched.filter(Boolean).map((upload) => upload.id));
+  return refs.map((ref, index) => {
+    if (fetched[index]) return fetched[index];
+    const nameOnly = ref?.upload_id ? { ...ref, upload_id: undefined } : ref;
+    const match = pool.find((upload) => (
+      !used.has(upload.id)
+      && upload.id !== ref?.upload_id
+      && uploadMatchesRecipeRef(upload, nameOnly)
+    ));
+    if (match) {
+      used.add(match.id);
+      return match;
+    }
     return null;
-  }
+  });
 }
 
 async function applyRecipe(recipe, { quiet = false } = {}) {
@@ -7800,12 +7942,14 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
     }
     return toast("Profile for this recipe is not available", "error");
   }
+  const applyToken = nextRecipeApplyToken();
   state.activeRecipeId = recipe.id || null;
   select.value = recipe.profile;
   localStorage.setItem(PROFILE_STORAGE, recipe.profile);
   const changed = updateProfileMode(selectedProfile());
   renderProfileFields();
   if (changed) await refreshScopeData();
+  if (applyToken !== state.recipeApplyToken) return null;
   if (Object.keys(recipe.params || {}).some((key) => WEIGHT_KEYS.has(key))) {
     setWeightsMode("custom");
   }
@@ -7854,19 +7998,26 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
   const refs = Array.isArray(recipe.references) ? recipe.references : [];
   const maxRefs = Number(selectedProfile()?.max_inputs || 0);
   state.expectedRefs = maxRefs > 0 ? refs.slice(0, maxRefs) : [];
-  const resolvedUploads = await resolveRecipeUploads(state.expectedRefs);
-  if (resolvedUploads) {
-    state.uploads = resolvedUploads;
-    renderPreview();
-  }
-  const mismatch = state.expectedRefs.length > 0
-    && state.uploads.length > 0
-    && !uploadsMatchRecipe(state.expectedRefs);
-  updateComposerHint();
+  renderRecipes();
   const tray = $("#recipes-tray");
   if (tray) tray.open = false;
-  renderRecipes();
-  if (mismatch) {
+  const previousUploads = attachedUploads();
+  const resolvedUploads = await resolveRecipeUploads(state.expectedRefs, previousUploads);
+  if (applyToken !== state.recipeApplyToken) return null;
+  if (state.expectedRefs.length) {
+    state.uploads = resolvedUploads.map((upload, index) => (
+      upload || recipePlaceholder(state.expectedRefs[index])
+    ));
+    renderPreview();
+  }
+  const missing = missingRecipeRefLabels();
+  const mismatch = state.expectedRefs.length > 0
+    && attachedUploads().length > 0
+    && !uploadsMatchRecipe(state.expectedRefs);
+  updateComposerHint();
+  if (missing.length) {
+    toast(`Recipe applied: ${recipe.name} — replace ${missing.join(", ")}.`, "error");
+  } else if (mismatch) {
     toast(`Recipe applied: ${recipe.name} — attach ${recipeRefLabels()} in order, or keep the current files.`, "error");
   } else if (!quiet) {
     toast("Recipe applied: " + recipe.name, "ok");
@@ -7883,7 +8034,7 @@ function currentRecipePayload(extra = {}) {
     params: collectParams(),
     loras: selectedLoras(),
     references: Number(profile.max_inputs || 0) > 0
-      ? state.uploads.map((upload) => ({
+      ? attachedUploads().map((upload) => ({
           kind: upload.kind,
           name: upload.original_name || "",
           upload_id: upload.id,
@@ -9711,6 +9862,7 @@ async function useAsInput() {
     const profile = selectedProfile();
     const max = Number(profile?.max_inputs || 0);
     if (!profileAcceptsReference(profile, upload.kind)) {
+      invalidateRecipeApply();
       state.uploads = [upload];
       renderPreview();
       toast(
@@ -9720,8 +9872,7 @@ async function useAsInput() {
       );
       return;
     }
-    const base = max === 1 ? [] : state.uploads;
-    if (base.length >= max) {
+    if (max > 1 && attachedUploads().length >= max) {
       toast(
         `The selected profile accepts at most ${max} ${upload.kind} reference` +
           (max === 1 ? "" : "s") + ". Nothing was attached.",
@@ -9729,7 +9880,9 @@ async function useAsInput() {
       );
       return;
     }
-    state.uploads = [...base, upload].slice(0, max);
+    invalidateRecipeApply();
+    if (max === 1) state.uploads = [];
+    placeReferenceUpload(upload);
     renderPreview();
     toast(max > 1 ? "Output added as a reference" : "Output attached as input", "ok");
   } catch (error) {
@@ -11366,7 +11519,7 @@ function bind() {
   $("#btn-result-prev").addEventListener("click", () => navigateResult(1));
   $("#btn-result-next").addEventListener("click", () => navigateResult(-1));
   const resultView = $(".stagecol.result");
-  resultView?.addEventListener("keydown", handleResultKeydown);
+  resultView?.addEventListener("keydown", handleResultSectionKeydown);
   resultView?.addEventListener("focusin", () => resultView.classList.add("is-active"));
   document.addEventListener("keydown", handleResultDocumentKeydown);
   document.addEventListener("pointerdown", (event) => {
@@ -11427,6 +11580,7 @@ function bind() {
   $("#comfy-svc").addEventListener("click", () => toggleService(activeEngineKey()));
   $("#llm-svc").addEventListener("click", () => toggleService("llm"));
   $("#profile").addEventListener("change", async () => {
+    invalidateRecipeApply();
     localStorage.setItem(PROFILE_STORAGE, $("#profile").value);
     const changed = updateProfileMode(selectedProfile());
     if (state.activeRecipeId && activeRecipe()?.profile !== $("#profile").value) {

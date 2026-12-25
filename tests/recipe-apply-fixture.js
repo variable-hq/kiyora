@@ -1,0 +1,269 @@
+const fs = require("fs");
+const path = require("path");
+
+const source = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const helperStart = source.indexOf("function nextRecipeApplyToken");
+const helperEnd = source.indexOf("\nfunction uploadUrl", helperStart);
+const moveStart = source.indexOf("function moveUpload(index, delta)");
+const moveEnd = source.indexOf("\nfunction syncReferenceSurface", moveStart);
+const recipeStart = source.indexOf("function deselectRecipe(recipe)");
+const recipeEnd = source.indexOf("\nfunction currentRecipePayload", recipeStart);
+assert(helperStart > 0 && helperEnd > helperStart, "recipe helper slice missing");
+assert(moveStart > 0 && moveEnd > moveStart, "moveUpload slice missing");
+assert(recipeStart > 0 && recipeEnd > recipeStart, "recipe apply slice missing");
+
+const elements = {
+  "#profile": {
+    value: "",
+    options: [{ value: "flux3_edit", disabled: false }],
+  },
+  "#negative": { value: "" },
+  "#lora-mode": { value: "off" },
+  "#prompt": { value: "" },
+  "#recipes-tray": { open: true },
+  "#file-input": { click() {} },
+};
+const $ = (selector) => elements[selector] || null;
+const document = {
+  getElementById() {
+    return null;
+  },
+};
+const localStorage = { setItem() {} };
+const state = {
+  activeRecipeId: null,
+  recipeApplyToken: 0,
+  expectedRefs: [],
+  uploads: [],
+  recipeFormSubmit: null,
+  allProfiles: [{ id: "flux3_edit", name: "FLUX 3 Edit" }],
+  modes: { paid: false },
+  fields: [],
+  presetPicks: {},
+  sizeManual: false,
+  dimsRequest: 0,
+  loraPicks: {},
+  loraReasons: {},
+  recipes: [],
+};
+const toasts = [];
+const uploads = {
+  a: { id: "a", original_name: "a.png", kind: "image" },
+  b: { id: "b", original_name: "b.png", kind: "image" },
+  c: { id: "c", original_name: "c.png", kind: "image" },
+  d: { id: "d", original_name: "d.png", kind: "image" },
+  ok: { id: "ok", original_name: "pose.png", kind: "image" },
+  u1: { id: "u1", original_name: "first.png", kind: "image" },
+  u3: { id: "u3", original_name: "third.png", kind: "image" },
+  pooled: { id: "pooled", original_name: "lighting.png", kind: "image" },
+};
+const pending = {};
+const immediate = {};
+
+function api(url) {
+  if (!url.startsWith("/api/uploads/")) {
+    return Promise.reject(new Error(`unexpected URL ${url}`));
+  }
+  const id = decodeURIComponent(url.slice("/api/uploads/".length));
+  if (id in immediate) {
+    const result = immediate[id];
+    return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
+  }
+  return new Promise((resolve, reject) => {
+    pending[id] = { resolve, reject };
+  });
+}
+
+const load = new Function(
+  "state",
+  "$",
+  "document",
+  "localStorage",
+  "api",
+  "toast",
+  "selectedProfile",
+  "profileScope",
+  "updateProfileMode",
+  "renderProfileFields",
+  "refreshScopeData",
+  "setWeightsMode",
+  "syncPresetSegment",
+  "syncPresetDims",
+  "renderLoraPanel",
+  "renderPreview",
+  "updateComposerHint",
+  "renderRecipes",
+  "WEIGHT_KEYS",
+  "PROFILE_STORAGE",
+  `${source.slice(helperStart, helperEnd)}
+   ${source.slice(moveStart, moveEnd)}
+   ${source.slice(recipeStart, recipeEnd)}
+   return {
+     applyRecipe,
+     deselectRecipe,
+     moveUpload,
+     resolveRecipeUploads,
+     missingRecipeRefLabels,
+     recipeRefLabels,
+     invalidateRecipeApply,
+   };`,
+);
+const {
+  applyRecipe,
+  deselectRecipe,
+  moveUpload,
+  missingRecipeRefLabels,
+  recipeRefLabels,
+} = load(
+  state,
+  $,
+  document,
+  localStorage,
+  api,
+  (text, kind = "ok") => toasts.push({ text, kind }),
+  () => ({ id: elements["#profile"].value, max_inputs: 3, requires_input: "image" }),
+  () => "local",
+  () => false,
+  () => {
+    state.expectedRefs = [];
+    state.uploads = state.uploads.filter((upload) => !upload?.missing_ref);
+  },
+  async () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  new Set(["checkpoint", "unet", "clip"]),
+  "kiyora.profile",
+);
+
+function recipe(id, prompt, references = []) {
+  return { id, name: id, profile: "flux3_edit", prompt, references };
+}
+
+async function main() {
+  // A slower apply must not overwrite references staged by the newer recipe.
+  const applyA = applyRecipe(recipe("A", "Prompt A", [
+    { kind: "image", name: "a.png", upload_id: "a" },
+  ]));
+  const applyB = applyRecipe(recipe("B", "Prompt B", [
+    { kind: "image", name: "b.png", upload_id: "b" },
+  ]));
+  pending.b.resolve(uploads.b);
+  await applyB;
+  assert(state.uploads.length === 1 && state.uploads[0].id === "b", "recipe B did not stage its upload");
+  pending.a.resolve(uploads.a);
+  await applyA;
+  assert(state.activeRecipeId === "B", "delayed recipe A changed the active recipe");
+  assert(elements["#prompt"].value === "Prompt B", "delayed recipe A changed the prompt");
+  assert(state.uploads.length === 1 && state.uploads[0].id === "b", "delayed recipe A overwrote B's references");
+
+  // Deselecting while a lookup is in flight cancels the stale reference commit.
+  const recipeC = recipe("C", "Prompt C", [
+    { kind: "image", name: "c.png", upload_id: "c" },
+  ]);
+  const applyC = applyRecipe(recipeC);
+  deselectRecipe(recipeC);
+  pending.c.resolve(uploads.c);
+  await applyC;
+  assert(state.activeRecipeId === null, "deselected recipe became active after its lookup resolved");
+  assert(state.uploads.length === 1 && state.uploads[0].id === "b", "delayed apply overwrote references after deselection");
+  assert(elements["#prompt"].value === "", "deselect did not clear the prompt after a delayed apply");
+
+  // Manual reference edits keep ownership while the recipe lookup is pending.
+  state.uploads = [uploads.b, uploads.a];
+  state.expectedRefs = [];
+  const applyD = applyRecipe(recipe("D", "Prompt D", [
+    { kind: "image", name: "d.png", upload_id: "d" },
+  ]));
+  moveUpload(0, 1);
+  assert(state.uploads[0].id === "a" && state.uploads[1].id === "b", "manual reference move failed");
+  pending.d.resolve(uploads.d);
+  await applyD;
+  assert(state.uploads.length === 2 && state.uploads[0].id === "a" && state.uploads[1].id === "b",
+    "delayed apply overwrote manually edited references");
+
+  // Partially available recipes restore each usable pointer in saved order and
+  // leave explicit replacement slots for the rest.
+  state.uploads = [];
+  state.expectedRefs = [];
+  immediate.ok = uploads.ok;
+  await applyRecipe(recipe("mixed", "Mixed", [
+    { kind: "image", name: "pose.png", upload_id: "ok" },
+    { kind: "image", name: "lighting.png" },
+  ]));
+  assert(state.uploads.length === 2, "mixed recipe did not create both reference slots");
+  assert(state.uploads[0].id === "ok", "mixed recipe did not restore the usable pointer");
+  assert(state.uploads[1].missing_ref === true && state.uploads[1].original_name === "lighting.png",
+    "mixed recipe did not mark the name-only reference for replacement");
+  assert(
+    missingRecipeRefLabels().join(",") === "Ref 2 lighting.png",
+    `mixed recipe missing labels were wrong: ${missingRecipeRefLabels().join(",")}`,
+  );
+  assert(
+    toasts.at(-1).text.includes("replace Ref 2 lighting.png"),
+    `mixed recipe toast did not name the replacement: ${toasts.at(-1).text}`,
+  );
+
+  // Multiple usable pointers stay aligned around a missing middle slot.
+  state.uploads = [];
+  state.expectedRefs = [];
+  immediate.u1 = uploads.u1;
+  immediate.u3 = uploads.u3;
+  await applyRecipe(recipe("ordered", "Ordered", [
+    { kind: "image", name: "first.png", upload_id: "u1" },
+    { kind: "image", name: "second.png" },
+    { kind: "image", name: "third.png", upload_id: "u3" },
+  ]));
+  assert(
+    state.uploads[0].id === "u1"
+      && state.uploads[1].missing_ref === true
+      && state.uploads[1].original_name === "second.png"
+      && state.uploads[2].id === "u3",
+    "partially restored references lost their saved order",
+  );
+  assert(
+    recipeRefLabels() === "Ref 1 first.png, Ref 2 second.png, Ref 3 third.png",
+    "recipe labels did not preserve saved order",
+  );
+
+  // A missing upload record (404) becomes a replacement slot instead of resolving.
+  state.uploads = [];
+  state.expectedRefs = [];
+  immediate.gone = Object.assign(new Error("Not Found"), { status: 404 });
+  await applyRecipe(recipe("gone", "Gone", [
+    { kind: "image", name: "gone.png", upload_id: "gone" },
+  ]));
+  assert(state.uploads.length === 1 && state.uploads[0].missing_ref === true,
+    "missing upload record still resolved as a usable reference");
+  assert(state.uploads[0].original_name === "gone.png", "missing record lost its saved name");
+  assert(missingRecipeRefLabels().join(",") === "Ref 1 gone.png", "missing record label was wrong");
+
+  // A name-only reference can still reuse a matching attached upload in order.
+  state.uploads = [uploads.pooled];
+  state.expectedRefs = [];
+  await applyRecipe(recipe("pool", "Pool", [
+    { kind: "image", name: "pose.png", upload_id: "ok" },
+    { kind: "image", name: "lighting.png" },
+  ]));
+  assert(
+    state.uploads[0].id === "ok" && state.uploads[1].id === "pooled" && !state.uploads[1].missing_ref,
+    "name-only reference did not reuse the matching attached upload",
+  );
+  assert(missingRecipeRefLabels().length === 0, "reused recipe references still reported missing");
+
+  console.log("Recipe apply fixture: PASS");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

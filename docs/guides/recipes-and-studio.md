@@ -11,9 +11,12 @@ suffix. Because the LoRA list is stored, a recipe carries your own adapters
 into a repeatable preset. Reference inputs are saved in order with their kind,
 original file name and, when available, an `upload_id` pointer to the existing
 upload; the image bytes are never copied into the recipe. Applying a recipe
-restores pointer uploads while they still exist and otherwise shows the expected
-Ref 1…N names, warning if the attached files differ so you can replace them or
-confirm before generating instead of silently reusing a stale upload.
+restores every usable pointer upload in its saved slot, reuses a matching
+attached file for a name-only reference when possible, and marks unavailable or
+missing-file slots as **Needs replacement** with the expected Ref name. Replace
+them in place or remove the recipe; a stale file record is never silently
+reused. A slower recipe apply finishes only while it still owns the composer, so
+a later recipe, an unselect or a manual reference edit is not overwritten.
 
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon
