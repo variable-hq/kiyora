@@ -517,7 +517,8 @@ class StackManager:
             if service_id == "comfy" and service.command is None:
                 try:
                     with self.comfy_runtime.launch_reservation():
-                        managed_start = self.comfy_runtime.start_command(
+                        managed_start = await asyncio.to_thread(
+                            self.comfy_runtime.start_command,
                             reservation_held=True
                         )
                         if managed_start is not None:
