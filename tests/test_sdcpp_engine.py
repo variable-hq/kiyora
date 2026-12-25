@@ -2806,6 +2806,22 @@ async def test_python_uv_alternative_reaches_catalog_cli_and_repair(
         assert len(messages) == 1
         assert "Or choose stable-diffusion.cpp" in messages[0]
 
+    external_coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=manager,
+        hardware_probe=lambda **_: _mac_facts("26.1", 64 * 1024),
+        external_renderer_configured=True,
+    )
+    external_plan = await external_coordinator.plan()
+    assert external_plan["runtime"]["blocked"] is True
+    assert "mps_python_uv_download_planned" not in {
+        reason["code"] for reason in external_plan["runtime"]["reasons"]
+    }
+    assert "mps_python_uv_download_planned" not in {
+        reason["code"]
+        for reason in external_plan["runtime"]["preflight"]["reasons"]
+    }
+
     cli._print_setup_plan(preview)
     assert "--engine stable_diffusion_cpp" in capsys.readouterr().out
 

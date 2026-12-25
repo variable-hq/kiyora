@@ -65,8 +65,8 @@ def test_remediation_explains_missing_prerequisites(monkeypatch):
     }
     remediation = setup_guidance.remediation_for_reason(python)
     assert remediation is not None
-    assert "Kiyora can keep running on the current Python" in remediation
-    assert "nothing needs to be replaced" in remediation
+    assert "Install native arm64 Python 3.12 alongside" in remediation
+    assert "nothing needs to be replaced" not in remediation
     assert "brew install python@3.12" in remediation
     assert "install uv and run setup again" in remediation
 
@@ -78,7 +78,7 @@ def test_remediation_explains_missing_prerequisites(monkeypatch):
     assert version is not None
     assert "Python 3.12" in version
     assert "brew install python@3.12" in version
-    assert "nothing needs to be replaced" in version
+    assert "nothing needs to be replaced" not in version
 
     git = setup_guidance.remediation_for_reason({
         "code": "git_unavailable",
@@ -142,10 +142,10 @@ def test_cli_setup_plan_prints_blocking_reasons_and_fixes():
     assert "Blocking issues:" in output
     assert "python_unavailable: Python is required" in output
     assert "detected python3.12; required 3.12" in output
-    assert "fix: Kiyora can keep running on the current Python" in output
+    assert "fix: Install native arm64 Python 3.12 alongside" in output
     assert "mps_python_unverified:" in output
     assert "required 3.12" in output
-    assert "nothing needs to be replaced" in output
+    assert "nothing needs to be replaced" not in output
 
 
 def test_cli_setup_plan_prints_planned_uv_python_download():
@@ -186,7 +186,7 @@ def test_cli_setup_blocked_shows_reasons_and_actionable_error(monkeypatch, capsy
     assert "ComfyUI: blocked" in captured.err
     assert "Blocking issues:" in captured.err
     assert (
-        "fix: Kiyora can keep running on the current Python"
+        "fix: Install native arm64 Python 3.12 alongside"
         in captured.err
     )
     assert (

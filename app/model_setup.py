@@ -636,7 +636,11 @@ class ModelSetupCoordinator:
                 self.external_renderer_configured
                 and runtime_plan["state"] != "blocked"
             ):
-                reasons = list(runtime_plan.get("reasons") or [])
+                reasons = [
+                    reason
+                    for reason in runtime_plan.get("reasons") or []
+                    if reason.get("code") != "mps_python_uv_download_planned"
+                ]
                 reasons.append({
                     "code": "external_renderer_command_configured",
                     "blocking": True,
@@ -652,6 +656,18 @@ class ModelSetupCoordinator:
                     "state": "blocked",
                     "actions": [],
                     "reasons": reasons,
+                    "preflight": {
+                        **runtime_plan.get("preflight", {}),
+                        "reasons": [
+                            reason
+                            for reason in (
+                                runtime_plan.get("preflight", {}).get("reasons")
+                                or []
+                            )
+                            if reason.get("code")
+                            != "mps_python_uv_download_planned"
+                        ],
+                    },
                 }
                 runtime_status = {
                     **runtime_status,

@@ -545,11 +545,11 @@ function renderModelSetup() {
     const notices = engine === "stable_diffusion_cpp"
       ? []
       : (runtime.reasons || []).filter((reason) =>
-      reason && (
-        reason.blocking
-        || reason.code === "mps_python_uv_download_planned"
-      )
-    );
+        reason && (
+          reason.blocking
+          || reason.code === "mps_python_uv_download_planned"
+        )
+      );
     blockerBox.replaceChildren();
     blockerBox.classList.toggle("hidden", notices.length === 0);
     for (const reason of notices) {

@@ -74,10 +74,9 @@ def _python_install_hint(
 def _macos_managed_python_hint(reason: Mapping[str, Any]) -> str:
     version = _python_version(reason) or "3.12"
     return (
-        f"Kiyora can keep running on the current Python. Managed ComfyUI on "
-        f"macOS needs native arm64 Python {version} alongside it; nothing needs "
-        f"to be replaced. Install it with `brew install python@{version}`, or "
-        "install uv and run setup again."
+        f"Install native arm64 Python {version} alongside the Python running "
+        f"Kiyora: `brew install python@{version}`, or install uv and run setup "
+        "again."
     )
 
 
