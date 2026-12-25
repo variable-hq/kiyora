@@ -2765,6 +2765,43 @@ def test_comfyui_only_checks_do_not_block_sdcpp_setup(
     assert result["operation_id"]
 
 
+def test_sdcpp_setup_does_not_start_comfyui(temp_db_for_api, tmp_path, monkeypatch):
+    from test_model_setup import FakeRenderer, FakeRuntime
+
+    from app.model_downloads import CapacityStatus
+    from app.model_setup import ModelSetupCoordinator
+
+    facts = _linux_facts(32768)
+    facts["disk"]["destination_free_bytes"] = 20_000_000_000
+    facts["disk"]["staging_free_bytes"] = 20_000_000_000
+    renderer = FakeRenderer("stopped", "running")
+    coordinator = ModelSetupCoordinator(
+        catalog=load_catalog(),
+        runtime_manager=FakeRuntime(tmp_path, installed=True, reachable=False),
+        hardware_probe=lambda **_: facts,
+        renderer_starter=renderer.start,
+        renderer_status=renderer.status,
+    )
+    coordinator.downloads.capacity_probe = (
+        lambda path, required: CapacityStatus(required + 100, True)
+    )
+    monkeypatch.setattr(coordinator, "_schedule", lambda operation_id: None)
+    engine_setup.set_engine_selection(engine_setup.STABLE_DIFFUSION_CPP)
+
+    async def fake_prepare(plan, **_kwargs):
+        return {"engine": engine_setup.STABLE_DIFFUSION_CPP, "state": "ready"}
+
+    monkeypatch.setattr(coordinator, "_prepare_sdcpp_runtime", fake_prepare)
+
+    preview = asyncio.run(coordinator.preview())
+    assert preview["runtime"]["start"] is True
+
+    result = asyncio.run(coordinator.confirm(preview_token=preview["token"]))
+
+    assert renderer.start_calls == 0
+    assert result["start"] is None
+
+
 def test_model_disk_still_blocks_sdcpp_setup(temp_db_for_api, tmp_path, monkeypatch):
     from app.model_setup import SetupModelError
 
