@@ -17,9 +17,9 @@ missing-file slots as **Needs replacement** with the expected Ref name. Replace
 them in place at the chosen Ref slot or remove the recipe; a stale file record
 is never silently reused. A slower recipe apply finishes only while it still
 owns the composer, so a later recipe, an unselect or a manual reference edit is
-not overwritten. A delayed upload that resolves after a recipe or profile change
-is likewise discarded instead of filling a newer slot or trimming its
-references.
+not overwritten. A delayed upload that resolves after a recipe change, profile
+change or profile reload is likewise discarded instead of filling a newer slot
+or trimming its references.
 
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon

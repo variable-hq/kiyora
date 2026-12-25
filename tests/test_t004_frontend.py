@@ -148,6 +148,21 @@ def test_reference_slot_replacement_and_stale_upload_fixture():
     assert "Reference slot replacement fixture: PASS" in result.stdout
 
 
+def test_profile_reload_discards_pending_upload_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/profile-reload-upload-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Profile reload upload fixture: PASS" in result.stdout
+    js = (ROOT / "static/app.js").read_text()
+    load = js[js.index("async function loadProfiles()"):js.index("function renderProfileHint")]
+    assert load.count("invalidateRecipeApply();") == 2
+
+
 def test_engine_cards_use_the_radio_without_duplicate_select_buttons():
     js = (ROOT / "static/app.js").read_text()
     render = js[js.index("function renderEngines()"):js.index("async function loadEngines()")]

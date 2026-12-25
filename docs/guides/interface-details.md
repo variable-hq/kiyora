@@ -53,7 +53,7 @@ The full behaviour of the Create view, result viewer, history, compare and metri
   the recipe row label. Applying a recipe restores usable references in saved
   order and marks missing or unavailable slots **Needs replacement** with their
   Ref name. Each **Replace** button fills that Ref slot, and delayed uploads are
-  ignored after a recipe or profile change.
+  ignored after a recipe change, profile change or profile reload.
 - **Generate** — queues the job. `Ctrl/Cmd+Enter` works too. A reference staged
   while a text-only profile is selected stays visible in the Reference card with
   its remove button so it can be dropped or used after picking a compatible

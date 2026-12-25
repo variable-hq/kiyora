@@ -3953,6 +3953,7 @@ async function loadProfiles() {
   select.innerHTML = "";
   $("#btn-generate").disabled = false;
   if (!state.profiles.length) {
+    invalidateRecipeApply();
     const opt = document.createElement("option");
     opt.textContent = hiddenLocal.length
       ? "No profiles for this engine"
@@ -4003,6 +4004,7 @@ async function loadProfiles() {
     if (selected?.supports_loras) loadLoras();
     updateComposerHint();
   } else {
+    invalidateRecipeApply();
     renderProfileFields();
   }
   renderEngineProfileNote();
@@ -4656,6 +4658,7 @@ function nextRecipeApplyToken() {
 }
 
 function invalidateRecipeApply() {
+  state.referenceReplaceTarget = null;
   nextRecipeApplyToken();
 }
 
