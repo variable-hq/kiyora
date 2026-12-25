@@ -111,6 +111,16 @@ def test_recipes_capture_reference_pointers_and_use_available_pane_space():
     assert 'window.addEventListener("resize", closeRecipeMenus)' in js
 
 
+def test_engine_cards_use_the_radio_without_duplicate_select_buttons():
+    js = (ROOT / "static/app.js").read_text()
+    render = js[js.index("function renderEngines()"):js.index("async function loadEngines()")]
+    assert 'radio.type = "radio"' in render
+    assert 'radio.addEventListener("change", () => selectEngine(engineId))' in render
+    assert "engine-select-" not in render
+    assert "useButton" not in render
+    assert 'info.active ? "Active" :' not in render
+
+
 def test_status_bar_spans_create_below_the_panes():
     html = (ROOT / "templates/index.html").read_text()
     css = (ROOT / "static/app.css").read_text()

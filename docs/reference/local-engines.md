@@ -38,7 +38,8 @@ separately, then suggests one engine:
 **Settings → Models → Local engine** shows a card for each engine with an
 accessible hover/focus tooltip, verdict (`Recommended`, `Runs slower`, `Exceeds
 detected specs`, `Unsupported` or `Unknown`), detected values, reasons,
-requirement rows and an override checkbox when needed. The same policy is used
+requirement rows and an override checkbox when needed. The card radio selects
+the engine. The same policy is used
 by `kiyora setup --plan`, setup preview/confirm and setup repair.
 
 Engine requirements are separate from model requirements:

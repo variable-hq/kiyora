@@ -2142,18 +2142,6 @@ function renderEngines() {
       overrideWrap.append(override, overrideText);
       card.appendChild(overrideWrap);
     }
-    const actions = customModelsEl("div", "row wrap custom-models-actions");
-    const useButton = customModelsEl(
-      "button",
-      "primary small",
-      info.active ? "Active" : `Use ${info.label || engineId}`,
-    );
-    useButton.type = "button";
-    useButton.id = `engine-select-${engineId}`;
-    useButton.disabled = info.selectable === false || state.engines.busy || info.active === true;
-    useButton.addEventListener("click", () => selectEngine(engineId));
-    actions.appendChild(useButton);
-    card.appendChild(actions);
     box.appendChild(card);
   }
 }
