@@ -76,6 +76,15 @@ def active_local_engine() -> str:
     return engine_setup.active_engine()
 
 
+def active_service_ids() -> list[str]:
+    engine_id = (
+        "stable_diffusion_cpp"
+        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP
+        else "comfy"
+    )
+    return [engine_id, "llm"]
+
+
 def managed_runtime_spec_for_host() -> comfy_runtime.ManagedRuntimeSpec:
     if (
         platform.system().lower() == "darwin"
@@ -461,9 +470,7 @@ class StackManager:
                 }
             else:
                 services[key] = status
-        active_keys = ["comfy", "llm"]
-        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP:
-            active_keys = ["stable_diffusion_cpp", "llm"]
+        active_keys = active_service_ids()
         active_services = [
             services[key] for key in active_keys if key in services
         ]
@@ -623,10 +630,7 @@ class StackManager:
         return await self.status(service_id)
 
     async def start_all(self) -> dict:
-        # Both core services start in parallel; neither blocks on readiness.
-        keys = ["comfy", "llm"]
-        if active_local_engine() == engine_setup.STABLE_DIFFUSION_CPP:
-            keys.append("stable_diffusion_cpp")
+        keys = active_service_ids()
         results = await asyncio.gather(
             *(self.start(key) for key in keys), return_exceptions=True
         )

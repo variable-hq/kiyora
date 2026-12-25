@@ -65,10 +65,10 @@ engines qualify and ComfyUI is suggested.
 
 ### Live test coverage
 
-stable-diffusion.cpp support is experimental. One live run has been done, on an
-Apple M4 with 16 GiB: setup passed and generation failed. The rejected request
-setting behind that failure has been removed, but no live run has confirmed
-generation on any setup. Linux x86_64 and 8 GB machines have had no live run.
+stable-diffusion.cpp support is experimental. On an Apple M4 with 16 GiB running
+macOS 26.6, setup, `sdxl_fast` generation, cancellation and restart passed, with
+3722 MB peak engine memory. Only `sdxl_fast` with the quantized GGUF starter was
+tested. Linux x86_64, 8 GB machines and all other profiles have had no live run.
 The 8 GB unified memory and 7,680 MiB RAM minimums for the quantized starter are
 estimates, not measured limits.
 
