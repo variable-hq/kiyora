@@ -98,6 +98,9 @@ Job actions: `POST /api/jobs/{id}/cancel` (stop; removes a queued prompt or
 interrupts the owned running prompt), `POST /api/jobs/{id}/retry`
 (optional `{"revision":"…"}`), `POST /api/jobs/{id}/revise` (use the output as
 Ref 1; optional `profile` and `reference_ids`), `POST /api/jobs/{id}/upscale`,
-`DELETE /api/jobs/{id}` (remove/delete). Reference inputs are ordered upload ids
-in `jobs.inputs` (`input_id` mirrors index 0); `flux3_edit` caps at 2.
+`POST /api/jobs/{id}/favorite` (set the job-level favorite with
+`{"favorite": true|false}`; `GET /outputs?favorites=1` and
+`GET /api/gallery?favorites=true` filter by it, and `POST /api/gallery/bulk`
+accepts `favorite`/`unfavorite`), `DELETE /api/jobs/{id}` (remove/delete).
+Reference inputs are ordered upload ids in `jobs.inputs` (`input_id` mirrors index 0); `flux3_edit` caps at 2.
 Recipes store reference kinds, names and optional `upload_id` pointers, not copied image bytes.

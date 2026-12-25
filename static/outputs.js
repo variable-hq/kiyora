@@ -5,6 +5,9 @@
   const input = document.querySelector("#outputs-filter");
   const count = document.querySelector("#outputs-count");
   const summary = document.querySelector("#outputs-summary");
+  const tabAll = document.querySelector("#outputs-tab-all");
+  const tabFavorites = document.querySelector("#outputs-tab-favorites");
+  const favoritesCount = document.querySelector("#outputs-favorites-count");
   const grid = document.querySelector("#outputs-grid");
   const empty = document.querySelector("#outputs-empty");
   const fallback = document.querySelector("#outputs-empty-fallback");
@@ -36,6 +39,8 @@
     folder: params.has("folder") ? params.get("folder") || "" : null,
     tag: params.get("tag") || "",
     trashed: params.get("trashed") === "true",
+    favorites: params.get("favorites") === "1" || params.get("favorites") === "true",
+    favoritePending: new Set(),
     offset: Math.max(0, Number(params.get("offset")) || 0),
     selected: new Set(),
     organizeIds: [],
@@ -148,6 +153,8 @@
     else next.searchParams.delete("tag");
     if (state.trashed) next.searchParams.set("trashed", "true");
     else next.searchParams.delete("trashed");
+    if (state.favorites) next.searchParams.set("favorites", "1");
+    else next.searchParams.delete("favorites");
     if (state.offset) next.searchParams.set("offset", String(state.offset));
     else next.searchParams.delete("offset");
     const query = input.value.trim();
@@ -162,13 +169,14 @@
       const nextMode = link.dataset.scopeMode;
       const next = new URL(link.href, location.origin);
       next.searchParams.set("mode", nextMode);
-      for (const name of ["folder", "tag", "trashed", "q"]) {
+      for (const name of ["folder", "tag", "trashed", "favorites", "q"]) {
         if (!next.searchParams.has(name)) continue;
         next.searchParams.delete(name);
       }
       if (state.folder !== null) next.searchParams.set("folder", state.folder);
       if (state.tag) next.searchParams.set("tag", state.tag);
       if (state.trashed) next.searchParams.set("trashed", "true");
+      if (state.favorites) next.searchParams.set("favorites", "1");
       if (input.value.trim()) next.searchParams.set("q", input.value.trim());
       next.searchParams.delete("offset");
       link.href = next.pathname + next.search;
@@ -235,6 +243,21 @@
     tag.value = selectedTag;
     trashToggle.setAttribute("aria-pressed", String(state.trashed));
     trashToggle.textContent = state.trashed ? "Trash view" : "Show trash";
+    renderTabs();
+  }
+
+  function renderTabs() {
+    if (!tabAll || !tabFavorites) return;
+    const favorites = state.favorites;
+    tabAll.classList.toggle("active", !favorites);
+    tabFavorites.classList.toggle("active", favorites);
+    tabAll.setAttribute("aria-selected", String(!favorites));
+    tabFavorites.setAttribute("aria-selected", String(favorites));
+    tabAll.tabIndex = favorites ? -1 : 0;
+    tabFavorites.tabIndex = favorites ? 0 : -1;
+    if (favoritesCount) {
+      favoritesCount.textContent = String(Number(state.data?.favorite_count || 0));
+    }
   }
 
   function icon(name) {
@@ -265,6 +288,13 @@
     link.setAttribute("aria-label", label);
     link.appendChild(icon(name));
     return link;
+  }
+
+  function setFavoriteButtonState(button, favorite, title) {
+    button.classList.toggle("on", favorite);
+    button.setAttribute("aria-pressed", String(favorite));
+    button.title = favorite ? "Remove from favorites" : "Favorite result";
+    button.setAttribute("aria-label", `Favorite ${title}`);
   }
 
   function referenceLabel(item) {
@@ -352,12 +382,22 @@
 
     const cardBody = document.createElement("div");
     cardBody.className = "output-body";
+    const titleRow = document.createElement("div");
+    titleRow.className = "output-title-row";
     const title = document.createElement("a");
     title.className = "output-title";
     title.href = mediaLink.href;
     title.title = item.prompt || itemTitle(item);
     title.textContent = itemTitle(item);
-    cardBody.appendChild(title);
+    titleRow.appendChild(title);
+    const favorite = document.createElement("button");
+    favorite.type = "button";
+    favorite.className = "output-favorite";
+    favorite.dataset.favorite = item.id;
+    setFavoriteButtonState(favorite, Boolean(item.favorite), itemTitle(item));
+    favorite.appendChild(icon("star"));
+    titleRow.appendChild(favorite);
+    cardBody.appendChild(titleRow);
     const meta = document.createElement("div");
     meta.className = "output-meta tiny muted";
     const created = item.created_at ? new Date(item.created_at).toLocaleString() : "";
@@ -409,9 +449,11 @@
     if (!hasItems) {
       empty.textContent = input.value.trim()
         ? "No outputs match this search."
-        : state.trashed
-          ? "Trash is empty."
-          : "No outputs yet.";
+        : state.favorites
+          ? state.trashed ? "No trashed favorites." : "No favorites yet."
+          : state.trashed
+            ? "Trash is empty."
+            : "No outputs yet.";
     }
     count.textContent = input.value.trim() ? `${items.length} of ${currentItems().length} on this page` : "";
     selectPage.checked = items.length > 0 && items.every((item) => state.selected.has(item.id));
@@ -452,7 +494,7 @@
       0,
     );
     summary.textContent =
-      `${plural(total, state.trashed ? "trashed job" : "job")} · ` +
+      `${plural(total, state.trashed ? "trashed job" : state.favorites ? "favorite" : "job")} · ` +
       plural(files, "file") +
       (state.data?.offset ? ` · offset ${state.data.offset}` : "");
   }
@@ -538,6 +580,7 @@
     });
     if (state.folder !== null) apiParams.set("folder", state.folder);
     if (state.tag) apiParams.set("tag", state.tag);
+    if (state.favorites) apiParams.set("favorites", "true");
     try {
       const data = await request(`/api/gallery?${apiParams}`);
       if (requestId !== state.request) return null;
@@ -561,7 +604,7 @@
       grid.inert = false;
       setStatus(
         `Loaded ${plural(data.items.length, "output")} in ` +
-          `${state.trashed ? "Trash" : "active gallery"}.`,
+          `${state.trashed ? "Trash" : state.favorites ? "Favorites" : "active gallery"}.`,
       );
       updateUrl();
       if (focus) status.focus();
@@ -862,6 +905,58 @@
     }
   }
 
+  async function toggleFavorite(id, button) {
+    const actionView = state.view;
+    if (!viewOwns([id], actionView)) return;
+    if (state.favoritePending.has(id)) return;
+    const item = currentItems().find((entry) => entry.id === id);
+    if (!item) return;
+    const previous = Boolean(item.favorite);
+    const target = !previous;
+    state.favoritePending.add(id);
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+    try {
+      const response = await request(
+        `/api/jobs/${escapeId(id)}/favorite?mode=${mode}`,
+        { method: "POST", json: { favorite: target } },
+      );
+      if (!viewOwns([id], actionView)) return;
+      const favorite = Boolean(response?.item?.favorite ?? response?.favorite ?? target);
+      const delta = favorite === previous ? 0 : favorite ? 1 : -1;
+      if (state.data && Number.isFinite(Number(state.data.favorite_count))) {
+        state.data.favorite_count = Math.max(0, Number(state.data.favorite_count) + delta);
+      }
+      item.favorite = favorite;
+      if (state.favorites && !favorite) {
+        state.selected.delete(id);
+        const refreshId = await loadGallery({ focus: true, keepSelection: true });
+        if (refreshId !== state.request) return;
+        toast("Removed from favorites.", "ok");
+        return;
+      }
+      setFavoriteButtonState(button, favorite, itemTitle(item));
+      renderTabs();
+      toast(favorite ? "Added to favorites." : "Removed from favorites.", "ok");
+    } catch (error) {
+      if (!viewOwns([id], actionView)) return;
+      button.focus();
+      toast(error.message || "Could not update favorite.", "error");
+    } finally {
+      state.favoritePending.delete(id);
+      button.removeAttribute("aria-disabled");
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function selectTab(favorites) {
+    if (state.favorites === favorites) return;
+    state.favorites = favorites;
+    state.offset = 0;
+    result.classList.add("hidden");
+    loadGallery({ keepSelection: false });
+  }
+
   folder.addEventListener("change", () => {
     state.folder = folder.value === "__all__"
       ? null
@@ -878,6 +973,19 @@
     result.classList.add("hidden");
     loadGallery({ keepSelection: false });
   });
+  tabAll?.addEventListener("click", () => selectTab(false));
+  tabFavorites?.addEventListener("click", () => selectTab(true));
+  const tabs = [tabAll, tabFavorites].filter(Boolean);
+  for (const tab of tabs) {
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const nextTab = tab === tabAll ? tabFavorites : tabAll;
+      if (!nextTab) return;
+      selectTab(nextTab === tabFavorites);
+      nextTab.focus();
+    });
+  }
   trashToggle.addEventListener("click", () => {
     state.trashed = !state.trashed;
     state.offset = 0;
@@ -913,14 +1021,24 @@
     const organize = event.target.closest("[data-organize]");
     const trash = event.target.closest("[data-trash]");
     const reference = event.target.closest("[data-reference]");
+    const favorite = event.target.closest("[data-favorite]");
     if (open) reveal(open.dataset.open || open.dataset.folder, open);
     else if (organize) openOrganize([organize.dataset.organize], organize);
     else if (trash) moveItem(trash.dataset.trash, trash.dataset.action, trash);
     else if (reference) useReference(reference.dataset.reference, reference);
+    else if (favorite) toggleFavorite(favorite.dataset.favorite, favorite);
   });
   document.querySelector("#outputs-bulk-organize").addEventListener(
     "click",
     (event) => openOrganize([...state.selected], event.currentTarget),
+  );
+  document.querySelector("#outputs-bulk-favorite").addEventListener(
+    "click",
+    () => bulk("favorite"),
+  );
+  document.querySelector("#outputs-bulk-unfavorite").addEventListener(
+    "click",
+    () => bulk("unfavorite"),
   );
   document.querySelector("#outputs-bulk-trash").addEventListener(
     "click",

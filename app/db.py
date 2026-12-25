@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     gallery_folder TEXT,
     gallery_tags TEXT NOT NULL DEFAULT '[]',
     gallery_trashed_at TEXT,
+    favorite INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     started_at TEXT,
     submitted_at TEXT,
@@ -214,6 +215,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
     if "gallery_trashed_at" not in columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN gallery_trashed_at TEXT")
+    if "favorite" not in columns:
+        conn.execute(
+            "ALTER TABLE jobs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
+        )
     # Created here rather than in SCHEMA so an older database can gain the
     # column first; a SCHEMA-level index would reference a missing column.
     conn.execute(
@@ -491,8 +496,9 @@ def update_gallery_job(
     folder: str | object | None = _MISSING,
     tags: list[str] | object = _MISSING,
     trashed: bool | object = _MISSING,
+    favorite: bool | object = _MISSING,
 ) -> tuple[bool, dict[str, Any] | None]:
-    """Atomically update gallery-only metadata for one scoped job."""
+    """Atomically update gallery and favorite metadata for one scoped job."""
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         scope_sql = " AND mode = ?" if mode else ""
@@ -514,6 +520,8 @@ def update_gallery_job(
             target = now_iso() if trashed else None
             if bool(current.get("gallery_trashed_at")) != bool(trashed):
                 updates["gallery_trashed_at"] = target
+        if favorite is not _MISSING and bool(current.get("favorite")) != bool(favorite):
+            updates["favorite"] = 1 if favorite else 0
         if not updates:
             return False, current
         assignments = ", ".join(f"{key} = ?" for key in updates)

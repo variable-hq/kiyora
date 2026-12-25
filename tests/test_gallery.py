@@ -50,6 +50,7 @@ def test_gallery_contract_fixture_declares_scoped_endpoints():
         ("PATCH", "/api/gallery/{job_id}"),
         ("POST", "/api/gallery/{job_id}/trash"),
         ("POST", "/api/gallery/{job_id}/restore"),
+        ("POST", "/api/jobs/{job_id}/favorite"),
         ("POST", "/api/gallery/bulk"),
         ("POST", "/api/jobs/{job_id}/use-as-input"),
     }
@@ -98,16 +99,23 @@ def test_gallery_metadata_migrates_without_backfill(temp_db):
         conn.execute("ALTER TABLE jobs DROP COLUMN gallery_trashed_at")
         conn.execute("ALTER TABLE jobs DROP COLUMN gallery_tags")
         conn.execute("ALTER TABLE jobs DROP COLUMN gallery_folder")
+        conn.execute("ALTER TABLE jobs DROP COLUMN favorite")
 
     temp_db.init_db()
     legacy = temp_db.get_job("legacy")
     assert legacy["gallery_folder"] is None
     assert legacy["gallery_tags"] == []
     assert legacy["gallery_trashed_at"] is None
+    assert not legacy["favorite"]
 
     with temp_db.connect() as conn:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
-    assert {"gallery_folder", "gallery_tags", "gallery_trashed_at"} <= columns
+    assert {
+        "gallery_folder",
+        "gallery_tags",
+        "gallery_trashed_at",
+        "favorite",
+    } <= columns
 
 
 def test_gallery_list_is_scoped_and_reports_reference_eligibility(
@@ -481,6 +489,127 @@ def test_gallery_bulk_organize_is_atomic_per_item_and_preserves_ids(
     assert repeated.json()["unchanged"] == ["one", "two"]
     assert db.get_job("one")["outputs"] == before_one["outputs"]
     assert db.get_job("two")["outputs"] == before_two["outputs"]
+
+
+def test_gallery_favorites_toggle_filter_bulk_scope_and_trash(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app import db
+
+    rated = replace(
+        main.registry.profiles["sdxl_fast"],
+        id="rated-favorites",
+        rating="nsfw",
+        origin="overlay",
+        enabled=True,
+        requires_models=[],
+        modes=["local"],
+    )
+    monkeypatch.setitem(main.registry.profiles, rated.id, rated)
+    db.set_setting("rated_overlay_consent", "0")
+    _job("first")
+    _job("second")
+    _job("paid", mode="paid")
+    _job(
+        "policy-hidden",
+        profile=rated.id,
+        policy_rating="nsfw",
+        policy_origin="overlay",
+    )
+
+    with TestClient(main.app) as client:
+        invalid = client.post(
+            "/api/jobs/first/favorite?mode=local",
+            json={"favorite": "yes"},
+        )
+        unknown = client.post(
+            "/api/jobs/first/favorite?mode=local",
+            json={"favorite": True, "extra": 1},
+        )
+        foreign = client.post(
+            "/api/jobs/paid/favorite?mode=local",
+            json={"favorite": True},
+        )
+        hidden = client.post(
+            "/api/jobs/policy-hidden/favorite?mode=local",
+            json={"favorite": True},
+        )
+        missing = client.post(
+            "/api/jobs/missing/favorite?mode=local",
+            json={"favorite": True},
+        )
+        favorited = client.post(
+            "/api/jobs/first/favorite?mode=local",
+            json={"favorite": True},
+        )
+        repeated = client.post(
+            "/api/jobs/first/favorite?mode=local",
+            json={"favorite": True},
+        )
+        snapshot = client.get("/api/jobs/first")
+        favorites = client.get("/api/gallery?mode=local&favorites=true")
+        all_local = client.get("/api/gallery?mode=local")
+        bulk = client.post(
+            "/api/gallery/bulk?mode=local",
+            json={
+                "action": "favorite",
+                "ids": ["first", "second", "paid", "missing"],
+            },
+        )
+        bulk_unfavorite = client.post(
+            "/api/gallery/bulk?mode=local",
+            json={"action": "unfavorite", "ids": ["first"]},
+        )
+        trashed = client.post("/api/gallery/second/trash?mode=local")
+        restored = client.post("/api/gallery/second/restore?mode=local")
+        page = client.get("/outputs?mode=local&favorites=1")
+
+    assert invalid.status_code == 400
+    assert unknown.status_code == 400
+    assert foreign.status_code == 404
+    assert hidden.status_code == 404
+    assert missing.status_code == 404
+    assert favorited.status_code == 200
+    assert favorited.json()["changed"] is True
+    assert favorited.json()["item"]["favorite"] is True
+    assert repeated.json()["changed"] is False
+    assert snapshot.json()["favorite"] is True
+    assert [item["id"] for item in favorites.json()["items"]] == ["first"]
+    assert favorites.json()["favorite_count"] == 1
+    assert favorites.json()["favorites"] is True
+    assert favorites.json()["total"] == 1
+    assert all_local.json()["favorite_count"] == 1
+    assert all_local.json()["favorites"] is False
+    assert [item["id"] for item in all_local.json()["items"]] == ["second", "first"]
+    assert bulk.status_code == 207
+    assert bulk.json()["updated"] == ["second"]
+    assert bulk.json()["unchanged"] == ["first"]
+    assert {item["id"] for item in bulk.json()["failed"]} == {"paid", "missing"}
+    assert bulk_unfavorite.status_code == 200
+    assert bulk_unfavorite.json()["updated"] == ["first"]
+    assert trashed.json()["item"]["favorite"] is True
+    assert restored.json()["item"]["favorite"] is True
+    assert 'id="outputs-tab-favorites"' in page.text
+    assert 'aria-selected="true"' in page.text
+    assert 'data-favorite="second"' in page.text
+    assert "job=second" in page.text
+    assert "job=first" not in page.text
+
+
+def test_gallery_favorite_rejects_missing_output_file(temp_db_for_api):
+    import app.main as main
+    from app import config
+
+    _job("gone")
+    (config.OUTPUT_DIR / "gone" / "out.png").unlink()
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/jobs/gone/favorite?mode=local",
+            json={"favorite": True},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Output file is missing"
 
 
 def test_gallery_token_and_legacy_hard_delete_contract(temp_db_for_api, monkeypatch):

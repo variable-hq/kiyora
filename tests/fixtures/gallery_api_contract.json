@@ -12,19 +12,21 @@
     "metadata": {
       "gallery_folder": "string|null",
       "gallery_tags": ["string"],
-      "gallery_trashed_at": "ISO-8601 string|null"
+      "gallery_trashed_at": "ISO-8601 string|null",
+      "favorite": "boolean"
     },
     "legacy_defaults": {
       "gallery_folder": null,
       "gallery_tags": [],
-      "gallery_trashed_at": null
+      "gallery_trashed_at": null,
+      "favorite": false
     }
   },
   "endpoints": [
     {
       "method": "GET",
       "path": "/api/gallery",
-      "query": ["mode", "trashed", "folder", "tag", "limit", "offset"],
+      "query": ["mode", "trashed", "favorites", "folder", "tag", "limit", "offset"],
       "success": 200
     },
     {
@@ -48,9 +50,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/jobs/{job_id}/favorite",
+      "query": ["mode"],
+      "body": {
+        "favorite": "boolean"
+      },
+      "success": 200
+    },
+    {
+      "method": "POST",
       "path": "/api/gallery/bulk",
       "body": {
-        "action": "organize|trash|restore",
+        "action": "organize|trash|restore|favorite|unfavorite",
         "ids": ["job-id"],
         "gallery_folder": "optional for organize",
         "gallery_tags": ["optional for organize"]
@@ -75,6 +86,7 @@
     "tag_unique_case_insensitive": true,
     "control_characters": "rejected",
     "organize_fields_required": true,
+    "favorite_must_be_boolean": true,
     "bulk_ids_unique": true,
     "bulk_ids_max_count": 200
   },
@@ -96,6 +108,8 @@
       "contract": "kiyora-gallery-v1",
       "mode": "local",
       "trashed": false,
+      "favorites": false,
+      "favorite_count": 0,
       "items": [
         {
           "runtime_contract": "kiyora-job-runtime-v1",
@@ -156,6 +170,7 @@
           "notify_discord": false,
           "notify_telegram": false,
           "source": "ui",
+          "favorite": false,
           "paid": null,
           "gallery_folder": "Ideas",
           "gallery_tags": [
@@ -200,7 +215,8 @@
         "id": "job-id",
         "gallery_folder": "Ideas",
         "gallery_tags": ["portrait"],
-        "gallery_trashed_at": null
+        "gallery_trashed_at": null,
+        "favorite": false
       }
     },
     "bulk": {

@@ -4612,6 +4612,7 @@ async def list_jobs(
 async def list_gallery(
     mode: str | None = None,
     trashed: bool = False,
+    favorites: bool = False,
     folder: str | None = None,
     tag: str | None = None,
     limit: int = 200,
@@ -4628,6 +4629,12 @@ async def list_gallery(
         outputs = _existing_gallery_outputs(job)
         if outputs:
             visible.append((job, outputs))
+
+    favorite_count = sum(1 for job, _outputs in visible if bool(job.get("favorite")))
+    if favorites:
+        visible = [
+            entry for entry in visible if bool(entry[0].get("favorite"))
+        ]
 
     folder_counts: dict[str | None, int] = {}
     tag_counts: dict[str, tuple[str, int]] = {}
@@ -4664,6 +4671,8 @@ async def list_gallery(
         "contract": GALLERY_CONTRACT,
         "mode": scope,
         "trashed": trashed,
+        "favorites": favorites,
+        "favorite_count": favorite_count,
         "items": items,
         "total": len(filtered),
         "limit": limit,
@@ -4739,6 +4748,45 @@ async def restore_gallery_job(job_id: str, mode: str | None = None):
     return _gallery_single_result(scope, changed, updated)
 
 
+@app.post("/api/jobs/{job_id}/favorite")
+async def set_job_favorite(job_id: str, payload: dict, mode: str | None = None):
+    scope = _mode_scope(mode)
+    unknown = set(payload) - {"favorite"}
+    if unknown:
+        raise HTTPException(
+            400,
+            f"Unsupported favorite fields: {', '.join(sorted(unknown))}",
+        )
+    favorite = payload.get("favorite")
+    if not isinstance(favorite, bool):
+        raise HTTPException(400, "favorite must be a boolean")
+    policy = rating_policy.current()
+    job = db.get_job(job_id)
+    if (
+        job is None
+        or (scope is not None and job.get("mode") != scope)
+        or not _job_allowed(job, policy=policy)
+    ):
+        raise HTTPException(404, "Job not found")
+    if not _existing_gallery_outputs(job):
+        raise HTTPException(404, "Output file is missing")
+    changed, updated = db.update_gallery_job(
+        job_id,
+        mode=scope,
+        favorite=favorite,
+    )
+    if updated is None:
+        raise HTTPException(404, "Job not found")
+    event(
+        "job_favorite_changed",
+        job_id=job_id,
+        mode=scope,
+        favorite=favorite,
+        changed=changed,
+    )
+    return _gallery_single_result(scope, changed, updated)
+
+
 @app.post("/api/gallery/bulk")
 async def bulk_gallery(
     payload: dict,
@@ -4746,8 +4794,11 @@ async def bulk_gallery(
 ):
     scope = _mode_scope(mode)
     action = str(payload.get("action") or "").strip().lower()
-    if action not in {"organize", "trash", "restore"}:
-        raise HTTPException(400, "action must be organize, trash, or restore")
+    if action not in {"organize", "trash", "restore", "favorite", "unfavorite"}:
+        raise HTTPException(
+            400,
+            "action must be organize, trash, restore, favorite, or unfavorite",
+        )
     ids = payload.get("ids")
     if not isinstance(ids, list) or not ids:
         raise HTTPException(400, "ids must be a non-empty list")
@@ -4809,6 +4860,12 @@ async def bulk_gallery(
                 job_id,
                 mode=scope,
                 **updates,
+            )
+        elif action in {"favorite", "unfavorite"}:
+            changed, current = db.update_gallery_job(
+                job_id,
+                mode=scope,
+                favorite=action == "favorite",
             )
         else:
             changed, current = db.update_gallery_job(
@@ -6368,10 +6425,18 @@ async def outputs_gallery(request: Request):
         for item in db.list_gallery_jobs(
             mode=mode,
             trashed=False,
-            limit=400,
         )
-        if _job_allowed(item)
+        if _job_allowed(item) and _existing_gallery_outputs(item)
     ]
+    favorite_count = sum(1 for item in jobs if bool(item.get("favorite")))
+    favorites = (
+        request.query_params.get("favorites", "").strip().lower()
+        in {"1", "true", "yes"}
+    )
+    if favorites:
+        jobs = [item for item in jobs if bool(item.get("favorite"))]
+    truncated = len(jobs) >= 400
+    jobs = jobs[:400]
     cards: list[dict] = []
     for job in jobs:
         raw_outputs = job.get("outputs") or []
@@ -6411,6 +6476,7 @@ async def outputs_gallery(request: Request):
             "thumb": _with_token(f"/media/thumbnails/{job['id']}.jpg", token)
             if first_kind in {"image", "video"} else None,
             "video": any(item["kind"] == "video" for item in files),
+            "favorite": bool(job.get("favorite")),
             "job_url": _scoped_url(f"/?job={job['id']}", mode, token),
         })
     return templates.TemplateResponse(
@@ -6422,7 +6488,9 @@ async def outputs_gallery(request: Request):
             "asset_version": _asset_version(),
             "cards": cards,
             "file_count": sum(len(card["files"]) for card in cards),
-            "truncated": len(jobs) >= 400,
+            "truncated": truncated,
+            "favorites": favorites,
+            "favorite_count": favorite_count,
             "mode": mode,
             "paid_available": bool(_paid_scope_backends()),
             "local_url": _scoped_url("/outputs", "local", token),

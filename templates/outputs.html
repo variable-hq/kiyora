@@ -32,6 +32,15 @@
 
   <main class="outputs-main">
     <h1 class="sr-only">Outputs</h1>
+    <div class="outputs-tabs" role="tablist" aria-label="Outputs views">
+      <button class="outputs-tab{{ ' active' if not favorites else '' }}" id="outputs-tab-all"
+              type="button" role="tab" aria-selected="{{ 'false' if favorites else 'true' }}"
+              aria-controls="outputs-grid" tabindex="{{ '-1' if favorites else '0' }}">All</button>
+      <button class="outputs-tab{{ ' active' if favorites else '' }}" id="outputs-tab-favorites"
+              type="button" role="tab" aria-selected="{{ 'true' if favorites else 'false' }}"
+              aria-controls="outputs-grid" tabindex="{{ '0' if favorites else '-1' }}">Favorites
+        <span class="outputs-tab-count" id="outputs-favorites-count">{{ favorite_count }}</span></button>
+    </div>
     <div class="outputs-tools">
       <label class="outputs-search">
         <span class="sr-only">Search this page</span>
@@ -64,6 +73,8 @@
            role="group" aria-label="Selected output actions">
         <span class="tiny muted" id="outputs-selected-count">0 selected</span>
         <button class="ghost small" id="outputs-bulk-organize" type="button">Organize</button>
+        <button class="ghost small" id="outputs-bulk-favorite" type="button">Favorite</button>
+        <button class="ghost small" id="outputs-bulk-unfavorite" type="button">Unfavorite</button>
         <button class="ghost small" id="outputs-bulk-trash" type="button">Move selected to trash</button>
         <button class="ghost small" id="outputs-clear-selection" type="button">Clear</button>
       </div>
@@ -96,8 +107,16 @@
           <span class="output-kind">{{ card.profile }}</span>
         </a>
         <div class="output-body">
-          <a class="output-title" href="{{ card.job_url }}"
-             title="{{ card.prompt or card.title }}">{{ card.title }}</a>
+          <div class="output-title-row">
+            <a class="output-title" href="{{ card.job_url }}"
+               title="{{ card.prompt or card.title }}">{{ card.title }}</a>
+            <button class="output-favorite{{ ' on' if card.favorite else '' }}" type="button"
+                    data-favorite="{{ card.id }}" aria-pressed="{{ 'true' if card.favorite else 'false' }}"
+                    title="{{ 'Remove from favorites' if card.favorite else 'Favorite result' }}"
+                    aria-label="Favorite {{ card.title }}">
+              <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-star"></use></svg>
+            </button>
+          </div>
           <div class="output-meta tiny muted">{{ card.when }}{% if card.files|length > 1 %} · {{ card.files|length }} files{% endif %}</div>
           {% if card.files|length > 1 %}
           <div class="output-files">
@@ -124,7 +143,7 @@
     </section>
     {% if not cards %}
     <p class="muted" id="outputs-empty-fallback">
-      No outputs yet.
+      {{ "No favorites yet." if favorites else "No outputs yet." }}
       <a href="{{ home_url }}">
         Generate something
         <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-arrow-right"></use></svg>

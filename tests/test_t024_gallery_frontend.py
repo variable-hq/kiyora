@@ -46,7 +46,8 @@ def test_gallery_bulk_reports_distinct_item_outcomes_without_hard_delete():
     assert "body.failed || []" in js
     assert "new Set([...groups.unchanged, ...groups.failed.keys()])" in js
     assert "updated: response.changed" in js
-    assert "/api/jobs/" not in js or "use-as-input" in js
+    assert js.count("/api/jobs/") == 1
+    assert "/api/jobs/${escapeId(id)}/favorite" in js
     assert 'data-delete=' not in html
     assert "method: \"DELETE\"" not in js
 
@@ -118,6 +119,34 @@ def test_gallery_actions_sit_below_output_details():
     assert "\n  z-index:" not in rule
     assert "margin-top: auto;" in rule
     assert "padding: 0 12px 12px;" in rule
+
+
+def test_gallery_favorites_tabs_and_star_controls_are_wired():
+    html = (ROOT / "templates/outputs.html").read_text()
+    js = (ROOT / "static/outputs.js").read_text()
+    css = (ROOT / "static/outputs.css").read_text()
+    icons = (ROOT / "static/icons.svg").read_text()
+
+    assert 'id="outputs-tab-all"' in html
+    assert 'id="outputs-tab-favorites"' in html
+    assert 'id="outputs-favorites-count"' in html
+    assert 'id="outputs-bulk-favorite"' in html
+    assert 'id="outputs-bulk-unfavorite"' in html
+    assert 'class="output-title-row"' in html
+    assert 'data-favorite="{{ card.id }}"' in html
+    assert 'aria-label="Favorite {{ card.title }}"' in html
+    assert "icon-star" in icons
+    assert 'icon("star")' in js
+    assert 'apiParams.set("favorites", "true")' in js
+    assert '`/api/jobs/${escapeId(id)}/favorite?mode=${mode}`' in js
+    assert 'bulk("favorite")' in js
+    assert 'bulk("unfavorite")' in js
+    assert "function setFavoriteButtonState" in js
+    assert "state.favoritePending" in js
+    assert 'button.setAttribute("aria-disabled", "true")' in js
+    assert 'button.setAttribute("aria-label", `Favorite ${title}`)' in js
+    assert ".output-title-row" in css
+    assert ".output-favorite.on" in css
 
 
 def test_gallery_fixture():

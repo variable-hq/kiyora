@@ -216,6 +216,26 @@ def test_history_results_use_native_keyboard_open_controls():
     assert 'item.addEventListener("click"' not in js
 
 
+def test_result_favorite_toggle_is_wired():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    assert 'id="btn-favorite"' in html
+    assert 'aria-pressed="false"' in html
+    assert "icons.svg#icon-star" in html
+    assert "function renderFavoriteButton" in js
+    assert "async function toggleFavorite" in js
+    assert '"/favorite"' in js
+    assert "state.favoritePending" in js
+    assert "button.disabled = Boolean(job" not in js
+    assert 'button.setAttribute("aria-disabled", "true")' in js
+    assert 'button.setAttribute("aria-label", `Favorite ${job ? jobTitle(job) : "result"}`)' in js
+    assert '$("#btn-favorite").addEventListener("click", toggleFavorite)' in js
+    assert "#btn-favorite.on" in css
+    assert "#btn-favorite.on svg { fill: currentColor; }" in css
+
+
 def test_history_controls_support_first_page_twenty_results_and_inline_see_all():
     html = (ROOT / "templates/index.html").read_text()
     js = (ROOT / "static/app.js").read_text()

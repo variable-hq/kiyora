@@ -97,7 +97,10 @@ and [kira.md](guides/kira.md).
 - Jobs: `POST /api/jobs`, `GET /api/jobs`, `GET /api/jobs/{id}/neighbors`
   (full-history adjacent results for the Result view),
   `GET /api/jobs/{id}/events` (SSE),
-  `POST /api/jobs/{id}/{cancel|retry|revise|upscale}`, `DELETE /api/jobs/{id}`.
+  `POST /api/jobs/{id}/{cancel|retry|revise|upscale}`, `DELETE /api/jobs/{id}`,
+  `POST /api/jobs/{id}/favorite` (`{"favorite": true|false}` for the job-level
+  favorite shared with the gallery). `GET /api/gallery?favorites=true` filters
+  the gallery and `POST /api/gallery/bulk` accepts `favorite`/`unfavorite`.
 - Studio: `GET /api/studio/templates`, `GET|POST /api/studio/projects`,
   `GET|PATCH|DELETE /api/studio/projects/{id}`,
   `POST /api/studio/projects/{id}/{draft|lock|unlock|items|batch|batch-pause|stitch|export}`,
@@ -157,8 +160,8 @@ and [kira.md](guides/kira.md).
 - Result (centre, `#monitor`): the state chip `#monitor-job-status`,
   `#monitor-profile`, `#result-recipe-badge`, `#result-empty`, `#result-media`,
   `#result-error`, `#result-count` (n / N), `#result-actions`,  `#btn-result-prev`/`#btn-result-next` (left/right arrows: left toward latest, right toward past across all results independently of History pagination; Left/Right keys work while the Result view is active) and the icon group
-  `#result-icon-group` with `#btn-download`, `#btn-open-folder`, `#btn-delete`
-  and `#btn-retry`, the `#result-zoom` controls (`#btn-result-zoom-out`,
+  `#result-icon-group` with `#btn-download`, `#btn-favorite`,
+  `#btn-open-folder`, `#btn-delete` and `#btn-retry`, the `#result-zoom` controls (`#btn-result-zoom-out`,
   `#btn-result-zoom-reset`, `#btn-result-zoom-in`) and drag-to-pan on `#monitor`,
   plus `#btn-use-input`, `#btn-upscale-2`,
   `#btn-compare-parent`, `#btn-compare-reference`, `#btn-cancel`,
@@ -243,7 +246,10 @@ and [kira.md](guides/kira.md).
     a **Test** button), `#paid-confirm` and `#paid-ledger` (last five rows).
   Paths and inbound intake live in the Docs modal.
 - Docs modal: `#docs-modal`, tabs `guide` (README) and `paths`; `#btn-docs` in the
-  header; `#btn-see-all` in History opens the `/outputs` gallery.
+  header; `#btn-see-all` in History opens the `/outputs` gallery. The gallery has
+  `#outputs-tab-all` / `#outputs-tab-favorites` tabs (the selected tab uses
+  `?favorites=1`), a star inline with each card title (`data-favorite`), and
+  `#outputs-bulk-favorite` / `#outputs-bulk-unfavorite` bulk actions.
 - Studio view: `#view-studio` (the Create view is `#view-create`), with
   `#studio-project-name`, `#studio-project-list` (Image and Video groups; each
   project tile carries rename, refresh and delete icon buttons),

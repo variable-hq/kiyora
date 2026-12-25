@@ -368,6 +368,9 @@ button:disabled { cursor: not-allowed; }
   color: var(--text);
 }
 .ib.on, .top-icon.on { background: var(--signal-tint); color: var(--signal); border-color: var(--signal); }
+#btn-favorite.on { background: var(--warn-tint); color: var(--warn); border-color: var(--warn); }
+#btn-favorite.on svg { fill: currentColor; }
+#btn-favorite[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .ib.bd { border-color: var(--ctl); background: var(--raised); }
 .ib.sm { width: 24px; height: 24px; }
 .ib.danger, .ib.icon-action-danger { color: var(--muted); background: transparent; border-color: transparent; font-weight: 500; }

@@ -115,6 +115,7 @@ const state = {
   poller: null,
   watchedJobId: null,
   runtimeRecoveryActionId: null,
+  favoritePending: new Set(),
   kiyoraStopping: false,
   kiyoraOffline: 0,
   restarting: false,
@@ -5227,6 +5228,26 @@ function renderJobDetails(job) {
   if (job.created_at) addSetting(settings, "Created", new Date(job.created_at).toLocaleString());
 }
 
+function renderFavoriteButton(job) {
+  const button = $("#btn-favorite");
+  if (!button) return;
+  const hasOutput = Boolean(job && job.outputs && job.outputs.length);
+  button.classList.toggle("hidden", !hasOutput);
+  const favorite = Boolean(job && job.favorite);
+  button.classList.toggle("on", favorite);
+  button.setAttribute("aria-pressed", String(favorite));
+  button.title = favorite ? "Remove from favorites" : "Favorite result";
+  button.setAttribute("aria-label", `Favorite ${job ? jobTitle(job) : "result"}`);
+  const pending = Boolean(job && state.favoritePending?.has(job.id));
+  if (pending) {
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+  } else {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function renderJob(job) {
   const previousId = state.currentJob && state.currentJob.id;
   state.currentJob = job;
@@ -5497,6 +5518,7 @@ function renderJob(job) {
   ]) {
     $("#" + id).classList.toggle("hidden", !hasOutput);
   }
+  renderFavoriteButton(job);
   const recipeName = job.recipe_name
     || (job.recipe_id ? state.recipes.find((item) => item.id === job.recipe_id)?.name : null);
   const recipeBadge = $("#result-recipe-badge");
@@ -9293,6 +9315,39 @@ async function revealOutputs() {
   }
 }
 
+async function toggleFavorite() {
+  const job = state.currentJob;
+  if (!job || !job.outputs?.length) return;
+  if (state.favoritePending?.has(job.id)) return;
+  const id = job.id;
+  const previous = Boolean(job.favorite);
+  const target = !previous;
+  state.favoritePending.add(id);
+  job.favorite = target;
+  renderFavoriteButton(job);
+  try {
+    const data = await api(
+      scopedPath(
+        "/api/jobs/" + encodeURIComponent(id) + "/favorite",
+        job.mode || state.mode,
+      ),
+      { method: "POST", json: { favorite: target } },
+    );
+    const favorite = Boolean(data?.item?.favorite ?? data?.favorite ?? target);
+    if (state.currentJob?.id === id) state.currentJob.favorite = favorite;
+    const historyJob = (state.historyJobs || []).find((item) => item.id === id);
+    if (historyJob) historyJob.favorite = favorite;
+    if (state.latestJob?.id === id) state.latestJob.favorite = favorite;
+    toast(favorite ? "Added to favorites" : "Removed from favorites", "ok");
+  } catch (error) {
+    if (state.currentJob?.id === id) state.currentJob.favorite = previous;
+    toast(error.message || "Could not update favorite.", "error");
+  } finally {
+    state.favoritePending.delete(id);
+    if (state.currentJob?.id === id) renderFavoriteButton(state.currentJob);
+  }
+}
+
 async function openResultFolder() {
   const job = state.currentJob;
   if (!job) return;
@@ -9462,6 +9517,7 @@ function resetResult() {
   for (const id of ["btn-download", "btn-open-folder", "btn-delete", "btn-retry"]) {
     $("#" + id).classList.add("hidden");
   }
+  renderFavoriteButton(null);
   $("#result-icon-group").classList.add("hidden");
   renderTransportMeta(null);
   updateReviseButton();
@@ -11549,6 +11605,7 @@ function bind() {
   $("#job-status").addEventListener("click", openLatestJob);
   $("#monitor-job-status").addEventListener("click", openLatestJob);
   $("#btn-retry").addEventListener("click", retryJob);
+  $("#btn-favorite").addEventListener("click", toggleFavorite);
   $("#btn-open-folder").addEventListener("click", openResultFolder);
   $("#btn-revise-submit").addEventListener("click", reviseImage);
   $("#btn-describe-prompt").addEventListener("click", describeAsPrompt);

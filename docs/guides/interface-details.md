@@ -62,10 +62,12 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 **Result panel**
 
 Live progress, the output, and actions. The header keeps **Download**,
-**Open in folder**, **Delete** and **Re-run** as icons beside the left/right
-result arrows. The left arrow walks toward the latest result and the right
-arrow toward past results; while the Result view is active (clicked or focused),
-**Left** and **Right** arrow keys follow the same order. The arrows walk every saved result, independent
+**Favorite**, **Open in folder**, **Delete** and **Re-run** as icons beside the
+left/right result arrows. **Favorite** toggles a gold star for the whole result
+job and matches the same control in the Outputs gallery. The left arrow walks
+toward the latest result and the right arrow toward past results; while the
+Result view is active (clicked or focused), **Left** and **Right** arrow keys
+follow the same order. The arrows walk every saved result, independent
 of the History tab's current page and page size. The output itself has the same zoom controls
 as Compare (− / percentage / +, 25% to 500%): click and drag a zoomed image or
 video to pan, and reset returns to 100% with pan cleared. On a zoomed video the
@@ -135,7 +137,10 @@ and move focus with the selected row. **See all** opens a browser gallery of
 every output, with thumbnails and a filter box. Clicking a thumbnail reopens that
 job in the Result pane; extra file chips open inline. Each card has download,
 open-folder, reference, organize and delete icon actions in a footer at the
-bottom of each card, below its details.
+bottom of each card, below its details. A star inline with the card title
+favorites the result. The **All** and **Favorites** tabs filter the gallery;
+Favorites shows favorited outputs and respects **Show trash**. The selection bar
+can also favorite or unfavorite the selected results.
 
 **Compare** — hover any result image and click **Compare**, or use the ⇄ button
 on a history row, to fill slots A and B. The modal switches between an overlay
