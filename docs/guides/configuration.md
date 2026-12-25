@@ -38,6 +38,8 @@ Derived defaults:
 - models (writable primary root): `<data>/models`
 - extra read-only model sources: `KIYORA_MODEL_PATHS` / `[models].paths`; UI-approved sources are stored in `<data>/model_sources.json`
 - ComfyUI inputs: `~/.local/share/ai/inputs` until the T005 service handoff
+- managed stable-diffusion.cpp runtime: `<data>/stable-diffusion-cpp/`
+- stable-diffusion.cpp API key file: `<state>/stable-diffusion-cpp/api-key`
 - recipes: `<data>/recipes.json`
 - database: `<state>/kiyora.db`
 - logs and error artifacts: `<state>/logs`
@@ -66,9 +68,20 @@ assets_dir = "/opt/kiyora/share"
 host = "127.0.0.1"
 port = 7860
 
+[engine]
+# auto uses the stored Settings selection, falling back to ComfyUI.
+# comfyui and stable_diffusion_cpp win over the stored selection.
+id = "auto"
+
 [comfyui]
 url = "http://127.0.0.1:8188"
 command = ["/opt/ComfyUI/.venv/bin/python", "main.py", "--listen", "127.0.0.1"]
+
+[stable_diffusion_cpp]
+url = "http://127.0.0.1:8368"
+# Optional adopted command or binary. Leave unset to use the Kiyora-managed runtime.
+# command = ["/opt/stable-diffusion.cpp/sd-server", "--model-dir", "/var/lib/kiyora/models"]
+# binary = "/opt/stable-diffusion.cpp/sd-server"
 
 [llm]
 url = "http://127.0.0.1:8080"
@@ -103,13 +116,34 @@ variables below; a repository `.env` is not loaded implicitly.
 | `KIYORA_UI_TOKEN` | *(empty)* | optional bearer for UI + `/api/*` |
 | `KIYORA_INTAKE_TOKEN` | *(empty = no check)* | `/api/intake` shared secret |
 
+### Local engines
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `KIYORA_ENGINE` | `auto` | local engine: `auto`, `comfyui` or `stable_diffusion_cpp` (`[engine].id` or `[engine].engine`); an explicit value wins over the stored UI selection, while `auto` falls back to ComfyUI when none is stored |
+| `KIYORA_SDCPP_URL` | `http://127.0.0.1:8368` | stable-diffusion.cpp endpoint (`[stable_diffusion_cpp].url`); must be loopback for a Kiyora-managed start |
+| `KIYORA_SDCPP_COMMAND` | *(empty)* | explicit start command array for stable-diffusion.cpp (`[stable_diffusion_cpp].command`) |
+| `KIYORA_SDCPP_BINARY` | *(empty)* | adopted single binary or command string (`[stable_diffusion_cpp].binary`, string or array); supports `~` |
+| `KIYORA_SDCPP_WORKDIR` | `<data>` | working directory for a configured or managed start (`[stable_diffusion_cpp].working_dir`) |
+| `KIYORA_SDCPP_API_KEY_FILE` | `<state>/stable-diffusion-cpp/api-key` | private API key file passed to managed starts (`[stable_diffusion_cpp].api_key_file`) |
+
+The UI stores the selected engine, adopted path and optional backend in SQLite
+settings (`engine`, `engine_path_<engine>`, `engine_backend_<engine>`). A
+confirmed `/api/engines/probe` also records verification metadata (path, binary,
+version, SHA-256, contract and backend); changing the stored path or backend
+clears it, and an adopted binary launches only when that exact path and hash pass
+the probe. Configuration env/TOML previews the same engine names (`comfyui`,
+`stable_diffusion_cpp`). Requirements, selection policy, discovery and probe
+security are in [local-engines.md](../reference/local-engines.md).
+
 ### ComfyUI and models
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `KIYORA_COMFY_URL` | `http://127.0.0.1:8188` | ComfyUI endpoint |
+| `KIYORA_COMFY_COMMAND` | *(empty)* | explicit ComfyUI start command array (`[comfyui].command`) |
 | `KIYORA_COMFY_INPUT_DIR` | `~/.local/share/ai/inputs` | where the current local ComfyUI reads inputs |
-| `KIYORA_MODELS_DIR` | `<data>/models` | writable primary models root and `requires_models` checks |
+| `KIYORA_MODELS_DIR` | `<data>/models` | writable primary models root shared by both engines |
 | `KIYORA_MODEL_PATHS` | *(empty)* | path-separated extra **read-only** model source roots; `[models].paths` is the TOML equivalent |
 | `KIYORA_LLM_URL` | `http://127.0.0.1:8080` | llama.cpp server |
 | `KIYORA_BACKENDS_FILE` | `<assets>/backends.json` | optional multi-backend config |

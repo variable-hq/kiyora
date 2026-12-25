@@ -380,6 +380,63 @@ def test_stack_requires_an_explicit_start_command(monkeypatch):
         asyncio.run(manager.start_all())
 
 
+@pytest.mark.parametrize(
+    ("engine", "expected"),
+    [
+        ("comfyui", {"comfy", "llm"}),
+        ("stable_diffusion_cpp", {"stable_diffusion_cpp", "llm"}),
+    ],
+)
+def test_start_all_starts_only_the_active_engine_and_llm(
+    monkeypatch, engine, expected
+):
+    from app import stack
+
+    manager = stack.StackManager()
+    calls = []
+
+    async def start(service_id):
+        calls.append(service_id)
+        return {"id": service_id}
+
+    async def all_status():
+        return {"ready": True}
+
+    monkeypatch.setattr(stack, "active_local_engine", lambda: engine)
+    monkeypatch.setattr(manager, "start", start)
+    monkeypatch.setattr(manager, "all_status", all_status)
+    if engine == "stable_diffusion_cpp":
+        service = dataclasses.replace(stack.SERVICES["comfy"], command=None)
+        monkeypatch.setitem(stack.SERVICES, "comfy", service)
+
+    result = asyncio.run(manager.start_all())
+
+    assert set(calls) == expected
+    assert result == {"ready": True}
+
+
+@pytest.mark.parametrize("failing_service", ["stable_diffusion_cpp", "llm"])
+def test_start_all_raises_active_service_errors(monkeypatch, failing_service):
+    from app import stack
+
+    manager = stack.StackManager()
+
+    async def start(service_id):
+        if service_id == failing_service:
+            raise stack.StackError(f"{service_id} failed")
+        return {"id": service_id}
+
+    monkeypatch.setattr(
+        stack,
+        "active_local_engine",
+        lambda: "stable_diffusion_cpp",
+    )
+    monkeypatch.setattr(manager, "start", start)
+
+    with pytest.raises(stack.StackError, match=f"{failing_service} failed"):
+        asyncio.run(manager.start_all())
+
+
 def test_mode_banner_carries_mode_and_nsfw():
     from app import chat, sandbox
 
@@ -474,7 +531,7 @@ def test_probe_uses_readable_network_detail(monkeypatch):
         async def __aexit__(self, *_args):
             return None
 
-        async def get(self, _url):
+        async def get(self, _url, **_kwargs):
             raise stack.httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(
@@ -483,9 +540,7 @@ def test_probe_uses_readable_network_detail(monkeypatch):
         lambda **_kwargs: FailingClient(),
     )
 
-    ok, detail = asyncio.run(
-        stack.StackManager()._probe(stack.SERVICES["llm"])
-    )
+    ok, detail = asyncio.run(stack.StackManager()._probe(stack.SERVICES["llm"]))
 
     assert ok is False
     assert detail == "not accepting connections yet"
@@ -500,7 +555,8 @@ def test_stack_runs_the_configured_start_command(tmp_path, monkeypatch):
 
     script = tmp_path / "start-service.sh"
     marker = tmp_path / "started"
-    script.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    stop = tmp_path / "stop"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\nwhile [ ! -f {stop} ]; do sleep 0.05; done\n")
     script.chmod(0o755)
     service = dataclasses.replace(
         stack.SERVICES["llm"],
@@ -508,6 +564,7 @@ def test_stack_runs_the_configured_start_command(tmp_path, monkeypatch):
         working_dir=tmp_path,
     )
     monkeypatch.setitem(stack.SERVICES, "llm", service)
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path / "state")
     manager = stack.StackManager()
     calls = 0
 
@@ -532,14 +589,22 @@ def test_stack_runs_the_configured_start_command(tmp_path, monkeypatch):
             "working_dir": str(tmp_path),
         },
     )
-    result = asyncio.run(manager.start("llm"))
+    try:
+        result = asyncio.run(manager.start("llm"))
 
-    assert result["state"] == "starting"
-    for _ in range(20):
-        if marker.is_file():
-            break
-        time.sleep(0.05)
-    assert marker.is_file()
+        assert result["state"] == "starting"
+        for _ in range(20):
+            if marker.is_file():
+                break
+            time.sleep(0.05)
+        assert marker.is_file()
+    finally:
+        stop.write_text("stop", encoding="utf-8")
+        pid = stack._read_pid(service)
+        for _ in range(100):
+            if pid is None or not stack._alive(pid):
+                break
+            time.sleep(0.02)
 
 
 def test_owned_pid_identity_matches_configured_nondefault_command(
@@ -621,6 +686,99 @@ def test_owned_allows_wrapper_script_exec_transition(tmp_path, monkeypatch):
     reused_pid = {**after_exec, "start_id": "start-b"}
     monkeypatch.setattr(stack, "_process_identity", lambda pid: reused_pid)
     assert stack._owned(service, 4242) is False
+
+
+def test_start_service_raises_when_process_exits_or_identity_fails(
+    tmp_path,
+    monkeypatch,
+):
+    from app import stack
+
+    service = dataclasses.replace(
+        stack.SERVICES["llm"],
+        command=("/tmp/start-llm.sh",),
+        working_dir=tmp_path,
+    )
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+    identity = {
+        "pid": 4242,
+        "argv": ["/bin/bash", "/tmp/start-llm.sh"],
+        "executable": "/usr/bin/bash",
+        "start_id": "start-a",
+        "working_dir": str(tmp_path),
+        "session_id": 4242,
+    }
+
+    class ExitedProcess:
+        pid = 4242
+
+        def poll(self):
+            return 3
+
+    async def cleanup(process):
+        assert process.pid == 4242
+        return True
+
+    monkeypatch.setattr(stack, "_process_identity", lambda pid: identity)
+    monkeypatch.setattr(
+        stack.StackManager,
+        "_cleanup_spawned_process",
+        classmethod(lambda cls, process: cleanup(process)),
+    )
+    monkeypatch.setattr(
+        stack.subprocess,
+        "Popen",
+        lambda *args, **kwargs: ExitedProcess(),
+    )
+    manager = stack.StackManager()
+
+    with pytest.raises(stack.StackError, match="exited during startup with code 3"):
+        asyncio.run(manager._start_service("llm", service))
+
+    assert not (tmp_path / "llm.pid").exists()
+    assert not (tmp_path / "llm.json").exists()
+
+
+def test_start_service_cleans_up_spawned_group_after_identity_failure(
+    tmp_path,
+    monkeypatch,
+):
+    import os
+    import time
+
+    from app import stack
+
+    child_pid_file = tmp_path / "child.pid"
+    shell_pid_file = tmp_path / "shell.pid"
+    script = f"sleep 30 & echo $! > {child_pid_file}; echo $$ > {shell_pid_file}; wait"
+    service = dataclasses.replace(
+        stack.SERVICES["llm"],
+        command=("/bin/sh", "-c", script),
+        working_dir=tmp_path,
+    )
+    monkeypatch.setattr(stack, "STATE_DIR", tmp_path)
+
+    def missing_identity(_pid):
+        deadline = time.monotonic() + 5
+        while not child_pid_file.is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return None
+
+    monkeypatch.setattr(stack, "_process_identity", missing_identity)
+    manager = stack.StackManager()
+
+    with pytest.raises(stack.StackError, match="could not verify"):
+        asyncio.run(manager._start_service("llm", service))
+
+    assert child_pid_file.is_file()
+    assert shell_pid_file.is_file()
+    child_pid = int(child_pid_file.read_text().strip())
+    shell_pid = int(shell_pid_file.read_text().strip())
+    assert not stack._alive(child_pid)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(shell_pid, 0)
+    assert not (tmp_path / "llm.pid").exists()
+    assert not (tmp_path / "llm.json").exists()
 
 
 def test_start_service_keeps_pid_after_wrapper_exec(tmp_path, monkeypatch):

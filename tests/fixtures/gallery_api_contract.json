@@ -103,6 +103,7 @@
           "profile": "sdxl_fast",
           "title": "Fixture Card",
           "backend": "local",
+          "engine": "comfyui",
           "mode": "local",
           "prompt": "portrait in soft light",
           "negative": "",

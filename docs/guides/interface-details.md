@@ -8,25 +8,30 @@ The full behaviour of the Create view, result viewer, history, compare and metri
 - **Command bar (⌘K / Ctrl+K)** — search, run a command or ask Kira.
 - **Create / Studio** — switches between the prompt workspace and the project
   workspace.
-- **Status pill** — Ready, Starting, Partial, Offline or Error for ComfyUI and the
-  LLM; Generating while the queue is busy. Start and stop services in
-  **Settings → Services**.
+- **Status pill** — Ready, Starting, Partial, Offline or Error for the active local
+  engine (ComfyUI or stable-diffusion.cpp) and the LLM; Generating while the queue
+  is busy. Start and stop services in **Settings → Services**.
 - **Kira** — opens the assistant panel. **Theme** switches Tide (dark) and Mist (light).
 - **Docs** — the README rendered in-app, plus a **Paths** tab with runtime folders and service endpoints.
 - **Paid** — there is no scope switch. Paid profiles sit under the Local ones in the
   profile picker with a gold coin chip, and Generate shows the estimate. Paid stays
   disabled until a remote backend is configured and Kiyora restarted.
 - **Settings** — the global power toggle, free-memory and restart-Kiyora actions, live GPU/VRAM/RAM usage, the Custom models onboarding card and Model Manager, the assistant provider and studio notes, notifications, paid budget with backend health, recent ledger and confirm-to-spend (Paid scope), and the adult/NSFW policy.
-- **Settings → Models → Custom models** — shows the resolved models root, ComfyUI-reported folders with authority badges, warnings, missing profile requirements and a bounded read-only inventory. **Copy path**, **Open folder**, **Reload profiles**, **Read model guide** and **Review workflow import** work without a terminal, and failed operations offer **Ask Kira**. See [custom-models.md](custom-models.md).
+- **Settings → Models → Local engine** — shows ComfyUI and stable-diffusion.cpp cards with accessible hover/focus tooltips, verdicts, detected values, reasons, requirement rows, override acknowledgments and the no-default warning when detection is unreliable or neither qualifies. **Point to an existing install** offers a path field and **Check path**; **Use checked path** saves the confirmed choice. See [local-engines.md](../reference/local-engines.md).
+- **Settings → Models → Custom models** — shows the resolved models root, active-engine-reported folders with authority badges, warnings, missing profile requirements and a bounded read-only inventory. **Copy path**, **Open folder**, **Reload profiles**, **Read model guide** and **Review workflow import** work without a terminal, and failed operations offer **Ask Kira**. See [custom-models.md](custom-models.md).
 - **Ask Kira handoff** — Ask Kira buttons prefill the chat input with context (never auto-send), and `/?chat=1&ask=<text>` opens Kira with the text prefilled while keeping other deep-link parameters.
 
 **Create panel**
 
-- **Profile** — what kind of job to run. Grouped **Image / Edit / Video / Utility**.
-  If the selected profile's models are missing, the composer shows a structured
-  **Missing models** warning with the exact filenames and **Copy required
-  filenames**, **Open models folder**, **Reload profiles** and **Ask Kira**
-  actions. See [custom-models.md](custom-models.md).
+- **Profile** — what kind of job to run on the active local engine. Grouped
+  **Image / Edit / Video / Utility**. Profiles without a
+  `stable_diffusion_cpp.json` sidecar stay on ComfyUI and show a requires-ComfyUI
+  explanation when stable-diffusion.cpp is active. If the selected profile's
+  models are missing, the composer shows a structured **Missing models** warning
+  with the exact engine-specific filenames and **Copy required filenames**,
+  **Open models folder**, **Reload profiles** and **Ask Kira** actions. See
+  [custom-models.md](custom-models.md) and
+  [local-engines.md](../reference/local-engines.md).
 - **Prompt / Negative** — the description and exclusions.
 - **Enhance prompt** — rewrites a short prompt with the assistant provider chosen in Settings → Assistant → Provider (local Qwen by default), the same one Chat uses.
 - **Drop zone** — image or video input for edit/animate profiles. It is hidden

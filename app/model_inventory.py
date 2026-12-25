@@ -173,11 +173,33 @@ def _profile_fields(profile: Any) -> dict[str, Any]:
         profile_id = str(getattr(profile, "id", "") or "")
         name = str(getattr(profile, "name", "") or profile_id)
         kind = str(getattr(profile, "kind", "") or "image")
-        requires = [
-            str(item)
-            for item in (getattr(profile, "requires_models", ()) or ())
-            if isinstance(item, str)
-        ]
+        requires: list[str] = []
+        requirements_fn = getattr(profile, "requirements_for_engine", None)
+        if callable(requirements_fn):
+            try:
+                requirements = list(requirements_fn() or ())
+            except Exception:
+                requirements = []
+            requires = [
+                str(item) for item in requirements if isinstance(item, str)
+            ]
+        options_fn = getattr(profile, "model_options_for_engine", None)
+        if callable(options_fn):
+            try:
+                for option in options_fn() or ():
+                    if isinstance(option, Mapping):
+                        for item in option.get("requires_models") or ():
+                            text = str(item)
+                            if text and text not in requires:
+                                requires.append(text)
+            except Exception:
+                pass
+        if not requires:
+            requires = [
+                str(item)
+                for item in (getattr(profile, "requires_models", ()) or ())
+                if isinstance(item, str)
+            ]
         enabled = bool(getattr(profile, "enabled", True))
     return {
         "id": profile_id,

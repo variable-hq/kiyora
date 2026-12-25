@@ -16,6 +16,7 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^[0-9a-f]{40,64}$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_ENGINES = {"comfyui", "stable_diffusion_cpp"}
 _ARTIFACT_KEYS = {
     "id",
     "role",
@@ -61,10 +62,11 @@ _VARIANT_KEYS = {
     "fallback_variant_ids",
     "notes",
     "rating",
+    "engines",
 }
 _BUNDLE_KEYS = {"id", "name", "kind", "default", "description", "variants"}
 _ROOT_KEYS = {"schema_version", "generated_at", "bundles"}
-_BACKENDS = {"cuda", "rocm", "vulkan", "mps", "cpu"}
+_BACKENDS = {"cuda", "rocm", "vulkan", "mps", "metal", "cpu"}
 _ROLES = {"checkpoint", "diffusion", "text_encoder", "vae", "lora", "controlnet"}
 
 
@@ -127,6 +129,7 @@ class Variant:
     notes: str | None
     rating: str = "public"
     origin: str = "core"
+    engines: tuple[str, ...] = ()
 
     @property
     def available(self) -> bool:
@@ -417,7 +420,7 @@ def _artifact(value: Any, path: str) -> Artifact:
 
 
 def _variant(value: Any, path: str, *, origin: str = "external") -> Variant:
-    data = _object(value, path, _VARIANT_KEYS, optional={"rating"})
+    data = _object(value, path, _VARIANT_KEYS, optional={"rating", "engines"})
     identifier = _identifier(data["id"], f"{path}.id")
     name = _string(data["name"], f"{path}.name")
     repository = _repository(data["repository"], f"{path}.repository")
@@ -478,6 +481,13 @@ def _variant(value: Any, path: str, *, origin: str = "external") -> Variant:
     assert rating is not None
     if rating not in {"public", "sfw", "nsfw"}:
         raise _fail(f"{path}.rating", "must be public, sfw or nsfw")
+    engines = _strings(data.get("engines", []), f"{path}.engines")
+    unknown_engines = set(engines) - _ENGINES
+    if unknown_engines:
+        raise _fail(
+            f"{path}.engines",
+            f"unknown engines: {', '.join(sorted(unknown_engines))}",
+        )
     assert source_total is not None and disk_total is not None
     return Variant(
         identifier,
@@ -497,6 +507,7 @@ def _variant(value: Any, path: str, *, origin: str = "external") -> Variant:
         notes,
         rating,
         origin,
+        engines,
     )
 
 

@@ -25,7 +25,15 @@ runtime data lives and the main HTTP routes. `AGENTS.md` points here.
 
 A profile becomes available when every path in `requires_models` exists under
 `KIYORA_MODELS_DIR` or an approved read-only source visible to the active local
-ComfyUI renderer. Adding a profile requires only the two JSON files.
+engine's renderer evidence. Adding a ComfyUI profile requires only the two JSON
+files; a profile can also run on stable-diffusion.cpp when it has an optional
+`stable_diffusion_cpp.json` sidecar (or is the engine-independent `remove_bg`
+utility). Shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`,
+`flux3_klein`, `flux3_edit`, `wan_t2v`, `wan_i2v` and `vace_edit`; all eight are
+marked `experimental` (`GET
+/api/profiles` reports `experimental` and `qualification`). `sdxl_inpaint`,
+`upscale` and all Paid profiles remain ComfyUI-only. See
+[local-engines.md](local-engines.md).
 
 **Local vs Paid.** The profile picker lists Local profiles first and Paid profiles
 beneath them; a Paid profile carries a gold coin chip and Generate shows its cost
@@ -55,11 +63,15 @@ Runtime data: `data/inputs`, `data/outputs/<job_id>/` (Studio jobs use
 `data/outputs/<project-slug>-<job-id>/`), `data/thumbnails`,
 `data/logs` (rotating app log and JSONL events), `data/kiyora.db`,
 `data/chat/ui-state.json`, `data/chat/catalog.json` and `data/chat/screens/`.
-Error artifacts live in `data/logs/errors/`.
+A managed stable-diffusion.cpp runtime lives under
+`data/stable-diffusion-cpp/`; its API key file and service logs live under the
+resolved state directory. Error artifacts live in `data/logs/errors/`.
 
-Key API routes: `GET /api/health`, `GET /api/profiles`, `POST /api/jobs`,
+Key API routes: `GET /api/health`, `GET /api/engines`,
+`POST /api/engines/probe` (confirmed, local-only security rules),
+`GET /api/profiles`, `POST /api/jobs`,
 `GET /api/jobs/{id}/events` (SSE), `POST /api/uploads`, `GET /api/metrics`,
-`GET|PUT /api/settings`, `GET /api/modes` (Local/Paid availability),
+`GET|PUT /api/settings` (including engine selection), `GET /api/modes` (Local/Paid availability),
 `POST /api/prompt/enhance`, `POST /api/intake`,
 `POST /api/stack` (start/stop services), `POST /api/restart` (restart the app),
 `POST /api/stop` (stop the app; `force` interrupts active jobs),

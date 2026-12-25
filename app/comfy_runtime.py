@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -27,6 +28,7 @@ from urllib.parse import urlparse
 import httpx
 
 from . import config, hardware
+from .logging_setup import event
 
 WINDOWS = os.name == "nt"
 RuntimeKind = Literal["managed", "adopted"]
@@ -37,6 +39,7 @@ MINIMUM_INSTALL_FREE_BYTES = 4 * 1024 * 1024 * 1024
 # PyPI's default Linux torch wheels need a CUDA 13 driver; CUDA 12 drivers get cu126.
 CUDA12_TORCH_REQUIREMENTS = ("torch==2.14.1", "torchvision==0.29.1")
 CUDA12_TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
+MPS_PROBE_TIMEOUT_SECONDS = 120
 # Runs a kernel: is_available() also passes on GPUs the build has no kernels for.
 TORCH_CUDA_PROBE = (
     "import sys, torch; x = torch.ones(2, device='cuda'); "
@@ -1865,19 +1868,32 @@ class ComfyRuntimeManager:
     def _probe_mps(self, root: Path | None = None) -> dict[str, Any]:
         if self.spec.runtime_id != MACOS_MPS_RUNTIME_ID:
             raise ComfyRuntimeError("MPS probe requires the macOS MPS runtime spec.")
+        started_at = time.monotonic()
+
+        def finish(payload: dict[str, Any]) -> dict[str, Any]:
+            event(
+                "comfy_mps_probe",
+                ok=payload.get("probe") == "verified",
+                duration_ms=round((time.monotonic() - started_at) * 1000),
+                error=payload.get("error"),
+            )
+            return payload
+
         runtime_root = root or self.managed_root
         executable = runtime_root / (
             self.python_path.relative_to(self.managed_root)
         )
         if not executable.is_file():
-            return {
-                "probe": "failed",
-                "available": False,
-                "built": False,
-                "native_arm64": False,
-                "device": None,
-                "error": "managed Python interpreter is missing",
-            }
+            return finish(
+                {
+                    "probe": "failed",
+                    "available": False,
+                    "built": False,
+                    "native_arm64": False,
+                    "device": None,
+                    "error": "managed Python interpreter is missing",
+                }
+            )
         script = (
             "import json,platform,sys,torch;"
             "available=bool(torch.backends.mps.is_available());"
@@ -1906,17 +1922,33 @@ class ComfyRuntimeManager:
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=15,
+                timeout=MPS_PROBE_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return finish(
+                {
+                    "probe": "failed",
+                    "available": False,
+                    "built": False,
+                    "native_arm64": False,
+                    "device": None,
+                    "error": (
+                        "the graphics check did not finish within 120 seconds; "
+                        "close other apps and run setup again"
+                    ),
+                }
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            return {
-                "probe": "failed",
-                "available": False,
-                "built": False,
-                "native_arm64": False,
-                "device": None,
-                "error": exc.__class__.__name__,
-            }
+            return finish(
+                {
+                    "probe": "failed",
+                    "available": False,
+                    "built": False,
+                    "native_arm64": False,
+                    "device": None,
+                    "error": exc.__class__.__name__,
+                }
+            )
         try:
             payload = json.loads(result.stdout.strip().splitlines()[-1])
         except (IndexError, json.JSONDecodeError):
@@ -1948,7 +1980,7 @@ class ComfyRuntimeManager:
         if payload.get("native_arm64") is not True:
             payload["probe"] = "failed"
             payload["error"] = payload.get("error") or "managed interpreter is not arm64"
-        return payload
+        return finish(payload)
 
     async def runtime_status(
         self,
@@ -2471,6 +2503,21 @@ class ComfyRuntimeManager:
                     "Managed ComfyUI MPS probe failed: "
                     f"{probe.get('error') or 'unverified'}"
                 )
+
+    async def _assert_launch_ready_async(
+        self,
+        root: Path,
+        marker: dict[str, Any] | None = None,
+    ) -> None:
+        task = asyncio.create_task(
+            asyncio.to_thread(self._assert_launch_ready, root, marker)
+        )
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await task
+            raise
 
     def start_command(
         self,
@@ -3161,12 +3208,12 @@ class ComfyRuntimeManager:
                 ),
             )
             self._check_operation_cancelled(operation)
-            self._assert_launch_ready(staging)
+            await self._assert_launch_ready_async(staging)
             self._check_operation_cancelled(operation)
             staging.replace(self.managed_root)
             staging_owned = False
             promoted = True
-            self._assert_launch_ready(self.managed_root)
+            await self._assert_launch_ready_async(self.managed_root)
         except ComfyRuntimeCancelled:
             operation.status = "cancelled"
             operation.error = "cancelled"
@@ -3279,14 +3326,14 @@ class ComfyRuntimeManager:
                 managed_manifest=saved_manifest,
             )
             self._validate_retained_paths(staging)
-            self._assert_launch_ready(staging)
+            await self._assert_launch_ready_async(staging)
             self._check_operation_cancelled(operation)
             self.managed_root.replace(backup)
             try:
                 self._check_operation_cancelled(operation)
                 staging.replace(self.managed_root)
                 staging_owned = False
-                self._assert_launch_ready(self.managed_root)
+                await self._assert_launch_ready_async(self.managed_root)
                 self._check_operation_cancelled(operation)
             except BaseException:
                 if self.managed_root.exists():

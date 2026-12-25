@@ -443,6 +443,7 @@ def test_recover_interrupted_reports_prompt_ids(temp_db_for_api):
             "id": "r" * 32,
             "profile": "sdxl_fast",
             "backend": "local",
+            "engine": "comfyui",
             "comfy_prompt_id": "pid-1",
         }
     ]

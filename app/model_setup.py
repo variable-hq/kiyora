@@ -13,7 +13,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, hardware, rating_policy, setup_guidance
+from . import (
+    config,
+    db,
+    engine_discovery,
+    engine_setup,
+    hardware,
+    rating_policy,
+    setup_guidance,
+)
 from .comfy_runtime import (
     MACOS_MPS_RUNTIME_ID,
     ComfyRuntimeError,
@@ -23,6 +31,7 @@ from .comfy_runtime import (
     mps_renderer_devices_verified,
     resolve_model_folder,
 )
+from .engines import stable_diffusion_cpp_runtime as sdcpp_runtime
 from .llm_runtime import (
     LlmOperation,
     LlmRuntimeCancelled,
@@ -134,6 +143,41 @@ class HttpModelTransfer:
         )
 
 
+class NativeModelFolderResolver:
+    """Folders under Kiyora's models root, which sd-server reads directly.
+
+    Writing there does not depend on any ComfyUI runtime check.
+    """
+
+    def __init__(self, models_root: Path) -> None:
+        self.models_root = models_root
+
+    def resolve(self, folder: str) -> ResolvedModelFolder:
+        resolved = resolve_model_folder(
+            RuntimeDescriptor(
+                kind="managed",
+                url=config.SDCPP_URL,
+                models_root=self.models_root,
+                filesystem_authority="verified_local",
+            ),
+            folder,
+        )
+        if not resolved.installable or not resolved.selected_path:
+            raise ModelDownloadError(
+                f"FOLDER_{resolved.reason_code.upper()}",
+                "The stable-diffusion.cpp model folder is not safely writable.",
+            )
+        return ResolvedModelFolder(
+            folder=resolved.folder,
+            path=Path(resolved.selected_path),
+            authorized_root=self.models_root,
+            filesystem_authority=resolved.filesystem_authority,
+            remote=False,
+        )
+
+    resolve_for_sizing = resolve
+
+
 class RuntimeModelFolderResolver:
     def __init__(
         self,
@@ -178,6 +222,13 @@ class RuntimeModelFolderResolver:
         else:
             self._descriptor = detection.descriptor(self.runtime_manager)
             self._planned_models_root = None
+
+    def for_variant(
+        self, variant: Variant,
+    ) -> RuntimeModelFolderResolver | NativeModelFolderResolver:
+        if engine_setup.COMFYUI in engine_setup.variant_engines(variant):
+            return self
+        return NativeModelFolderResolver(self.runtime_manager.models_root)
 
     def resolve(self, folder: str) -> ResolvedModelFolder:
         if self._detection is None or self._descriptor is None:
@@ -802,12 +853,13 @@ class ModelSetupCoordinator:
     def _variant_artifact_presence(self, variant: Variant) -> tuple[int, int]:
         total = len(variant.artifacts)
         present = 0
+        resolver = self.resolver.for_variant(variant)
         for artifact in variant.artifacts:
             parts = Path(artifact.destination).parts
             if len(parts) < 2:
                 continue
             try:
-                resolved = self.resolver.resolve(parts[0])
+                resolved = resolver.resolve(parts[0])
             except (ModelDownloadError, ValueError):
                 continue
             if resolved.path.joinpath(*parts[1:]).is_file():
@@ -824,12 +876,13 @@ class ModelSetupCoordinator:
         base: dict[str, Any],
     ) -> dict[str, Any]:
         roots = []
+        resolver = self.resolver.for_variant(variant)
         for artifact in variant.artifacts:
             parts = Path(artifact.destination).parts
             if len(parts) < 2:
                 continue
             try:
-                resolved = self.resolver.resolve_for_sizing(parts[0])
+                resolved = resolver.resolve_for_sizing(parts[0])
             except ModelDownloadError as exc:
                 raise SetupModelError(
                     exc.code,
@@ -859,7 +912,8 @@ class ModelSetupCoordinator:
             or base.get("models_root"),
         }
 
-    async def plan(self) -> dict[str, Any]:
+    async def plan(self, *, engine: str | None = None) -> dict[str, Any]:
+        """Build the setup plan; ``engine`` is a one-off choice that is not saved."""
         inputs = await self.inputs()
         variants = []
         for bundle_id, variant in self._public_variants():
@@ -893,16 +947,104 @@ class ModelSetupCoordinator:
                 "requires_override": fit["verdict"] == "exceeds_specs",
                 "selectable": fit["verdict"] != "unsupported",
                 "models_root": variant_hardware.get("models_root"),
+                "engines": list(variant.engines) or [engine_setup.COMFYUI],
                 "installed": total > 0 and present == total,
                 "partially_installed": 0 < present < total,
                 "fit": fit,
             })
+        allowed_variant_ids = self._allowed_variant_ids()
+        filtered_bundles = []
+        for bundle in self.catalog.bundles:
+            visible = tuple(
+                variant
+                for variant in bundle.variants
+                if variant.id in allowed_variant_ids
+            )
+            if visible:
+                filtered_bundles.append(replace(bundle, variants=visible))
+        engine_catalog = Catalog(
+            self.catalog.schema_version,
+            self.catalog.generated_at,
+            tuple(filtered_bundles),
+        )
+        engine_plan = engine_setup.engine_plan(
+            inputs.hardware,
+            catalog=engine_catalog,
+            adopted_paths=engine_setup.stored_adopted_paths(),
+            adopted_backends=engine_setup.stored_adopted_backends(),
+        )
+        denied_variant_ids = {
+            variant.id
+            for bundle in self.catalog.bundles
+            for variant in bundle.variants
+            if variant.id not in allowed_variant_ids
+        }
+
+        def _scrub_denied(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {
+                    key: cleaned
+                    for key, item in value.items()
+                    if (cleaned := _scrub_denied(item)) is not None
+                }
+            if isinstance(value, list):
+                cleaned_items = []
+                for item in value:
+                    cleaned = _scrub_denied(item)
+                    if cleaned is not None:
+                        cleaned_items.append(cleaned)
+                return cleaned_items
+            if isinstance(value, str):
+                if value in denied_variant_ids:
+                    return None
+                for denied in denied_variant_ids:
+                    if denied in value:
+                        value = value.replace(denied, "unavailable variant")
+                return value
+            return value
+
+        if denied_variant_ids:
+            engine_plan = _scrub_denied(engine_plan)
+        has_engine_metadata = any(
+            bool(getattr(variant, "engines", ()))
+            for bundle in engine_catalog.bundles
+            for variant in bundle.variants
+        )
+        strict_engine_policy = (
+            engine_setup.config_engine_override() or has_engine_metadata
+        )
         defaults = [
             item
             for item in variants
             if item["default"]
             and item["verdict"] == "recommended"
         ]
+        chosen_engine = (
+            engine
+            or engine_setup.explicit_engine_selection()
+            or engine_plan.get("suggested")
+        )
+        if strict_engine_policy:
+            if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
+                starter_id = (
+                    (engine_plan.get("engines") or {})
+                    .get(engine_setup.STABLE_DIFFUSION_CPP, {})
+                    .get("starter_variant_id")
+                )
+                defaults = [
+                    item
+                    for item in variants
+                    if item["variant_id"] == starter_id
+                    and item["verdict"] in {"recommended", "runs_slower"}
+                ]
+            elif chosen_engine == engine_setup.COMFYUI:
+                defaults = [
+                    item
+                    for item in defaults
+                    if engine_setup.COMFYUI in (item.get("engines") or [engine_setup.COMFYUI])
+                ]
+            else:
+                defaults = []
         if (
             inputs.runtime_plan is not None
             and inputs.runtime_status is not None
@@ -913,6 +1055,10 @@ class ModelSetupCoordinator:
                 for item in variants
                 if item["verdict"] == "recommended"
                 and self._variant_uses_backend(item["variant_id"], "mps")
+                and (
+                    not strict_engine_policy
+                    or chosen_engine == engine_setup.COMFYUI
+                )
             ]
             if mac_defaults:
                 defaults = mac_defaults
@@ -1012,20 +1158,14 @@ class ModelSetupCoordinator:
             for reason in runtime_payload.get("reasons") or []
             if isinstance(reason, dict)
         ]
-        body: dict[str, Any] = {
-            "hardware": inputs.hardware,
-            "runtime": {
-                **runtime_payload,
-                "ready": runtime_ready,
-                "install": runtime_install,
-                "blocked": runtime_blocked,
-            },
-            "recommended": [
-                item["selected_variant_id"] or item["variant_id"]
-                for item in defaults
-            ],
-            "variants": variants,
-            "blocked": runtime_blocked or (
+        if chosen_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            # ComfyUI runtime checks stay in the payload but do not apply here.
+            setup_blocked = not any(
+                item["selectable"] and chosen_engine in item["engines"]
+                for item in variants
+            )
+        else:
+            setup_blocked = runtime_blocked or (
                 not defaults
                 and not any(
                     item["selectable"]
@@ -1039,7 +1179,32 @@ class ModelSetupCoordinator:
                     item["default"] and item["verdict"] == "unsupported"
                     for item in variants
                 )
-            ),
+            )
+        body: dict[str, Any] = {
+            "hardware": inputs.hardware,
+            "runtime": {
+                **runtime_payload,
+                "ready": runtime_ready,
+                "install": runtime_install,
+                "blocked": runtime_blocked,
+            },
+            "recommended": [
+                item["selected_variant_id"] or item["variant_id"]
+                for item in defaults
+            ],
+            "variants": variants,
+            "blocked": setup_blocked,
+            "engine": engine_plan.get("active_engine"),
+            "active_engine": engine_plan.get("active_engine"),
+            "suggested_engine": engine_plan.get("suggested"),
+            "default_engine": engine_plan.get("default_engine"),
+            "selected_engine": engine or engine_plan.get("selected_engine"),
+            "compatible_engines": engine_plan.get("compatible_engines") or [],
+            "no_default_warning": engine_plan.get("no_default_warning"),
+            "warning": engine_plan.get("warning"),
+            "detection_reliable": engine_plan.get("detection_reliable"),
+            "engines": engine_plan.get("engines") or {},
+            "engine_plan": engine_plan,
         }
         llm = self._llm_payload(inputs)
         if llm is not None:
@@ -1444,10 +1609,30 @@ class ModelSetupCoordinator:
         variant_ids: list[str] | None = None,
         override_exceeds_specs: bool = False,
         preview_token: str | None = None,
+        engine: str | None = None,
+        engine_path: str | None = None,
+        engine_backend: str | None = None,
     ) -> dict[str, Any]:
         plan, selections, token, _input_ids = await self._resolve_preview(
             variant_ids=variant_ids,
             override_exceeds_specs=override_exceeds_specs,
+            engine=engine,
+            engine_path=engine_path,
+            engine_backend=engine_backend,
+        )
+        requested_engine, path, backend_hint, effective_engine = (
+            self._normalize_engine_request(
+                plan,
+                engine=engine,
+                engine_path=engine_path,
+                engine_backend=engine_backend,
+            )
+        )
+        selected_engine = (
+            requested_engine
+            or effective_engine
+            or plan.get("active_engine")
+            or engine_setup.COMFYUI
         )
         selected_ids = list(
             plan["recommended"]
@@ -1481,29 +1666,38 @@ class ModelSetupCoordinator:
         self._capacity_preflight(
             [variant for _bundle_id, variant, _fit in selections]
         )
-        renderer = await self._execute_renderer_plan(plan["runtime"])
+        renderer = None
         runtime = None
         start = None
-        if renderer is None:
-            if plan["runtime"]["install"]:
-                try:
-                    runtime = (await self.runtime_manager.install()).as_dict()
-                except ComfyRuntimeError as exc:
-                    raise SetupModelError(
-                        "RUNTIME_INSTALL_FAILED",
-                        str(exc)[:500],
-                        status_code=409,
-                    ) from exc
-                await self.renderer_inputs()
-            if plan["runtime"].get("start"):
-                start = await self._start_renderer_and_wait()
+        engine_runtime: dict[str, Any] | None = None
+        if selected_engine == engine_setup.STABLE_DIFFUSION_CPP:
+            engine_runtime = await self._prepare_sdcpp_runtime(
+                plan,
+                path=path,
+                backend=backend_hint,
+            )
+        else:
+            renderer = await self._execute_renderer_plan(plan["runtime"])
+            if renderer is None:
+                if plan["runtime"]["install"]:
+                    try:
+                        runtime = (await self.runtime_manager.install()).as_dict()
+                    except ComfyRuntimeError as exc:
+                        raise SetupModelError(
+                            "RUNTIME_INSTALL_FAILED",
+                            str(exc)[:500],
+                            status_code=409,
+                        ) from exc
+                    await self.renderer_inputs()
+                if plan["runtime"].get("start"):
+                    start = await self._start_renderer_and_wait()
         mac_selected = any(
             self._variant_uses_backend(variant.id, "mps")
             for _bundle_id, variant, _fit in selections
         )
         llm = await self._fresh_llm_confirmation(plan.get("llm"))
         post_runtime_inputs: SetupInputs | None = None
-        if mac_selected:
+        if mac_selected and selected_engine == engine_setup.COMFYUI:
             post_runtime_inputs = await self.renderer_inputs()
             self._require_mac_write_authority(post_runtime_inputs)
         operations = []
@@ -1516,8 +1710,16 @@ class ModelSetupCoordinator:
             self._schedule(operation["operation_id"])
             operations.append({**operation, "fit": fit})
         llm = self._confirm_llm(llm)
+        if selected_engine in engine_setup.ENGINE_IDS:
+            engine_setup.set_engine_selection(
+                selected_engine,
+                path=path,
+                backend=backend_hint,
+            )
         return {
             "confirmed": True,
+            "engine": selected_engine,
+            "engine_runtime": engine_runtime,
             "runtime": renderer or runtime,
             "renderer": renderer,
             "start": start,
@@ -1525,41 +1727,238 @@ class ModelSetupCoordinator:
             "llm": llm,
         }
 
+    async def _prepare_sdcpp_runtime(
+        self,
+        plan: dict[str, Any],
+        *,
+        path: str | None,
+        backend: str | None,
+    ) -> dict[str, Any]:
+        if path:
+            try:
+                validated = engine_discovery.validate_manual_path(
+                    engine_setup.STABLE_DIFFUSION_CPP,
+                    path,
+                )
+            except engine_discovery.DiscoveryError as exc:
+                raise SetupModelError(
+                    exc.code,
+                    exc.message,
+                    status_code=exc.status_code,
+                ) from exc
+            status = sdcpp_runtime.status(
+                plan.get("hardware") or {},
+                adopted_path=validated.get("path"),
+                adopted_backend=backend,
+                settings=db.all_settings(),
+            )
+            if status.get("verified") is not True:
+                raise SetupModelError(
+                    "ENGINE_PROBE_REQUIRED",
+                    "Check this stable-diffusion.cpp path in Settings → Models "
+                    "so its binary hash and /sdcpp/v1 contract pass a confirmed "
+                    "probe before setup adopts it.",
+                    status_code=409,
+                )
+            return {
+                "engine": engine_setup.STABLE_DIFFUSION_CPP,
+                "state": "ready",
+                "action": "reuse_adopted",
+                "path": validated.get("path"),
+                "binary": validated.get("binary"),
+                "backend": backend,
+                "verified": True,
+                "requires_probe": False,
+            }
+        runtime_status = sdcpp_runtime.run_plan(
+            plan.get("hardware") or {},
+            adopted_path=engine_setup.stored_engine_path(
+                engine_setup.STABLE_DIFFUSION_CPP
+            ),
+            adopted_backend=backend,
+            settings=db.all_settings(),
+        )
+        if runtime_status.get("ownership") == "adopted":
+            if runtime_status.get("verified") is not True:
+                raise SetupModelError(
+                    "ENGINE_PROBE_REQUIRED",
+                    "The stored stable-diffusion.cpp path has not passed a "
+                    "confirmed probe for this exact path and hash. Use Check in "
+                    "Settings → Models before continuing setup.",
+                    status_code=409,
+                )
+            return {
+                "engine": engine_setup.STABLE_DIFFUSION_CPP,
+                "state": "ready",
+                "action": "reuse_adopted",
+                "binary": runtime_status.get("binary"),
+                "backend": runtime_status.get("backend"),
+                "verified": True,
+            }
+        if (
+            runtime_status.get("ownership") == "managed"
+            and runtime_status.get("managed", {}).get("verified")
+        ):
+            return {
+                "engine": engine_setup.STABLE_DIFFUSION_CPP,
+                "state": "ready",
+                "action": "reuse_managed",
+                "binary": runtime_status.get("binary"),
+                "backend": runtime_status.get("backend"),
+                "verified": True,
+            }
+        asset = sdcpp_runtime.asset_for_host(plan.get("hardware") or {})
+        selected_asset, selection = asset
+        if selected_asset is None or not selection.get("ok"):
+            raise SetupModelError(
+                "RENDERER_BLOCKED",
+                str(selection.get("message") or "stable-diffusion.cpp is unsupported on this host."),
+                status_code=409,
+            )
+        try:
+            installed = await asyncio.to_thread(
+                sdcpp_runtime.install_managed,
+                selected_asset,
+            )
+        except sdcpp_runtime.RuntimeError_ as exc:
+            raise SetupModelError(
+                exc.code,
+                exc.message,
+                status_code=409,
+            ) from exc
+        return {
+            "engine": engine_setup.STABLE_DIFFUSION_CPP,
+            "state": "ready",
+            "action": "install_managed",
+            "asset": selected_asset.id,
+            "binary": installed.get("binary"),
+            "backend": selected_asset.backend,
+            "verified": True,
+        }
+
     async def preview(
         self,
         *,
         variant_ids: list[str] | None = None,
         override_exceeds_specs: bool = False,
+        engine: str | None = None,
+        engine_path: str | None = None,
+        engine_backend: str | None = None,
     ) -> dict[str, Any]:
         plan, selections, token, input_ids = await self._resolve_preview(
             variant_ids=variant_ids,
             override_exceeds_specs=override_exceeds_specs,
+            engine=engine,
+            engine_path=engine_path,
+            engine_backend=engine_backend,
         )
-        return self._public_preview(
+        requested_engine, path, backend_hint, effective_engine = (
+            self._normalize_engine_request(
+                plan,
+                engine=engine,
+                engine_path=engine_path,
+                engine_backend=engine_backend,
+            )
+        )
+        public = self._public_preview(
             plan,
             selections,
             override_exceeds_specs,
             token,
             input_ids,
         )
+        public["selected_engine"] = effective_engine
+        public["engine_path"] = path
+        public["engine_backend"] = backend_hint
+        if requested_engine is not None:
+            public["selected_engine"] = requested_engine
+        return public
+
+    def _normalize_engine_request(
+        self,
+        plan: dict[str, Any],
+        *,
+        engine: str | None,
+        engine_path: str | None,
+        engine_backend: str | None,
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        requested = str(engine or "").strip().lower() or None
+        if requested is not None and requested not in engine_setup.ENGINE_IDS:
+            raise SetupModelError(
+                "UNKNOWN_ENGINE",
+                f"Unknown engine: {requested}",
+                status_code=422,
+            )
+        path = str(engine_path or "").strip() or None
+        explicit = engine_setup.explicit_engine_selection()
+        target = requested or explicit
+        if path and target is None:
+            target = (
+                plan.get("suggested_engine")
+                or plan.get("active_engine")
+                or engine_setup.COMFYUI
+            )
+        if path:
+            try:
+                engine_discovery.validate_manual_path(str(target), path)
+            except engine_discovery.DiscoveryError as exc:
+                raise SetupModelError(
+                    exc.code,
+                    exc.message,
+                    status_code=exc.status_code,
+                ) from exc
+        backend = str(engine_backend or "").strip().lower() or None
+        effective = (
+            requested
+            or explicit
+            or plan.get("suggested_engine")
+            or plan.get("active_engine")
+        )
+        return requested, path, backend, effective
 
     async def _resolve_preview(
         self,
         *,
         variant_ids: list[str] | None,
         override_exceeds_specs: bool,
+        engine: str | None = None,
+        engine_path: str | None = None,
+        engine_backend: str | None = None,
     ) -> tuple[
         dict[str, Any],
         list[tuple[str, Variant, dict[str, Any]]],
         str,
         list[str],
     ]:
-        plan = await self.plan()
+        one_off = str(engine or "").strip().lower()
+        plan = await (
+            self.plan(engine=one_off)
+            if one_off in engine_setup.ENGINE_IDS
+            else self.plan()
+        )
+        requested_engine, path, backend_hint, effective_engine = (
+            self._normalize_engine_request(
+                plan,
+                engine=engine,
+                engine_path=engine_path,
+                engine_backend=engine_backend,
+            )
+        )
         selected_ids = list(
             plan["recommended"]
             if variant_ids is None
             else variant_ids
         )
+        target = effective_engine or engine_setup.COMFYUI
+        for variant_id in selected_ids:
+            found = self.catalog.variant(variant_id)
+            if found and target not in engine_setup.variant_engines(found[1]):
+                raise SetupModelError(
+                    "VARIANT_ENGINE_UNSUPPORTED",
+                    f"{found[1].name} is not available on "
+                    f"{engine_setup.ENGINE_LABELS.get(target, target)}.",
+                    status_code=409,
+                )
         selections = [
             self._selection(
                 variant_id,
@@ -1593,6 +1992,20 @@ class ModelSetupCoordinator:
                 ),
             },
             "override_exceeds_specs": override_exceeds_specs,
+            "engine": {
+                "requested": requested_engine,
+                "effective": effective_engine,
+                "path": path,
+                "backend": backend_hint,
+                "suggested": plan.get("suggested_engine"),
+                "active": plan.get("active_engine"),
+                "verdicts": {
+                    engine_id: (evaluation or {}).get("verdict")
+                    for engine_id, evaluation in (
+                        plan.get("engines") or {}
+                    ).items()
+                },
+            },
             "llm": {
                 "contract": (plan.get("llm") or {}).get("contract"),
                 "runtime_id": (plan.get("llm") or {}).get("runtime_id"),
@@ -2042,7 +2455,9 @@ class ModelSetupCoordinator:
                             status_code=422,
                         )
                     try:
-                        resolved = self.resolver.resolve_for_sizing(parts[0])
+                        resolved = self.resolver.for_variant(
+                            variant,
+                        ).resolve_for_sizing(parts[0])
                     except ModelDownloadError as exc:
                         raise SetupModelError(
                             exc.code,
@@ -2119,6 +2534,9 @@ class ModelSetupCoordinator:
     ) -> dict[str, Any]:
         inputs = await self.renderer_inputs()
         direct_variant = self.catalog.variant(variant_id)
+        comfy_variant = not direct_variant or (
+            engine_setup.COMFYUI in engine_setup.variant_engines(direct_variant[1])
+        )
         if direct_variant and self._variant_uses_backend(variant_id, "mps"):
             try:
                 self._require_mac_write_authority(inputs)
@@ -2131,6 +2549,7 @@ class ModelSetupCoordinator:
                 ) from exc
         if (
             action == "install"
+            and comfy_variant
             and (
                 inputs.runtime_preflight["ok"] is False
                 or (
@@ -2447,6 +2866,13 @@ class ModelSetupCoordinator:
             "recommended": plan["recommended"],
             "variants": variants,
             "blocked": plan["blocked"],
+            "engine": plan.get("engine"),
+            "active_engine": plan.get("active_engine"),
+            "suggested_engine": plan.get("suggested_engine"),
+            "default_engine": plan.get("default_engine"),
+            "compatible_engines": plan.get("compatible_engines") or [],
+            "no_default_warning": plan.get("no_default_warning"),
+            "engines": plan.get("engines") or {},
         }
         if "llm" in plan:
             body["llm"] = plan["llm"]

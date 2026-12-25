@@ -17,8 +17,9 @@ const state = { uploads: [{ id: "staged", kind: "image" }] };
 const renderProfileWarnings = new Function(
   "state",
   "$",
+  "renderEngineProfileNote",
   `${source.slice(warnStart, warnEnd)}; return renderProfileWarnings;`,
-)(state, (selector) => (selector === "#profile-warnings" ? warningsEl : null));
+)(state, (selector) => (selector === "#profile-warnings" ? warningsEl : null), () => {});
 renderProfileWarnings({
   available: true,
   max_inputs: 0,
@@ -96,8 +97,9 @@ const referenceNodes = {
 const renderReferenceWarnings = new Function(
   "state",
   "$",
+  "renderEngineProfileNote",
   `${source.slice(warnStart, warnEnd)}; return renderProfileWarnings;`,
-)(referenceState, (selector) => referenceNodes[selector] || null);
+)(referenceState, (selector) => referenceNodes[selector] || null, () => {});
 const { renderPreview } = new Function(
   "state",
   "$",

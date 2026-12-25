@@ -32,6 +32,7 @@ Facts and contracts you look things up in.
 | Reference | Covers |
 |---|---|
 | [reference.md](reference/reference.md) | Profiles, Local vs Paid, data layout and the main routes |
+| [local-engines.md](reference/local-engines.md) | ComfyUI and stable-diffusion.cpp: requirements, selection, probing, runtime and models |
 | [api.md](reference/api.md) | HTTP routes by area |
 | [storage-and-metrics.md](reference/storage-and-metrics.md) | Data directories, metrics and logs |
 | [job-lifecycle.md](reference/job-lifecycle.md) | How a job runs, start to finish |

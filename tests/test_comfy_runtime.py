@@ -21,6 +21,7 @@ from app import config
 from app.comfy_runtime import (
     DEFAULT_RUNTIME_SPEC,
     MACOS_MPS_RUNTIME_SPEC,
+    MPS_PROBE_TIMEOUT_SECONDS,
     ComfyRuntimeCancelled,
     ComfyRuntimeManager,
     ComfyRuntimeOwnershipError,
@@ -419,6 +420,78 @@ async def test_mps_install_refuses_unverified_probe_before_publication(
 
     assert manager.managed_root.exists() is False
     assert not list(manager.data_dir.glob(".comfyui.installing-*"))
+
+
+@pytest.mark.asyncio
+async def test_mps_install_reports_probe_timeout_and_removes_staging(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    _mps_host(monkeypatch, manager)
+    timeouts = []
+
+    def run(argv, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr("app.comfy_runtime.subprocess.run", run)
+
+    with pytest.raises(
+        ComfyRuntimeOwnershipError,
+        match=(
+            "the graphics check did not finish within 120 seconds; "
+            "close other apps and run setup again"
+        ),
+    ):
+        await manager.install()
+
+    assert timeouts == [MPS_PROBE_TIMEOUT_SECONDS]
+    assert manager.managed_root.exists() is False
+    assert not list(manager.data_dir.glob(".comfyui.installing-*"))
+
+
+@pytest.mark.asyncio
+async def test_mps_install_probe_keeps_event_loop_responsive(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    _mps_host(monkeypatch, manager)
+    loop_thread = threading.get_ident()
+    started = threading.Event()
+    release = threading.Event()
+    probe_threads = []
+
+    def probe(root=None):
+        probe_threads.append(threading.get_ident())
+        if len(probe_threads) == 1:
+            started.set()
+            assert release.wait(2)
+        return _verified_mps_probe()
+
+    monkeypatch.setattr(manager, "_probe_mps", probe)
+    install_task = asyncio.create_task(manager.install())
+    assert await asyncio.to_thread(started.wait, 1)
+
+    tick_finished = False
+
+    async def tick():
+        nonlocal tick_finished
+        await asyncio.sleep(0.01)
+        tick_finished = True
+
+    ticker = asyncio.create_task(tick())
+    await asyncio.wait_for(ticker, 0.5)
+    assert tick_finished is True
+    assert release.is_set() is False
+
+    release.set()
+    operation = await install_task
+
+    assert operation.status == "ready"
+    assert len(probe_threads) == 2
+    assert all(thread_id != loop_thread for thread_id in probe_threads)
 
 
 @pytest.mark.asyncio

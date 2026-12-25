@@ -290,7 +290,7 @@ as tall as the window under the header.
 
 | Area | Default width | Contents, top to bottom |
 |---|---|---|
-| Composer (left) | 288 px, drag 240–520 | Profile and its notes, Recipe, Prompt with Enhance, Run on (when offered), Reference dropzone, presets, Advanced (values, negative prompt, LoRA, notifiers), Generate |
+| Composer (left) | 288 px, drag 240–520 | Profile and its notes (including the engine note), Recipe, Prompt with Enhance, Run on (when offered), Reference dropzone, presets, Advanced (values, negative prompt, LoRA, notifiers), Generate |
 | Result (centre) | the rest | Monitor, transport bar, result actions, warnings, Details, Revise |
 | Side pane (right) | 320 px, drag 260–560 | History / Metrics / Recipes tabs |
 
@@ -298,6 +298,12 @@ as tall as the window under the header.
   profile chip top right, zoom controls bottom right for images (25–500 %).
   Empty state, media, error and progress share the stage. Media is at most 62 % of
   the window height, capped at 640 px (300 px on phones).
+- **Engine notes.** With stable-diffusion.cpp active, the profile picker lists
+  only what that engine runs and marks experimental profiles. The engine note
+  under it says how many profiles need ComfyUI; the profile warning explains an
+  experimental or unsupported choice.
+- **Recovery notice.** Under the monitor when a job needs cleanup: the message,
+  Retry cleanup and, when a job holds the queue, the danger button Free the queue.
 - **Transport bar.** Result arrows and `n / N` count, result summary, then
   download, open folder, re-run and delete.
 - **Result actions.** Use as input, Describe as prompt, Upscale ×2, Save as
@@ -372,6 +378,12 @@ phones), and scroll their body.
 | Compare A/B | 1100 px | Overlay, side by side and difference, with zoom |
 | New project, cast member, recipe editor | 560 px | |
 | Project assets | 520 px | |
+
+**Settings → Models** starts with the **Local engine** card: the suggested and
+active engine, one card per engine (verdict, detected values, requirements and
+its Use button) and "Point to an existing install" with Check path. Setup review
+and the model list follow. The Services engine pill and the Setup & repair
+summary name the active engine.
 
 Toasts stack bottom right; on phones they span the width above the tab bar. The
 comparison tray sits bottom left. The "Kiyora stopped" notice covers the page.
