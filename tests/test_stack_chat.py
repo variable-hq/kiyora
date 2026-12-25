@@ -462,6 +462,36 @@ def test_chat_message_passes_mode_into_ui_state(temp_db_for_api, monkeypatch):
     assert "nsfw_enabled" in seen["ui_state"]["settings"]
 
 
+def test_probe_uses_readable_network_detail(monkeypatch):
+    import asyncio
+
+    from app import stack
+
+    class FailingClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, _url):
+            raise stack.httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(
+        stack.httpx,
+        "AsyncClient",
+        lambda **_kwargs: FailingClient(),
+    )
+
+    ok, detail = asyncio.run(
+        stack.StackManager()._probe(stack.SERVICES["llm"])
+    )
+
+    assert ok is False
+    assert detail == "not accepting connections yet"
+    assert "ConnectError" not in detail
+
+
 def test_stack_runs_the_configured_start_command(tmp_path, monkeypatch):
     import asyncio
     import time

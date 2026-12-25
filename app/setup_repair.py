@@ -6,6 +6,7 @@ caller presents the exact plan token and confirms execution.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -26,6 +27,9 @@ class SetupRepairError(RuntimeError):
 
 
 class SetupRepairService:
+    service_start_retry_timeout = 10.0
+    service_start_retry_interval = 0.5
+
     def __init__(
         self,
         *,
@@ -693,13 +697,18 @@ class SetupRepairService:
                 "There is no automatic setup or repair action to run.",
             )
         results: list[dict[str, Any]] = []
+        started_services: set[str] = set()
         for action in actions:
             try:
-                outcome = await self._execute_action(
+                outcome = await self._execute_with_service_retry(
                     action,
                     plan=plan,
                     reviewed=reviewed,
+                    started_services=started_services,
                 )
+                service_id = self._service_for_action(action)
+                if service_id:
+                    started_services.add(service_id)
                 results.append({
                     "id": action["id"],
                     "title": action["title"],
@@ -750,6 +759,71 @@ class SetupRepairService:
             "results": results,
             "plan": refreshed,
         }
+
+    @staticmethod
+    def _service_for_action(action: dict[str, Any]) -> str | None:
+        action_id = str(action.get("id") or "")
+        if action_id not in {"start_comfy", "start_llm"}:
+            return None
+        return str(
+            action.get("service")
+            or ("comfy" if action_id == "start_comfy" else "llm")
+        )
+
+    async def _peer_service_active(
+        self,
+        service_id: str,
+        started_services: set[str],
+    ) -> bool:
+        peers = started_services - {service_id}
+        if not peers:
+            return False
+        try:
+            state = await self.stack_manager.all_status()
+        except Exception:
+            return False
+        services = state.get("services") if isinstance(state, dict) else None
+        if not isinstance(services, dict):
+            return False
+        return any(
+            str((services.get(peer) or {}).get("state") or "")
+            in {"starting", "running"}
+            for peer in peers
+        )
+
+    async def _execute_with_service_retry(
+        self,
+        action: dict[str, Any],
+        *,
+        plan: dict[str, Any],
+        reviewed: dict[str, Any],
+        started_services: set[str],
+    ) -> dict[str, Any]:
+        service_id = self._service_for_action(action)
+        loop = asyncio.get_running_loop()
+        deadline: float | None = None
+        while True:
+            try:
+                return await self._execute_action(
+                    action,
+                    plan=plan,
+                    reviewed=reviewed,
+                )
+            except SetupRepairError as exc:
+                if (
+                    exc.code != "SERVICE_START_FAILED"
+                    or service_id is None
+                    or not await self._peer_service_active(
+                        service_id,
+                        started_services,
+                    )
+                ):
+                    raise
+                if deadline is None:
+                    deadline = loop.time() + self.service_start_retry_timeout
+                if loop.time() >= deadline:
+                    raise
+                await asyncio.sleep(self.service_start_retry_interval)
 
     async def _start_service(self, service_id: str) -> dict[str, Any]:
         service = stack.SERVICES.get(service_id)
@@ -949,10 +1023,7 @@ class SetupRepairService:
             )
             return {"message": message, "operations": operations}
         if action_id in {"start_comfy", "start_llm"}:
-            service_id = str(
-                action.get("service")
-                or ("comfy" if action_id == "start_comfy" else "llm")
-            )
+            service_id = self._service_for_action(action) or ""
             started = await self._start_service(service_id)
             return {
                 "message": f"{started['label']} is {started['state']}.",

@@ -997,6 +997,89 @@ async def test_execute_starts_configured_service(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_execute_retries_service_start_while_peer_is_starting(
+    tmp_path,
+    monkeypatch,
+):
+    runtime = {
+        "ready": True,
+        "blocked": False,
+        "install": False,
+        "completion_ready": True,
+        "action": "reuse_managed",
+        "actions": ["reuse_managed"],
+        "reasons": [],
+    }
+    llm = {
+        "ready": True,
+        "blocked": False,
+        "state": "ready",
+        "actions": [],
+        "reasons": [],
+    }
+    service, _model_setup, stack_manager = _service(
+        tmp_path,
+        _plan(runtime=runtime, llm=llm),
+    )
+    service.service_start_retry_interval = 0
+    service.service_start_retry_timeout = 1.0
+    stack_manager._status = {
+        "services": {
+            "comfy": {"id": "comfy", "state": "stopped"},
+            "llm": {"id": "llm", "state": "stopped"},
+        },
+        "on": False,
+        "ready": False,
+        "summary": "off",
+    }
+    monkeypatch.setitem(
+        setup_repair.stack.SERVICES,
+        "comfy",
+        dataclasses.replace(
+            setup_repair.stack.SERVICES["comfy"],
+            command=("comfy-start",),
+        ),
+    )
+    monkeypatch.setitem(
+        setup_repair.stack.SERVICES,
+        "llm",
+        dataclasses.replace(
+            setup_repair.stack.SERVICES["llm"],
+            command=("llm-start",),
+        ),
+    )
+    llm_attempts = 0
+
+    async def start(service_id):
+        nonlocal llm_attempts
+        stack_manager.start_calls.append(service_id)
+        if service_id == "llm":
+            llm_attempts += 1
+            if llm_attempts == 1:
+                stack_manager._status["services"]["llm"]["state"] = "stopped"
+                return {
+                    "id": "llm",
+                    "state": "stopped",
+                    "detail": "not accepting connections yet",
+                }
+        stack_manager._status["services"][service_id]["state"] = "starting"
+        return {"id": service_id, "state": "starting"}
+
+    stack_manager.start = start  # type: ignore[method-assign]
+    plan = await service.plan()
+    assert [action["id"] for action in plan["actions"]] == [
+        "start_comfy",
+        "start_llm",
+    ]
+
+    result = await service.execute(confirmed=True, plan_token=plan["token"])
+
+    assert result["ok"] is True
+    assert stack_manager.start_calls == ["comfy", "llm", "llm"]
+    assert result["results"][1]["message"] == "LLM is starting."
+
+
+@pytest.mark.asyncio
 async def test_execute_reports_action_failure_and_continues(tmp_path):
     runtime = {
         "ready": True,

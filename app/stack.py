@@ -301,8 +301,12 @@ class StackManager:
             if response.is_success:
                 return True, None
             return False, f"HTTP {response.status_code}"
-        except Exception as exc:
-            return False, exc.__class__.__name__
+        except httpx.ConnectError:
+            return False, "not accepting connections yet"
+        except httpx.TimeoutException:
+            return False, "health check timed out"
+        except Exception:
+            return False, "health check failed"
 
     def _status_sync(self, service: Service, pid: int | None) -> dict:
         pid = pid if _owned(service, pid) else None
