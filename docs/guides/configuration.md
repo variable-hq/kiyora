@@ -123,6 +123,7 @@ variables below; a repository `.env` is not loaded implicitly.
 | `KIYORA_JOB_LOAD_TIMEOUT_S` | `900` | max seconds waiting for cold load / first progress |
 | `KIYORA_JOB_QUEUE_TIMEOUT_S` | `300` | max seconds waiting for ComfyUI to start a queued prompt |
 | `KIYORA_JOB_DECODE_TIMEOUT_S` | `1800` | max seconds for VAE decode without progress events |
+| `KIYORA_JOB_FETCH_TIMEOUT_S` | `120` | max seconds waiting for a completed prompt's history result |
 | `KIYORA_JOB_CANCEL_RECOVERY_TIMEOUT_S` | `60` | bounded deadline before cancellation cleanup escalates |
 | `KIYORA_JOB_INTERRUPT_TIMEOUT_S` | `3` | timeout for prompt/global interrupt verification steps |
 | `KIYORA_JOB_RAM_MIN_AVAILABLE_MB` | `4096` | preflight available-RAM guard; `0` disables |

@@ -2553,12 +2553,15 @@ async def test_stuck_prompt_global_interrupt_only_when_sole_running(
         client.calls.append(f"comfy:interrupt-prompt:{prompt_id}")
 
     client.interrupt_prompt = stuck_interrupt_prompt
+    backend = FakeBackend(client)
     worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = FakeStackManager(owned=True)
 
     blocked = await worker._resolve_stuck_prompt(
         "job-other",
         client,
         "owned",
+        backend,
         timeout_s=0.05,
     )
     assert blocked["confirmed"] is False
@@ -2571,6 +2574,7 @@ async def test_stuck_prompt_global_interrupt_only_when_sole_running(
         "job-sole",
         client,
         "owned",
+        backend,
         timeout_s=0.05,
     )
     assert cleared["confirmed"] is True
@@ -2697,6 +2701,443 @@ async def test_external_or_remote_comfyui_is_never_restarted(
 
 
 @pytest.mark.asyncio
+async def test_stall_watchdog_recovers_from_transient_history_timeout(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import jobs
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    monkeypatch.setattr(
+        worker,
+        "_monitor",
+        JobManager._monitor.__get__(worker, JobManager),
+    )
+    monkeypatch.setattr(jobs.config, "JOB_STALL_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(jobs.config, "JOB_QUEUE_TIMEOUT_S", 5)
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    history_calls = 0
+
+    async def submit(workflow, client_id):
+        calls.append("comfy:submit")
+        client.queue_pending = []
+        client.queue_running = [[1, "prompt-1", {}, {}, []]]
+        return "prompt-1"
+
+    async def history(prompt_id):
+        nonlocal history_calls
+        history_calls += 1
+        if history_calls == 1:
+            raise httpx.ReadTimeout("history read timed out")
+        return {"prompt-1": {"outputs": {}}}
+
+    async def frozen_ws(job_id, client_id, prompt_id, backend, timings, *, watch=None):
+        assert watch is not None
+        watch.phase = "sampling"
+        watch.progress_seen = True
+        watch.last_progress_value = 1
+        watch.last_progress_max = 8
+        watch.last_progress_at = time.monotonic()
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(client, "submit", submit)
+    monkeypatch.setattr(client, "history", history)
+    monkeypatch.setattr(worker, "_ws_monitor", frozen_ws)
+    job = _job(temp_db_for_api, "runtime-transient-history-timeout")
+
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert history_calls >= 2
+    assert "stall" not in saved["metrics"]
+    assert "comfy:interrupt-prompt:prompt-1" not in calls
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_reaches_recovery_after_history_failures(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import jobs
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    monkeypatch.setattr(
+        worker,
+        "_monitor",
+        JobManager._monitor.__get__(worker, JobManager),
+    )
+    monkeypatch.setattr(jobs.config, "JOB_STALL_TIMEOUT_S", 0.08)
+    monkeypatch.setattr(jobs.config, "JOB_QUEUE_TIMEOUT_S", 5)
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+
+    async def submit(workflow, client_id):
+        calls.append("comfy:submit")
+        client.queue_pending = []
+        client.queue_running = [[1, "prompt-1", {}, {}, []]]
+        return "prompt-1"
+
+    async def history(prompt_id):
+        raise httpx.ReadTimeout("history read timed out")
+
+    async def frozen_ws(job_id, client_id, prompt_id, backend, timings, *, watch=None):
+        assert watch is not None
+        watch.phase = "sampling"
+        watch.progress_seen = True
+        watch.last_progress_value = 1
+        watch.last_progress_max = 8
+        watch.last_progress_at = time.monotonic()
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(client, "submit", submit)
+    monkeypatch.setattr(client, "history", history)
+    monkeypatch.setattr(worker, "_ws_monitor", frozen_ws)
+    job = _job(temp_db_for_api, "runtime-history-failure-stall")
+
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "failed"
+    assert saved["error_type"] == "ComfyStall"
+    stall = saved["metrics"]["stall"]
+    assert stall["phase"] == "sampling"
+    assert "history request failed" in stall["history_error"]
+    assert "History polling failed" in saved["error"]
+    assert saved["metrics"]["stall_recovery"]["confirmed"] is True
+    assert "comfy:interrupt-prompt:prompt-1" in calls
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_bounds_missing_result_after_execution_success(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import jobs
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    monkeypatch.setattr(
+        worker,
+        "_monitor",
+        JobManager._monitor.__get__(worker, JobManager),
+    )
+    monkeypatch.setattr(jobs.config, "JOB_FETCH_TIMEOUT_S", 0.08)
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+
+    async def submit(workflow, client_id):
+        calls.append("comfy:submit")
+        client.queue_pending = []
+        client.queue_running = []
+        return "prompt-1"
+
+    async def history(prompt_id):
+        return {}
+
+    async def finished_ws(job_id, client_id, prompt_id, backend, timings, *, watch=None):
+        assert watch is not None
+        watch.mark_event(time.monotonic(), phase="fetching_outputs")
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(client, "submit", submit)
+    monkeypatch.setattr(client, "history", history)
+    monkeypatch.setattr(worker, "_ws_monitor", finished_ws)
+    job = _job(temp_db_for_api, "runtime-missing-history-entry")
+
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "failed"
+    assert saved["error_type"] == "ComfyStall"
+    stall = saved["metrics"]["stall"]
+    assert stall["phase"] == "fetching_outputs"
+    assert stall["timeout_s"] == pytest.approx(0.08)
+    assert saved["metrics"]["stall_recovery"]["confirmed"] is True
+    assert saved["metrics"]["stall_recovery"]["action"] == "already_stopped"
+
+
+@pytest.mark.asyncio
+async def test_external_or_remote_comfyui_never_sends_global_interrupt(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from app import jobs
+
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def stuck_interrupt_prompt(prompt_id):
+        calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+
+    async def stuck_global_interrupt():
+        calls.append("comfy:interrupt")
+
+    client.interrupt_prompt = stuck_interrupt_prompt
+    client.interrupt = stuck_global_interrupt
+    stack = FakeStackManager(owned=False)
+    backend = FakeBackend(client, local=False)
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = stack
+
+    result = await worker._resolve_stuck_prompt(
+        "job-remote",
+        client,
+        "owned",
+        backend,
+        timeout_s=0.05,
+    )
+
+    assert result["confirmed"] is False
+    assert result["action"] == "external_unresolved"
+    assert "comfy:interrupt" not in calls
+    assert "did not restart" in result["reason"]
+    assert ("restart", "comfy") not in stack.calls
+
+
+@pytest.mark.asyncio
+async def test_remote_unsupported_targeted_interrupt_keeps_new_running_prompt(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from app import jobs
+    from app.comfy import ComfyTargetedInterruptUnsupported
+
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def unsupported(prompt_id):
+        calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+        client.queue_running = [[2, "other", {}, {}, []]]
+        raise ComfyTargetedInterruptUnsupported("ComfyUI 0.3.57 or newer is required")
+
+    async def stuck_global_interrupt():
+        calls.append("comfy:interrupt")
+
+    client.interrupt_prompt = unsupported
+    client.interrupt = stuck_global_interrupt
+    stack = FakeStackManager(owned=False)
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = stack
+
+    result = await worker._resolve_stuck_prompt(
+        "job-remote-unsupported",
+        client,
+        "owned",
+        FakeBackend(client, local=False),
+        timeout_s=0.05,
+    )
+
+    assert result["confirmed"] is True
+    assert result["action"] == "already_stopped"
+    assert "comfy:interrupt" not in calls
+    assert client.queue_running == [[2, "other", {}, {}, []]]
+    assert ("restart", "comfy") not in stack.calls
+
+
+@pytest.mark.asyncio
+async def test_stuck_prompt_restart_preserves_unrelated_pending_prompt(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from app import jobs
+
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def stuck_interrupt_prompt(prompt_id):
+        calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+
+    async def global_interrupt_adds_pending():
+        calls.append("comfy:interrupt")
+        client.queue_pending = [[2, "other", {}, {}, []]]
+
+    client.interrupt_prompt = stuck_interrupt_prompt
+    client.interrupt = global_interrupt_adds_pending
+    stack = FakeStackManager(owned=True)
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "app.jobs.event",
+        lambda name, **fields: events.append((name, fields)),
+    )
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = stack
+
+    result = await worker._resolve_stuck_prompt(
+        "job-pending",
+        client,
+        "owned",
+        FakeBackend(client),
+        timeout_s=0.05,
+    )
+
+    assert result["confirmed"] is False
+    assert result["action"] == "blocked_by_pending_prompt"
+    assert "pending" in result["reason"]
+    assert "preserved" in result["reason"]
+    assert ("restart", "comfy") not in stack.calls
+    assert client.queue_pending == [[2, "other", {}, {}, []]]
+    assert any(
+        name == "job_stall_recovery_skipped" and fields.get("reason")
+        for name, fields in events
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queue_failure", [False, True])
+async def test_restarted_comfyui_requires_verified_prompt_clearance(
+    temp_db_for_api,
+    monkeypatch,
+    queue_failure,
+):
+    from app import jobs
+
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def stuck_interrupt_prompt(prompt_id):
+        calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+
+    async def stuck_global_interrupt():
+        calls.append("comfy:interrupt")
+
+    client.interrupt_prompt = stuck_interrupt_prompt
+    client.interrupt = stuck_global_interrupt
+    original_queue = client.queue
+    state = {"unavailable": False}
+
+    async def queue(*, checked=False):
+        if state["unavailable"]:
+            raise RuntimeError("queue unavailable")
+        return await original_queue(checked=checked)
+
+    client.queue = queue
+    stack = FakeStackManager(owned=True)
+    if queue_failure:
+        stack.on_restart = lambda: state.__setitem__("unavailable", True)
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = stack
+
+    result = await worker._resolve_stuck_prompt(
+        "job-unconfirmed-restart",
+        client,
+        "owned",
+        FakeBackend(client),
+        timeout_s=0.05,
+    )
+
+    assert result["comfy_restarted"] is True
+    assert result["confirmed"] is False
+    assert result["action"] == "restart_comfyui"
+    assert result["running_interrupted"] is False
+    assert ("restart", "comfy") in stack.calls
+    if queue_failure:
+        assert result["verified"] is False
+        assert "queue could not be read" in result["reason"]
+    else:
+        assert result["verified"] is True
+        assert "still present" in result["reason"]
+    message = JobManager._stall_message(
+        {
+            "phase": "sampling",
+            "stalled_for_s": 10.0,
+            "timeout_s": 5.0,
+        },
+        result,
+    )
+    assert "confirmed the stuck prompt was cleared" not in message
+    assert "still present" in message or "queue could not be read" in message
+
+
+@pytest.mark.asyncio
+async def test_cancellation_recovery_remains_unconfirmed_after_restart(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import jobs
+    from app.jobs import JobRuntimeState, RuntimeRecovery
+
+    monkeypatch.setattr(jobs.config, "JOB_CANCEL_RECOVERY_TIMEOUT_S", 0.08)
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    job = temp_db_for_api.create_job({
+        "id": "runtime-restart-unconfirmed",
+        "profile": "sdxl_fast",
+        "prompt": "test",
+        "backend": "local",
+        "status": "cancelled",
+    })
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def quick_unconfirmed(client_arg, prompt_id, *, timeout_s=3.0):
+        return {
+            "confirmed": False,
+            "pending_removed": False,
+            "running_interrupted": False,
+            "verified": True,
+            "reason": "Owned prompt interrupt was sent, but it was still in the queue.",
+        }
+
+    async def stuck_global_interrupt():
+        calls.append("comfy:interrupt")
+
+    client.interrupt = stuck_global_interrupt
+    stack = FakeStackManager(owned=True)
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker.stack_manager = stack
+    worker._local_job_owner = job["id"]
+    monkeypatch.setattr(worker, "_cancel_owned_prompt", quick_unconfirmed)
+    runtime = JobRuntimeState(local_gpu_lease=True)
+    recovery = RuntimeRecovery(
+        job_id=job["id"],
+        client=client,
+        prompt_id="owned",
+        runtime=runtime,
+        backend=FakeBackend(client),
+    )
+    worker._runtime_recoveries[job["id"]] = recovery
+    assert worker._start_runtime_recovery(job["id"]) is True
+    task = worker._runtime_recovery_tasks[job["id"]]
+
+    await asyncio.wait_for(task, timeout=2)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    cancellation = saved["metrics"]["prompt_cancellation"]
+    assert cancellation["confirmed"] is False
+    assert cancellation["recovering"] is False
+    assert cancellation["action"] == "restart_comfyui"
+    assert "still present" in cancellation["reason"]
+    assert recovery.exhausted is True
+    assert worker._local_job_owner is None
+    assert worker.runtime_recovery_live(job["id"]) is False
+    assert worker.runtime_recovery_retry_eligible(job["id"]) is True
+
+
+@pytest.mark.asyncio
 async def test_comfyui_restart_circuit_breaker_pauses_auto_recovery(
     temp_db_for_api,
     monkeypatch,
@@ -2782,6 +3223,7 @@ async def test_cancellation_recovery_is_bounded_and_escalates(
         }
 
     worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker.stack_manager = FakeStackManager(owned=True)
     worker._local_job_owner = job["id"]
     monkeypatch.setattr(worker, "_cancel_owned_prompt", quick_unconfirmed)
     runtime = JobRuntimeState(local_gpu_lease=True)

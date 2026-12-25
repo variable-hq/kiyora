@@ -344,6 +344,14 @@ JOB_DECODE_TIMEOUT_S = _integer(
     ),
     "KIYORA_JOB_DECODE_TIMEOUT_S",
 )
+JOB_FETCH_TIMEOUT_S = _integer(
+    _value(
+        "KIYORA_JOB_FETCH_TIMEOUT_S",
+        ("jobs", "fetch_timeout_s"),
+        default=120,
+    ),
+    "KIYORA_JOB_FETCH_TIMEOUT_S",
+)
 JOB_CANCEL_RECOVERY_TIMEOUT_S = _integer(
     _value(
         "KIYORA_JOB_CANCEL_RECOVERY_TIMEOUT_S",

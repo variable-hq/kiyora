@@ -1229,6 +1229,24 @@ class JobManager:
         )
         return result
 
+    def _owns_local_comfy_renderer(self, backend: Any) -> bool:
+        if not bool(getattr(backend, "is_local", False)):
+            return False
+        owns = (
+            getattr(self.stack_manager, "owns_service", None)
+            if self.stack_manager is not None
+            else None
+        )
+        if not callable(owns):
+            return False
+        try:
+            try:
+                return bool(owns("comfy", url=getattr(backend, "url", None)))
+            except TypeError:
+                return bool(owns("comfy"))
+        except Exception:
+            return False
+
     async def _resolve_stuck_prompt(
         self,
         job_id: str,
@@ -1271,7 +1289,12 @@ class JobManager:
                 result["reason"] = targeted["reason"]
             if targeted.get("confirmed"):
                 result["confirmed"] = True
-                result["action"] = action
+                if targeted.get("pending_removed"):
+                    result["action"] = "pending_removed"
+                elif targeted.get("running_interrupted"):
+                    result["action"] = action
+                else:
+                    result["action"] = "already_stopped"
             return bool(targeted.get("confirmed"))
 
         if include_targeted:
@@ -1296,9 +1319,9 @@ class JobManager:
             result.update(
                 confirmed=True,
                 verified=True,
-                action="already_stopped" if not include_targeted else "targeted_interrupt",
+                action="already_stopped",
             )
-            result["reason"] = result.get("reason") or "Owned prompt was no longer queued."
+            result["reason"] = "Owned prompt was no longer queued."
             return result
         if not include_targeted and prompt_id in pending:
             targeted = await self._cancel_owned_prompt(
@@ -1318,7 +1341,7 @@ class JobManager:
             pending, running = sets
             if prompt_id not in pending and prompt_id not in running:
                 result.update(confirmed=True, verified=True, action="already_stopped")
-                result["reason"] = result.get("reason") or "Owned prompt was no longer queued."
+                result["reason"] = "Owned prompt was no longer queued."
                 return result
 
         if prompt_id in running:
@@ -1331,9 +1354,24 @@ class JobManager:
                     "Kiyora did not interrupt global execution or restart ComfyUI."
                 )
                 return result
+            owned = self._owns_local_comfy_renderer(backend)
+            if not owned:
+                where = getattr(backend, "url", None) or "unknown backend"
+                detail = result.get("reason")
+                prefix = f"{detail} " if detail else ""
+                result["action"] = "external_unresolved"
+                result["reason"] = (
+                    f"{prefix}Owned prompt remained stuck on an external or "
+                    f"remote ComfyUI ({where}); Kiyora did not restart it or "
+                    "send a global interrupt. Restart ComfyUI or clear prompt "
+                    f"{prompt_id} manually, then retry."
+                )
+                return result
+            global_interrupt_sent = False
             try:
                 async with asyncio.timeout(timeout):
                     await client.interrupt()
+                global_interrupt_sent = True
                 event(
                     "job_stall_global_interrupt",
                     job_id=job_id,
@@ -1351,39 +1389,24 @@ class JobManager:
                     confirmed=True,
                     running_interrupted=True,
                     verified=True,
-                    global_interrupted=True,
-                    action="global_interrupt",
+                    global_interrupted=global_interrupt_sent,
+                    action=(
+                        "global_interrupt"
+                        if global_interrupt_sent
+                        else "already_stopped"
+                    ),
                 )
-                result["reason"] = "Global interrupt cleared the sole running owned prompt."
+                result["reason"] = (
+                    "Global interrupt cleared the sole running owned prompt."
+                    if global_interrupt_sent
+                    else "Owned prompt left the queue."
+                )
                 return result
             if not result.get("reason"):
                 result["reason"] = verify_reason or (
                     "Owned prompt remained after global interrupt."
                 )
 
-            owned = False
-            owns = (
-                getattr(self.stack_manager, "owns_service", None)
-                if self.stack_manager is not None
-                else None
-            )
-            if callable(owns) and bool(getattr(backend, "is_local", False)):
-                try:
-                    try:
-                        owned = bool(owns("comfy", url=getattr(backend, "url", None)))
-                    except TypeError:
-                        owned = bool(owns("comfy"))
-                except Exception:
-                    owned = False
-            if not owned:
-                where = getattr(backend, "url", None) or "unknown backend"
-                result["action"] = "external_unresolved"
-                result["reason"] = (
-                    "Owned prompt remained stuck on an external or remote "
-                    f"ComfyUI ({where}); Kiyora did not restart it. Restart "
-                    f"ComfyUI or clear prompt {prompt_id} manually, then retry."
-                )
-                return result
             if not bool(config.JOB_AUTO_RESTART_ENABLED):
                 result["action"] = "auto_recovery_disabled"
                 result["reason"] = (
@@ -1422,6 +1445,73 @@ class JobManager:
                     "the window."
                 )
                 return result
+
+            # Recheck pending and running work immediately before restart.
+            sets = await self._queue_sets(client, timeout)
+            if sets is None:
+                result["action"] = "restart_skipped_queue_unavailable"
+                result["reason"] = (
+                    "Owned prompt remained stuck and the queue could not be "
+                    "read before restarting ComfyUI, so Kiyora did not restart "
+                    f"it. Clear prompt {prompt_id} manually, then retry."
+                )
+                event(
+                    "job_stall_recovery_skipped",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                    action="restart_comfyui",
+                    reason=result["reason"],
+                )
+                return result
+            pending_now, running_now = sets
+            if prompt_id not in pending_now and prompt_id not in running_now:
+                result.update(
+                    confirmed=True,
+                    running_interrupted=global_interrupt_sent,
+                    global_interrupted=global_interrupt_sent,
+                    verified=True,
+                    action=(
+                        "global_interrupt"
+                        if global_interrupt_sent
+                        else "already_stopped"
+                    ),
+                )
+                result["reason"] = "Owned prompt left the queue before restart."
+                return result
+            other_running_now = running_now - {prompt_id}
+            if other_running_now:
+                result["action"] = "blocked_by_other_prompt"
+                result["reason"] = (
+                    "Owned prompt remained stuck while "
+                    f"{len(other_running_now)} other prompt(s) were running; "
+                    "Kiyora did not restart ComfyUI."
+                )
+                event(
+                    "job_stall_recovery_skipped",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                    action="restart_comfyui",
+                    reason=result["reason"],
+                )
+                return result
+            other_pending_now = pending_now - {prompt_id}
+            if other_pending_now:
+                result["action"] = "blocked_by_pending_prompt"
+                result["reason"] = (
+                    "Owned prompt remained stuck while "
+                    f"{len(other_pending_now)} other prompt(s) were pending; "
+                    "Kiyora did not restart ComfyUI and preserved the queued "
+                    "work."
+                )
+                event(
+                    "job_stall_recovery_skipped",
+                    job_id=job_id,
+                    prompt_id=prompt_id,
+                    action="restart_comfyui",
+                    reason=result["reason"],
+                )
+                return result
+
             self._comfy_restart_times.append(now)
             event(
                 "job_stall_recovery",
@@ -1465,22 +1555,36 @@ class JobManager:
                 result["reason"] = f"Restarting Kiyora-managed ComfyUI failed: {exc}"
                 return result
             result["comfy_restarted"] = True
-            result["running_interrupted"] = True
             result["action"] = "restart_comfyui"
             sets = await self._queue_sets(client, timeout)
-            if sets is not None and prompt_id not in (sets[0] | sets[1]):
-                result["confirmed"] = True
+            if sets is None:
+                result["confirmed"] = False
+                result["verified"] = False
+                result["running_interrupted"] = False
+                result["reason"] = (
+                    "Kiyora restarted its managed local ComfyUI, but the "
+                    "prompt queue could not be read to confirm prompt "
+                    f"{prompt_id} was cleared. Check ComfyUI and retry."
+                )
+                return result
+            pending_after, running_after = sets
+            if prompt_id in (pending_after | running_after):
+                result["confirmed"] = False
                 result["verified"] = True
+                result["running_interrupted"] = False
                 result["reason"] = (
-                    "Kiyora restarted its managed local ComfyUI and confirmed "
-                    "the stuck prompt was cleared."
+                    "Kiyora restarted its managed local ComfyUI, but prompt "
+                    f"{prompt_id} is still present in the queue. Clear it "
+                    "manually before retrying."
                 )
-            else:
-                result["confirmed"] = True
-                result["reason"] = (
-                    "Kiyora restarted its managed local ComfyUI after the owned "
-                    "prompt remained stuck."
-                )
+                return result
+            result["confirmed"] = True
+            result["verified"] = True
+            result["running_interrupted"] = True
+            result["reason"] = (
+                "Kiyora restarted its managed local ComfyUI and confirmed "
+                "the stuck prompt was cleared."
+            )
             return result
 
         result["action"] = "pending_stuck"
@@ -1927,6 +2031,8 @@ class JobManager:
             seconds = config.JOB_STALL_VIDEO_TIMEOUT_S if video else config.JOB_STALL_TIMEOUT_S
         elif phase == "decoding":
             seconds = config.JOB_DECODE_TIMEOUT_S
+        elif phase == "fetching_outputs":
+            seconds = config.JOB_FETCH_TIMEOUT_S
         else:
             return None
         value = float(seconds)
@@ -1938,6 +2044,8 @@ class JobManager:
         now: float,
         timeout_s: float,
         job: dict[str, Any],
+        *,
+        history_error: str | None = None,
     ) -> dict[str, Any]:
         value = (
             watch.last_progress_value
@@ -1949,7 +2057,7 @@ class JobManager:
             if watch.last_progress_max is not None
             else job.get("progress_max")
         )
-        return {
+        info = {
             "phase": watch.phase,
             "stalled_for_s": round(max(0.0, now - watch.last_progress_at), 3),
             "timeout_s": round(timeout_s, 3),
@@ -1957,6 +2065,9 @@ class JobManager:
             "progress_value": int(value) if isinstance(value, int) else None,
             "progress_max": int(maximum) if isinstance(maximum, int) else None,
         }
+        if history_error:
+            info["history_error"] = history_error[:300]
+        return info
 
     @staticmethod
     def _stall_message(
@@ -1973,6 +2084,9 @@ class JobManager:
             f"{progress} for {stall.get('stalled_for_s', 0):.1f}s "
             f"(timeout {stall.get('timeout_s', 0):.1f}s)."
         )
+        history_error = stall.get("history_error")
+        if history_error:
+            message += f" History polling failed: {history_error}."
         if recovery.get("confirmed"):
             if recovery.get("comfy_restarted"):
                 action = (
@@ -2025,8 +2139,29 @@ class JobManager:
                     raise rating_policy.RatingPolicyError(
                         "Job became unavailable under the active content policy"
                     )
-                history = await backend.client().history(prompt_id)
-                if prompt_id in history:
+                video = self._profile_is_video(job_id)
+                timeout_s = self._watch_timeout_s(watch, video=video)
+                now = time.monotonic()
+                if timeout_s is not None:
+                    remaining = max(
+                        0.0, timeout_s - (now - watch.last_progress_at)
+                    )
+                    history_timeout = max(0.05, min(5.0, remaining))
+                else:
+                    history_timeout = 5.0
+                history: dict[str, Any] | None = None
+                history_error: str | None = None
+                try:
+                    async with asyncio.timeout(history_timeout):
+                        history = await backend.client().history(prompt_id)
+                except TimeoutError:
+                    history_error = (
+                        "history request timed out after "
+                        f"{history_timeout:.1f}s"
+                    )
+                except Exception as exc:
+                    history_error = f"history request failed: {exc}"
+                if isinstance(history, dict) and prompt_id in history:
                     entry = history[prompt_id]
                     status = entry.get("status", {})
                     if status.get("status_str") == "error":
@@ -2037,15 +2172,18 @@ class JobManager:
                         )
                     return entry, timings
                 now = time.monotonic()
-                timeout_s = self._watch_timeout_s(
-                    watch,
-                    video=self._profile_is_video(job_id),
-                )
+                timeout_s = self._watch_timeout_s(watch, video=video)
                 if timeout_s is not None and now - watch.last_progress_at >= timeout_s:
                     latest = db.get_job(job_id)
                     if latest is None or latest.get("status") == "cancelled":
                         return {}, timings
-                    stall = self._stall_info(watch, now, timeout_s, latest)
+                    stall = self._stall_info(
+                        watch,
+                        now,
+                        timeout_s,
+                        latest,
+                        history_error=history_error,
+                    )
                     event("job_stalled", job_id=job_id, **stall)
                     self._set_runtime(
                         job_id,
