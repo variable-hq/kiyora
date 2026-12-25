@@ -456,6 +456,7 @@ class SetupRepairService:
                         source="engine",
                     ))
 
+        planned_python_download = None
         if comfy_engine:
             for reason in setup_guidance.runtime_blockers(setup_plan):
                 issues.append(self._issue(
@@ -465,6 +466,15 @@ class SetupRepairService:
                     severity="error",
                     source="runtime",
                 ))
+            planned_python_download = next(
+                (
+                    reason
+                    for reason in (runtime.get("reasons") or [])
+                    if isinstance(reason, dict)
+                    and reason.get("code") == "mps_python_uv_download_planned"
+                ),
+                None,
+            )
         for reason in setup_guidance.llm_blockers(setup_plan):
             issues.append(self._issue(
                 str(reason.get("code") or "llm_blocked"),
@@ -610,6 +620,10 @@ class SetupRepairService:
         if can_run_setup:
             steps: list[str] = []
             if runtime_needs_setup and runtime_installing:
+                if planned_python_download:
+                    steps.append(
+                        "Download Python 3.12 with uv for managed ComfyUI"
+                    )
                 if comfy_command_configured or not runtime_starts:
                     steps.append("Install the managed ComfyUI runtime")
                     if runtime_starts:

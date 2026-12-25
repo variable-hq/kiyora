@@ -99,6 +99,10 @@ health checks fail outside the restart flow).
   running or remote ComfyUI is left alone. If it exits or does not answer, setup
   fails; check `kiyora logs comfy` and run setup again. A runtime that is already
   installed is not reinstalled.
+- **Managed ComfyUI on macOS:** Kiyora can run on Python 3.12 or newer. Its
+  managed ComfyUI keeps a separate Python 3.12 environment because the pinned
+  native MPS wheels require it; setup finds an installed 3.12 or downloads it
+  with `uv` without changing the system or Kiyora Python.
 - **Windows/WSL:** portable `kiyora` does not assume a model disk or personal
   attach script. Configure service commands explicitly or start external
   services separately; managed setup remains a later checkpoint.

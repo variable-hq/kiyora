@@ -541,12 +541,17 @@ function renderModelSetup() {
   const blockerBox = $("#model-runtime-reasons");
   if (blockerBox) {
     // Runtime reasons describe ComfyUI, which stable-diffusion.cpp does not need.
-    const blockers = engine === "stable_diffusion_cpp"
+    const notices = engine === "stable_diffusion_cpp"
       ? []
-      : (runtime.reasons || []).filter((reason) => reason && reason.blocking);
+      : (runtime.reasons || []).filter((reason) =>
+      reason && (
+        reason.blocking
+        || reason.code === "mps_python_uv_download_planned"
+      )
+    );
     blockerBox.replaceChildren();
-    blockerBox.classList.toggle("hidden", blockers.length === 0);
-    for (const reason of blockers) {
+    blockerBox.classList.toggle("hidden", notices.length === 0);
+    for (const reason of notices) {
       const line = document.createElement("p");
       line.textContent = [
         reason.message || reason.code || "Setup requirement not met.",

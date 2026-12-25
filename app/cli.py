@@ -1272,6 +1272,15 @@ def _print_setup_plan(
         setup_guidance.runtime_blockers(plan),
         stream=target,
     )
+    for reason in plan["runtime"].get("reasons") or []:
+        if (
+            isinstance(reason, dict)
+            and reason.get("code") == "mps_python_uv_download_planned"
+        ):
+            print(
+                f"  Setup note: {reason.get('message') or 'Setup will download Python 3.12 with uv for ComfyUI.'}",
+                file=target,
+            )
     _print_setup_blockers(
         setup_guidance.variant_blockers(plan),
         stream=target,

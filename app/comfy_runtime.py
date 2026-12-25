@@ -943,11 +943,10 @@ class ComfyRuntimeManager:
         self.state_path = self.state_dir / "services" / "comfy-runtime.json"
         self.spec = spec
         self.runner = runner or SubprocessRunner()
-        self.python_executable = python_executable or (
-            shutil.which("python3.12") or "python3.12"
-            if self.spec.runtime_id == MACOS_MPS_RUNTIME_ID
-            else sys.executable
-        )
+        self._explicit_python_executable = python_executable
+        self._resolved_mps_python: tuple[str, dict[str, Any]] | None = None
+        self._last_mps_python_probe: dict[str, Any] | None = None
+        self.python_executable = python_executable or sys.executable
         self.authorized_adopted_roots: tuple[Path, ...] = ()
         self.retained_paths = (
             (
@@ -1501,7 +1500,10 @@ class ComfyRuntimeManager:
                 None,
                 "git",
             ))
-        if not Path(self.python_executable).exists():
+        if (
+            self.spec.runtime_id != MACOS_MPS_RUNTIME_ID
+            and not Path(self.python_executable).exists()
+        ):
             reasons.append(PreflightReason(
                 "python_unavailable",
                 True,
@@ -1564,35 +1566,74 @@ class ComfyRuntimeManager:
                     ),
                     ".".join(str(value) for value in minimum),
                 ))
-            interpreter = self._python_interpreter_probe()
             expected = self.spec.python_version
-            if interpreter.get("error"):
-                reasons.append(PreflightReason(
-                    "mps_python_unverified",
-                    True,
-                    "The selected interpreter could not prove a native compatible Python runtime.",
-                    interpreter.get("error"),
-                    expected,
-                ))
-            elif (
-                expected is not None
-                and interpreter.get("version") != expected
-            ):
-                reasons.append(PreflightReason(
-                    "mps_python_version_unsupported",
-                    True,
-                    "The managed MPS runtime requires its pinned Python minor version.",
-                    interpreter.get("version"),
-                    expected,
-                ))
-            elif interpreter.get("machine") != "arm64":
-                reasons.append(PreflightReason(
-                    "mps_python_architecture_unsupported",
-                    True,
-                    "The managed MPS interpreter must be native arm64, not Rosetta.",
-                    interpreter.get("machine"),
-                    "arm64",
-                ))
+            interpreter = self._resolve_mps_python()
+            self._last_mps_python_probe = dict(interpreter)
+            if self._mps_python_verified(interpreter) is False:
+                uv = self._uv_executable()
+                if (
+                    self._explicit_python_executable is None
+                    and uv is not None
+                ):
+                    reasons.append(PreflightReason(
+                        "mps_python_uv_download_planned",
+                        False,
+                        (
+                            "Python 3.12 is not available for managed ComfyUI. "
+                            "Setup will download it with uv for ComfyUI only; "
+                            "Kiyora's current Python is unchanged."
+                        ),
+                        uv,
+                        expected,
+                    ))
+                elif self._explicit_python_executable is None:
+                    reasons.append(PreflightReason(
+                        "python_unavailable",
+                        True,
+                        (
+                            "Kiyora can run on the current Python, but managed "
+                            "ComfyUI on macOS needs native arm64 Python 3.12 "
+                            "alongside it. Nothing needs to be replaced."
+                        ),
+                        interpreter.get("candidate") or None,
+                        expected,
+                    ))
+                elif interpreter.get("error"):
+                    reasons.append(PreflightReason(
+                        "mps_python_unverified",
+                        True,
+                        (
+                            "The explicit interpreter could not prove a native "
+                            "compatible Python runtime for managed ComfyUI."
+                        ),
+                        interpreter.get("error"),
+                        expected,
+                    ))
+                elif (
+                    expected is not None
+                    and interpreter.get("version") != expected
+                ):
+                    reasons.append(PreflightReason(
+                        "mps_python_version_unsupported",
+                        True,
+                        (
+                            "The explicit interpreter does not match the pinned "
+                            "Python minor version required by managed ComfyUI."
+                        ),
+                        interpreter.get("version"),
+                        expected,
+                    ))
+                elif interpreter.get("machine") != "arm64":
+                    reasons.append(PreflightReason(
+                        "mps_python_architecture_unsupported",
+                        True,
+                        (
+                            "The explicit managed MPS interpreter must be native "
+                            "arm64, not Rosetta."
+                        ),
+                        interpreter.get("machine"),
+                        "arm64",
+                    ))
         return RuntimePreflight(
             ok=not any(reason.blocking for reason in reasons),
             available_bytes=available,
@@ -1661,6 +1702,110 @@ class ComfyRuntimeManager:
             else None
         )
         return payload
+
+    def _mps_python_verified(self, probe: Mapping[str, Any]) -> bool:
+        return (
+            not probe.get("error")
+            and probe.get("version") == self.spec.python_version
+            and probe.get("machine") == "arm64"
+        )
+
+    @staticmethod
+    def _uv_executable() -> str | None:
+        return shutil.which("uv")
+
+    @staticmethod
+    def _uv_python_find(uv: str, version: str) -> str | None:
+        try:
+            result = subprocess.run(
+                (uv, "python", "find", "--system", "--no-python-downloads", version),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+        candidate = result.stdout.strip()
+        return candidate if candidate and "\n" not in candidate else None
+
+    def _clear_mps_python_cache(self) -> None:
+        self._resolved_mps_python = None
+
+    def _resolve_mps_python(self) -> dict[str, Any]:
+        if self._resolved_mps_python is not None:
+            executable, probe = self._resolved_mps_python
+            self.python_executable = executable
+            return dict(probe)
+
+        if self._explicit_python_executable is not None:
+            candidates = (self._explicit_python_executable,)
+        else:
+            version = ".".join(str(value) for value in self.spec.python_version or ())
+            uv = self._uv_executable()
+            uv_python = self._uv_python_find(uv, version) if uv else None
+            candidates = (
+                sys.executable,
+                shutil.which("python3.12"),
+                "/opt/homebrew/bin/python3.12",
+                uv_python,
+            )
+
+        last_probe: dict[str, Any] = {
+            "error": "python_unavailable",
+            "candidate": candidates[0] if candidates else None,
+        }
+        for candidate in dict.fromkeys(
+            value for value in candidates if isinstance(value, str) and value
+        ):
+            self.python_executable = candidate
+            probe = dict(self._python_interpreter_probe())
+            probe.setdefault("candidate", candidate)
+            last_probe = probe
+            if self._mps_python_verified(probe):
+                self._resolved_mps_python = (candidate, probe)
+                return probe
+        return last_probe
+
+    async def _ensure_mps_install_python(
+        self,
+        root: Path,
+        operation: RuntimeOperation,
+        *,
+        step_prefix: str,
+    ) -> None:
+        interpreter = self._resolve_mps_python()
+        if self._mps_python_verified(interpreter):
+            return
+        uv = self._uv_executable()
+        if self._explicit_python_executable is not None or uv is None:
+            raise ComfyRuntimePreflightError(
+                "Managed ComfyUI requires a verified native arm64 Python 3.12."
+            )
+        try:
+            await self._run_step(
+                operation,
+                f"{step_prefix}.python",
+                (uv, "python", "install", "3.12"),
+                root,
+            )
+        except ComfyRuntimeCancelled:
+            raise
+        except (ComfyRuntimeCommandError, OSError) as exc:
+            raise ComfyRuntimeCommandError(
+                "uv could not download Python 3.12 for managed ComfyUI on macOS; "
+                "install Python 3.12 with Homebrew or repair uv, then run setup "
+                "again."
+            ) from exc
+        self._clear_mps_python_cache()
+        interpreter = self._resolve_mps_python()
+        if not self._mps_python_verified(interpreter):
+            raise ComfyRuntimeCommandError(
+                "uv reported Python 3.12 installed, but Kiyora could not verify a "
+                "native arm64 interpreter for managed ComfyUI."
+            )
 
     @staticmethod
     def _public_platform_probe(probe: Mapping[str, Any]) -> dict[str, Any]:
@@ -1785,7 +1930,11 @@ class ComfyRuntimeManager:
             actions = ()
             state = "blocked"
         platform_probe = await asyncio.to_thread(self._host_platform_probe)
-        interpreter = await asyncio.to_thread(self._python_interpreter_probe)
+        interpreter = (
+            self._last_mps_python_probe
+            if self._last_mps_python_probe is not None
+            else {}
+        )
         if interpreter.get("version") is not None:
             platform_probe = {
                 **platform_probe,
@@ -2685,6 +2834,12 @@ class ComfyRuntimeManager:
             raise ComfyRuntimeOwnershipError(
                 f"Managed ComfyUI requirements file is invalid: {root / 'requirements.txt'}"
             )
+        if self.spec.runtime_id == MACOS_MPS_RUNTIME_ID:
+            await self._ensure_mps_install_python(
+                root,
+                operation,
+                step_prefix=step_prefix,
+            )
         executable = "python.exe" if os.name == "nt" else "python"
         environment_relative = (
             Path(".venv/Scripts") / executable
@@ -2696,12 +2851,16 @@ class ComfyRuntimeManager:
             not environment_python.exists()
             or not self._is_real_file(root / ".venv" / "pyvenv.cfg")
         ):
-            await self._run_step(
-                operation,
-                f"{step_prefix}.venv",
-                (self.python_executable, "-m", "venv", str(root / ".venv")),
-                root,
-            )
+            try:
+                await self._run_step(
+                    operation,
+                    f"{step_prefix}.venv",
+                    (self.python_executable, "-m", "venv", str(root / ".venv")),
+                    root,
+                )
+            except (ComfyRuntimeCommandError, OSError):
+                self._clear_mps_python_cache()
+                raise
         if not self._venv_write_targets_valid(root):
             raise ComfyRuntimeOwnershipError(
                 f"Managed virtual environment write targets are not owned: {environment_python}"
@@ -3149,7 +3308,7 @@ class ComfyRuntimeManager:
         operation: RuntimeOperation | None = None,
     ) -> RuntimeOperation:
         operation = operation or RuntimeOperation("install")
-        preflight = self.preflight()
+        preflight = await asyncio.to_thread(self.preflight)
         if not preflight.ok:
             raise ComfyRuntimePreflightError(json.dumps(
                 preflight.as_dict(),
@@ -3281,7 +3440,7 @@ class ComfyRuntimeManager:
             raise ComfyRuntimeOwnershipError(
                 "Refusing to repair a ComfyUI path without a verified managed marker."
             )
-        preflight = self.preflight()
+        preflight = await asyncio.to_thread(self.preflight)
         if not preflight.ok:
             raise ComfyRuntimePreflightError(json.dumps(
                 preflight.as_dict(),
