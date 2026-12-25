@@ -30,6 +30,11 @@ class StackCleanupError(StackError):
     """A failed service launch left a process group that could not be stopped."""
 
 
+# Failed startup cleanup stays guarded in memory even when the on-disk marker
+# cannot be written, so later start attempts cannot spawn a duplicate group.
+_PENDING_CLEANUPS: dict[Path, int] = {}
+
+
 @dataclass(frozen=True)
 class Service:
     id: str
@@ -679,12 +684,15 @@ class StackManager:
 
     @staticmethod
     def _clear_pending_cleanup(service: Service) -> None:
+        path = _pending_cleanup_path(service)
+        _PENDING_CLEANUPS.pop(path, None)
         with contextlib.suppress(OSError):
-            _pending_cleanup_path(service).unlink()
+            path.unlink()
 
     @classmethod
     def _record_pending_cleanup(cls, service: Service, pid: int) -> None:
         path = _pending_cleanup_path(service)
+        _PENDING_CLEANUPS[path] = int(pid)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
@@ -701,25 +709,34 @@ class StackManager:
     @classmethod
     def _assert_no_unstopped_startup(cls, service: Service) -> None:
         path = _pending_cleanup_path(service)
-        if not path.exists():
+        pids: list[int] = []
+        pending_pid = _PENDING_CLEANUPS.get(path)
+        if pending_pid is not None:
+            pids.append(pending_pid)
+        if path.exists():
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                pid = payload.get("pid") if isinstance(payload, dict) else None
+            except (OSError, json.JSONDecodeError):
+                pid = None
+            if not isinstance(pid, int) or pid <= 0:
+                if not pids:
+                    raise StackCleanupError(
+                        f"cannot start {service.label}: the failed startup cleanup "
+                        "could not be verified. Confirm the old process group is gone "
+                        f"before removing {path}."
+                    )
+            elif pid not in pids:
+                pids.append(pid)
+        if not pids:
             return
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            pid = payload.get("pid") if isinstance(payload, dict) else None
-        except (OSError, json.JSONDecodeError):
-            pid = None
-        if not isinstance(pid, int) or pid <= 0:
-            raise StackCleanupError(
-                f"cannot start {service.label}: the failed startup cleanup "
-                "could not be verified. Confirm the old process group is gone "
-                f"before removing {path}."
-            )
-        if not cls._group_gone(pid):
-            raise StackCleanupError(
-                f"cannot start {service.label}: the process group from a "
-                f"failed startup (pid {pid}) could not be stopped. Stop it "
-                "manually before retrying."
-            )
+        for pid in pids:
+            if not cls._group_gone(pid):
+                raise StackCleanupError(
+                    f"cannot start {service.label}: the process group from a "
+                    f"failed startup (pid {pid}) could not be stopped. Stop it "
+                    "manually before retrying."
+                )
         cls._clear_pending_cleanup(service)
         cls._clear_service_records(service)
 
