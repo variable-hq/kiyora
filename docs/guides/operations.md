@@ -186,16 +186,18 @@ failures stay under the watchdog rather than failing the job immediately, and
 are recorded with the stall diagnostics. When a prompt stops making progress,
 recovery escalates:
 
-1. Interrupt or remove the owned prompt and verify it left the queue.
-2. If it remains on a Kiyora-owned local renderer and it is the only running
-   prompt, send a global interrupt. Remote or unowned renderers use only
-   prompt-scoped operations, and another running prompt is never interrupted.
-3. If it still remains and Kiyora owns the local ComfyUI process, recheck
-   pending and running work, restart ComfyUI, wait for it to become reachable,
-   and fail the job with a `ComfyStall` error plus the Retry action. Unrelated
-   pending prompts block the restart so they are preserved; external or remote
-   ComfyUI is never restarted, and the job fails with the blocking prompt id
-   and manual recovery advice instead.
+1. Interrupt or remove the owned prompt with prompt-scoped operations and
+   verify it left the queue. Remote or unowned renderers use only prompt-scoped
+   operations.
+2. An unscoped global interrupt is never sent, even on a Kiyora-owned local
+   renderer: another client can submit work or take the running slot between
+   the queue lookup and `/interrupt`.
+3. If the owned prompt still remains and Kiyora owns the local ComfyUI process,
+   recheck pending and running work, restart ComfyUI, wait for it to become
+   reachable, and fail the job with a `ComfyStall` error plus the Retry action.
+   Unrelated pending or running prompts block the restart so they are
+   preserved; external or remote ComfyUI is never restarted, and the job fails
+   with the blocking prompt id and manual recovery advice instead.
 4. Recovery is confirmed only after the queue shows the stuck prompt gone. An
    unreadable or still-occupied queue is reported as unconfirmed with action
    advice instead of claiming the prompt was cleared.

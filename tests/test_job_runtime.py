@@ -2544,7 +2544,7 @@ async def test_stall_watchdog_uses_longer_video_timeout(
 
 
 @pytest.mark.asyncio
-async def test_stuck_prompt_global_interrupt_only_when_sole_running(
+async def test_stuck_prompt_never_sends_global_interrupt_and_restarts_when_owned(
     temp_db_for_api,
 ):
     client = FakeComfyClient([])
@@ -2574,6 +2574,9 @@ async def test_stuck_prompt_global_interrupt_only_when_sole_running(
     assert "comfy:interrupt" not in client.calls
     assert client.queue_running
 
+    stack = FakeStackManager(owned=True)
+    stack.on_restart = lambda: setattr(client, "queue_running", [])
+    worker.stack_manager = stack
     client.queue_running = [[1, "owned", {}, {}, []]]
     cleared = await worker._resolve_stuck_prompt(
         "job-sole",
@@ -2583,9 +2586,68 @@ async def test_stuck_prompt_global_interrupt_only_when_sole_running(
         timeout_s=0.05,
     )
     assert cleared["confirmed"] is True
-    assert cleared["global_interrupted"] is True
-    assert cleared["action"] == "global_interrupt"
-    assert client.calls.count("comfy:interrupt") == 1
+    assert cleared["global_interrupted"] is False
+    assert cleared["comfy_restarted"] is True
+    assert cleared["action"] == "restart_comfyui"
+    assert "comfy:interrupt" not in client.calls
+    assert ("restart", "comfy") in stack.calls
+
+
+@pytest.mark.asyncio
+async def test_owned_renderer_keeps_other_prompt_when_running_slot_changes(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from app import jobs
+    from app.comfy import ComfyTargetedInterruptUnsupported
+
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+    calls: list[str] = []
+    client = FakeComfyClient(calls)
+    client.queue_pending = []
+    client.queue_running = [[1, "owned", {}, {}, []]]
+
+    async def unsupported(prompt_id):
+        calls.append(f"comfy:interrupt-prompt:{prompt_id}")
+        raise ComfyTargetedInterruptUnsupported(
+            "ComfyUI 0.3.57 or newer is required"
+        )
+
+    async def stuck_global_interrupt():
+        calls.append("comfy:interrupt")
+
+    client.interrupt_prompt = unsupported
+    client.interrupt = stuck_global_interrupt
+    queue_calls = 0
+
+    async def changing_queue(*, checked=False):
+        nonlocal queue_calls
+        queue_calls += 1
+        if queue_calls >= 3:
+            client.queue_running = [[2, "other", {}, {}, []]]
+        return {
+            "queue_pending": list(client.queue_pending),
+            "queue_running": list(client.queue_running),
+        }
+
+    client.queue = changing_queue
+    stack = FakeStackManager(owned=True)
+    worker = JobManager(None, None)  # type: ignore[arg-type]
+    worker.stack_manager = stack
+
+    result = await worker._resolve_stuck_prompt(
+        "job-slot-change",
+        client,
+        "owned",
+        FakeBackend(client),
+        timeout_s=0.05,
+    )
+
+    assert result["confirmed"] is True
+    assert result["action"] == "already_stopped"
+    assert "comfy:interrupt" not in calls
+    assert ("restart", "comfy") not in stack.calls
+    assert [row[1] for row in client.queue_running] == ["other"]
 
 
 @pytest.mark.asyncio
@@ -2821,6 +2883,87 @@ async def test_stall_watchdog_reaches_recovery_after_history_failures(
 
 
 @pytest.mark.asyncio
+async def test_websocket_terminal_executing_keeps_fetch_deadline(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import jobs
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    monkeypatch.setattr(
+        worker,
+        "_monitor",
+        JobManager._monitor.__get__(worker, JobManager),
+    )
+    monkeypatch.setattr(jobs.config, "JOB_FETCH_TIMEOUT_S", 0.08)
+    monkeypatch.setattr(jobs.config, "JOB_DECODE_TIMEOUT_S", 0)
+    monkeypatch.setattr(jobs.config, "JOB_QUEUE_TIMEOUT_S", 5)
+    monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
+
+    async def submit(workflow, client_id):
+        calls.append("comfy:submit")
+        client.queue_pending = []
+        client.queue_running = []
+        return "prompt-1"
+
+    async def history(prompt_id):
+        return {}
+
+    messages = iter([
+        json.dumps({
+            "type": "execution_start",
+            "data": {"prompt_id": "prompt-1"},
+        }),
+        json.dumps({
+            "type": "progress",
+            "data": {"prompt_id": "prompt-1", "value": 8, "max": 8},
+        }),
+        json.dumps({
+            "type": "execution_success",
+            "data": {"prompt_id": "prompt-1"},
+        }),
+        json.dumps({
+            "type": "executing",
+            "data": {"prompt_id": "prompt-1", "node": None},
+        }),
+    ])
+
+    class Socket:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(messages)
+            except StopIteration:
+                raise StopAsyncIteration from None
+
+    monkeypatch.setattr(jobs.websockets, "connect", lambda *args, **kwargs: Socket())
+    monkeypatch.setattr(client, "submit", submit)
+    monkeypatch.setattr(client, "history", history)
+    job = _job(temp_db_for_api, "runtime-terminal-executing")
+
+    await asyncio.wait_for(worker._run(job), timeout=2.0)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "failed"
+    assert saved["error_type"] == "ComfyStall"
+    stall = saved["metrics"]["stall"]
+    assert stall["phase"] == "fetching_outputs"
+    assert stall["timeout_s"] == pytest.approx(0.08)
+
+
+@pytest.mark.asyncio
 async def test_stall_watchdog_bounds_missing_result_after_execution_success(
     temp_db_for_api,
     monkeypatch,
@@ -2965,18 +3108,13 @@ async def test_stuck_prompt_restart_preserves_unrelated_pending_prompt(
     monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
     calls: list[str] = []
     client = FakeComfyClient(calls)
-    client.queue_pending = []
+    client.queue_pending = [[2, "other", {}, {}, []]]
     client.queue_running = [[1, "owned", {}, {}, []]]
 
     async def stuck_interrupt_prompt(prompt_id):
         calls.append(f"comfy:interrupt-prompt:{prompt_id}")
 
-    async def global_interrupt_adds_pending():
-        calls.append("comfy:interrupt")
-        client.queue_pending = [[2, "other", {}, {}, []]]
-
     client.interrupt_prompt = stuck_interrupt_prompt
-    client.interrupt = global_interrupt_adds_pending
     stack = FakeStackManager(owned=True)
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(
@@ -2999,6 +3137,7 @@ async def test_stuck_prompt_restart_preserves_unrelated_pending_prompt(
     assert "pending" in result["reason"]
     assert "preserved" in result["reason"]
     assert ("restart", "comfy") not in stack.calls
+    assert "comfy:interrupt" not in calls
     assert client.queue_pending == [[2, "other", {}, {}, []]]
     assert any(
         name == "job_stall_recovery_skipped" and fields.get("reason")
@@ -3228,7 +3367,9 @@ async def test_cancellation_recovery_is_bounded_and_escalates(
         }
 
     worker = JobManager(main.registry, main.backends, main.lora_registry)
-    worker.stack_manager = FakeStackManager(owned=True)
+    stack = FakeStackManager(owned=True)
+    stack.on_restart = lambda: setattr(client, "queue_running", [])
+    worker.stack_manager = stack
     worker._local_job_owner = job["id"]
     monkeypatch.setattr(worker, "_cancel_owned_prompt", quick_unconfirmed)
     runtime = JobRuntimeState(local_gpu_lease=True)
@@ -3247,10 +3388,11 @@ async def test_cancellation_recovery_is_bounded_and_escalates(
     saved = temp_db_for_api.get_job(job["id"])
     cancellation = saved["metrics"]["prompt_cancellation"]
     assert cancellation["confirmed"] is True
-    assert cancellation["global_interrupted"] is True
-    assert cancellation["action"] == "global_interrupt"
+    assert cancellation["global_interrupted"] is False
+    assert cancellation["comfy_restarted"] is True
+    assert cancellation["action"] == "restart_comfyui"
     assert cancellation["recovering"] is False
-    assert "comfy:interrupt" in calls
+    assert "comfy:interrupt" not in calls
     assert worker._local_job_owner is None
     assert job["id"] not in worker._runtime_recoveries
     assert worker.runtime_recovery_live(job["id"]) is False

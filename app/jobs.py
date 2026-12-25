@@ -1544,46 +1544,9 @@ class JobManager:
                     f"{prompt_id} manually, then retry."
                 )
                 return result
-            global_interrupt_sent = False
-            try:
-                async with asyncio.timeout(timeout):
-                    await client.interrupt()
-                global_interrupt_sent = True
-                event(
-                    "job_stall_global_interrupt",
-                    job_id=job_id,
-                    prompt_id=prompt_id,
-                )
-            except Exception as exc:
-                result["reason"] = f"Global interrupt failed: {exc}"
-            gone, verify_reason = await self._wait_prompt_gone(
-                client,
-                prompt_id,
-                timeout,
-            )
-            if gone:
-                result.update(
-                    confirmed=True,
-                    running_interrupted=True,
-                    verified=True,
-                    global_interrupted=global_interrupt_sent,
-                    action=(
-                        "global_interrupt"
-                        if global_interrupt_sent
-                        else "already_stopped"
-                    ),
-                )
-                result["reason"] = (
-                    "Global interrupt cleared the sole running owned prompt."
-                    if global_interrupt_sent
-                    else "Owned prompt left the queue."
-                )
-                return result
-            if not result.get("reason"):
-                result["reason"] = verify_reason or (
-                    "Owned prompt remained after global interrupt."
-                )
-
+            # An unscoped global interrupt is never safe: another client can
+            # submit or take the running slot between the queue probe and
+            # /interrupt. Fall through to prompt-scoped/restart recovery only.
             if not bool(config.JOB_AUTO_RESTART_ENABLED):
                 result["action"] = "auto_recovery_disabled"
                 result["reason"] = (
@@ -1644,14 +1607,9 @@ class JobManager:
             if prompt_id not in pending_now and prompt_id not in running_now:
                 result.update(
                     confirmed=True,
-                    running_interrupted=global_interrupt_sent,
-                    global_interrupted=global_interrupt_sent,
+                    running_interrupted=False,
                     verified=True,
-                    action=(
-                        "global_interrupt"
-                        if global_interrupt_sent
-                        else "already_stopped"
-                    ),
+                    action="already_stopped",
                 )
                 result["reason"] = "Owned prompt left the queue before restart."
                 return result
@@ -1782,30 +1740,6 @@ class JobManager:
             JobManager._queue_prompt_ids(state.get("queue_pending")),
             JobManager._queue_prompt_ids(state.get("queue_running")),
         )
-
-    async def _wait_prompt_gone(
-        self,
-        client: Any,
-        prompt_id: str,
-        timeout_s: float,
-    ) -> tuple[bool, str | None]:
-        deadline = time.monotonic() + max(0.05, timeout_s)
-        last_state: tuple[set[str], set[str]] | None = None
-        while time.monotonic() < deadline:
-            await asyncio.sleep(min(0.05, max(0.001, deadline - time.monotonic())))
-            sets = await self._queue_sets(
-                client,
-                max(0.01, deadline - time.monotonic()),
-            )
-            if sets is None:
-                continue
-            last_state = sets
-            pending, running = sets
-            if prompt_id not in pending and prompt_id not in running:
-                return True, None
-        if last_state is None:
-            return False, "Queue state could not be verified."
-        return False, "Owned prompt was still in the queue."
 
     @staticmethod
     async def _queue_after_timeout(
@@ -2303,10 +2237,6 @@ class JobManager:
                 action = (
                     "Kiyora restarted its managed local ComfyUI and confirmed "
                     "the stuck prompt was cleared."
-                )
-            elif recovery.get("global_interrupted"):
-                action = (
-                    "Kiyora interrupted the sole running prompt and confirmed it left the queue."
                 )
             elif recovery.get("running_interrupted"):
                 action = "Kiyora interrupted the owned prompt and confirmed it left the queue."
@@ -3087,23 +3017,33 @@ class JobManager:
                         self._set_runtime(job_id, phase="sampling")
                     elif msg_type == "executing":
                         node = data.get("node") or data.get("display_node")
-                        watch.mark_event(
-                            now,
-                            phase=(
-                                "decoding"
-                                if watch.sampling_done
-                                else (
-                                    "sampling"
-                                    if watch.progress_seen
-                                    else "loading"
-                                )
-                            ),
-                        )
-                        self._set_runtime(
-                            job_id,
-                            phase="sampling",
-                            node=str(node) if node else None,
-                        )
+                        if not node and watch.phase == "fetching_outputs":
+                            # ComfyUI sends executing with a null node after
+                            # execution_success. Keep the fetch deadline and
+                            # its timer instead of reverting to decode/loading.
+                            self._set_runtime(
+                                job_id,
+                                phase="fetching_outputs",
+                                node=None,
+                            )
+                        else:
+                            watch.mark_event(
+                                now,
+                                phase=(
+                                    "decoding"
+                                    if watch.sampling_done
+                                    else (
+                                        "sampling"
+                                        if watch.progress_seen
+                                        else "loading"
+                                    )
+                                ),
+                            )
+                            self._set_runtime(
+                                job_id,
+                                phase="sampling",
+                                node=str(node) if node else None,
+                            )
                     elif msg_type == "progress":
                         value, maximum = data.get("value"), data.get("max")
                         if isinstance(value, int) and isinstance(maximum, int) and maximum > 0:
