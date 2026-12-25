@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "mode": "img_gen",
+  "recipe": "flux3-klein",
+  "requires_models": [
+    "diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+    "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+    "vae/flux2-vae.safetensors"
+  ],
+  "input": {"field": "ref_images", "kind": "image", "required": true, "max": 2},
+  "defaults": {
+    "model": {
+      "recipe": "flux3-klein",
+      "models": {
+        "diffusion_model": "diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+        "llm": "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+        "vae": "vae/flux2-vae.safetensors"
+      }
+    },
+    "sample_params": {
+      "scheduler": "simple",
+      "sample_method": "euler",
+      "guidance": {"txt_cfg": 1.0}
+    },
+    "output_format": "png"
+  },
+  "params": {
+    "prompt": "prompt",
+    "seed": "seed",
+    "steps": "sample_params.sample_steps",
+    "cfg": "sample_params.guidance.txt_cfg"
+  },
+  "supports_loras": true,
+  "features": ["lora", "ref_images", "flow_shift"],
+  "unsupported": ["workflow_import", "custom_nodes", "paid_backends"],
+  "qualification": {
+    "status": "experimental",
+    "live": false,
+    "note": "Not yet live-qualified on pinned master-1288-addada6; profile is experimental."
+  }
+}

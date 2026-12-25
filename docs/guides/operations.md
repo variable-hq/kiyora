@@ -10,14 +10,14 @@ kiyora start [-p PORT]  # start the portable UI (default 7860)
                         # opens the detected desktop browser; detaches the
                         # opener; headless skips it (KIYORA_NO_BROWSER=1 opt out)
 kiyora up              # start the UI plus explicitly configured services
-kiyora status          # Kiyora / ComfyUI / LLM readiness
+kiyora status          # Kiyora / active engine / LLM readiness + engine verdicts
 kiyora stop [--force]  # stop the UI, keep services
 kiyora restart [-p PORT]
-kiyora free [--llm]    # unload ComfyUI's cached models (+ stop the LLM)
+kiyora free [--llm]    # ask the active engine to free memory (+ stop the LLM)
 kiyora-wsl comfy            # start ComfyUI
 kiyora-wsl llm              # start the local standard Qwen3-8B prompt enhancer
-kiyora doctor           # GPU, RAM, mount, model and service checks
-kiyora logs [ui|comfy|llm]  # follow a log (default: the Kiyora app log)
+kiyora doctor           # GPU, RAM, mount, model, engine and service checks
+kiyora logs [ui|comfy|stable_diffusion_cpp|llm]  # tail a log (default: app log)
 kiyora ask [--admin] "…"  # assistant from the terminal
 kiyora mcp            # MCP server for external agents (kiyora[mcp] extra)
 kiyora lora ...         # search/add/add-local/verify/remove/convert LoRAs
@@ -36,13 +36,46 @@ custom `-p` port is direct-only; the proxy target stays `7860`.
 The header shows the ⌘K command bar, the **Create │ Studio** view switch, and one
 read-only Ready/Starting/Partial/Offline/Error pill, which becomes Generating while
 the queue is busy. Kira, theme, Docs and Settings are icon buttons.
-**Settings → Services** holds three inline service pills (Stack, ComfyUI, LLM);
-the first toggles both services, the others toggle one. Starting is asynchronous:
-the pills and the header settle only after each health probe succeeds. The
-service-status row has amber **Restart Kiyora** and red **Stop Kiyora** buttons;
+**Settings → Services** holds inline service pills (Stack, active local engine,
+LLM); the first toggles the active engine and LLM, and the others toggle one
+service. The engine pill is labelled **ComfyUI** or **stable-diffusion.cpp** for
+the active engine. The header and service summary follow the active engine:
+ComfyUI with the LLM, or stable-diffusion.cpp with the LLM. Starting is
+asynchronous: the pills and header settle only after each health probe succeeds.
+The service-status row has amber **Restart Kiyora** and red **Stop Kiyora** buttons;
 stopping keeps services up and shows a full-page "Kiyora stopped" notice telling
 the user they can close the tab (`#kiyora-stopped`; the page also raises it when
 health checks fail outside the restart flow).
+
+## Local engines and services
+
+- **ComfyUI** runs at `KIYORA_COMFY_URL` (default `http://127.0.0.1:8188`) and
+  handles every shipped profile, custom nodes, workflow import and remote Paid
+  backends.
+- **stable-diffusion.cpp** is the optional lightweight native engine at
+  `KIYORA_SDCPP_URL` (default `http://127.0.0.1:8368`, health
+  `/sdcpp/v1/capabilities`). It runs a curated set of profiles with a sidecar.
+  Configure it with `KIYORA_SDCPP_BINARY` / `KIYORA_SDCPP_COMMAND`, select an
+  existing path through **Settings → Models → Local engine**, or let
+  `kiyora setup` install the pinned managed runtime under
+  `<data>/stable-diffusion-cpp/`. Kiyora-managed starts bind loopback and pass a
+  private API key file; an adopted process is never modified or stopped unless
+  Kiyora owns it.
+- **Active engine.** Config/env `KIYORA_ENGINE` (or `[engine].id`) wins when set
+  to `comfyui` or `stable_diffusion_cpp`; otherwise the stored Settings choice
+  is used, falling back to ComfyUI. `kiyora up`, `/api/stack` and the Services
+  pills start and summarize the active engine, not the inactive one.
+- **Requirement checks.** `kiyora status` and `kiyora doctor` include both
+  engine verdicts, reasons and requirement rows. Setup selection, default
+  warnings, detection and probe safety are documented in
+  [local-engines.md](../reference/local-engines.md). Shipped
+  stable-diffusion.cpp profiles are marked experimental, and
+  switching local engines releases the other engine before a job (owned
+  stable-diffusion.cpp is stopped before ComfyUI; ComfyUI models are freed before
+  stable-diffusion.cpp).
+- **Logs.** `kiyora logs stable_diffusion_cpp` (also `sdcpp` or `sd`) tails
+  `<state>/services/stable-diffusion.log`. ComfyUI and the LLM use
+  `<state>/services/comfyui.log` and `<state>/services/llm.log`.
 
 ## Host nuances
 
@@ -66,6 +99,11 @@ health checks fail outside the restart flow).
   running or remote ComfyUI is left alone. If it exits or does not answer, setup
   fails; check `kiyora logs comfy` and run setup again. A runtime that is already
   installed is not reinstalled.
+- **Managed ComfyUI on macOS:** Kiyora can run on Python 3.12 or newer. Its
+  managed ComfyUI keeps a separate Python 3.12 environment because the pinned
+  native MPS wheels require it; setup finds an installed 3.12 or downloads it
+  with `uv` without changing the system or Kiyora Python. A qualifying
+  stable-diffusion.cpp starter is an alternative that does not need Python 3.12.
 - **Windows/WSL:** portable `kiyora` does not assume a model disk or personal
   attach script. Configure service commands explicitly or start external
   services separately; managed setup remains a later checkpoint.
@@ -114,8 +152,12 @@ ComfyUI keeps the models from the last job pinned in VRAM and system RAM, and
 the prompt LLM holds roughly 4-5 GB of RAM while idle. On an 8 GB card that is
 often the difference between the next run fitting and hitting an OOM.
 
-- `kiyora free` asks ComfyUI to unload cached models and empty its CUDA cache.
-  The next job reloads them from `/mnt/ai` (ext4), usually in seconds.
+- `kiyora free` asks the active engine to release memory. For ComfyUI it unloads
+  cached models and empties the CUDA cache; the next job reloads them from
+  `/mnt/ai` (ext4), usually in seconds. For stable-diffusion.cpp it checks the
+  server because upstream has no free endpoint; owned servers rely on a
+  configured weight-residency TTL or a managed restart. An external server is
+  reported, not stopped.
 - `kiyora free --llm` also stops the prompt LLM, returning its RAM. Enhance
   prompt fails with `503` and history titles fall back to the prompt text until
   the LLM is started again (`kiyora-wsl llm` or the **LLM** pill in Settings).

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     parent_id TEXT,
     rerun_streak INTEGER NOT NULL DEFAULT 0,
     backend TEXT NOT NULL DEFAULT 'local',
+    engine TEXT NOT NULL DEFAULT 'comfyui',
     mode TEXT NOT NULL DEFAULT 'local',
     callback_url TEXT,
     session TEXT,
@@ -177,6 +178,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     if "backend" not in columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN backend TEXT NOT NULL DEFAULT 'local'")
+    if "engine" not in columns:
+        conn.execute(
+            "ALTER TABLE jobs ADD COLUMN engine TEXT NOT NULL DEFAULT 'comfyui'"
+        )
     if "callback_url" not in columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN callback_url TEXT")
     if "title" not in columns:
@@ -305,6 +310,7 @@ def create_job(job: dict[str, Any]) -> dict[str, Any]:
         "params": {},
         "status": "queued",
         "backend": "local",
+        "engine": "comfyui",
         "mode": "local",
         "output_subdir": None,
         "inputs": [],
@@ -326,7 +332,7 @@ def create_job(job: dict[str, Any]) -> dict[str, Any]:
     payload["notify_telegram"] = int(bool(payload.get("notify_telegram")))
     columns = [
         "id", "profile", "title", "prompt", "negative", "params", "input_id", "inputs",
-        "parent_id", "rerun_streak", "backend", "mode", "output_subdir",
+        "parent_id", "rerun_streak", "backend", "engine", "mode", "output_subdir",
         "callback_url", "session", "recipe_id", "recipe_name", "status",
         "notify_discord",
         "notify_telegram", "source", "created_at",
@@ -614,6 +620,7 @@ def update_job(job_id: str, **fields: Any) -> None:
         "outputs", "error", "error_type", "metrics", "started_at", "submitted_at",
         "completed_at", "input_id", "inputs", "parent_id", "notify_discord",
         "notify_telegram", "project_id", "item_id", "policy_rating", "policy_origin",
+        "engine",
     }
     updates = {k: v for k, v in fields.items() if k in allowed}
     if not updates:
@@ -729,7 +736,7 @@ def recover_interrupted() -> list[dict[str, str]]:
     """Mark jobs left 'running' by a crash/restart as failed. Returns what changed."""
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, profile, backend, comfy_prompt_id FROM jobs WHERE status = 'running'"
+            "SELECT id, profile, backend, engine, comfy_prompt_id FROM jobs WHERE status = 'running'"
         ).fetchall()
         if not rows:
             return []
@@ -744,6 +751,7 @@ def recover_interrupted() -> list[dict[str, str]]:
             "id": row["id"],
             "profile": row["profile"],
             "backend": row["backend"] or "local",
+            "engine": row["engine"] or "comfyui",
             "comfy_prompt_id": row["comfy_prompt_id"] or "",
         }
         for row in rows

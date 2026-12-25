@@ -1843,7 +1843,12 @@ function renderStudioParams(item, profile) {
         element.textContent = option;
         input.appendChild(element);
       }
-      input.value = current[field.key] ?? "";
+      const selected = current[field.key] ?? "";
+      input.value = Array.from(input.options).some(
+        (option) => option.value === String(selected),
+      )
+        ? String(selected)
+        : "";
     } else {
       input = document.createElement("input");
       input.type = "number";

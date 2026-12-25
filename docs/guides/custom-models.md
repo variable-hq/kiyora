@@ -7,9 +7,10 @@ lists the complete model inventory after approval. It never moves, links or
 rewrites existing weights.
 
 Open **Settings → Models → Custom models** to see the resolved writable models
-root, approved read-only model folders, ComfyUI-reported folders, warnings,
-missing profile requirements and the complete list of model files under approved
-sources.
+root, approved read-only model folders, folders reported by the active local
+engine, warnings, missing profile requirements and the complete list of model
+files under approved sources. The Local engine card above it selects ComfyUI or
+stable-diffusion.cpp and shows each engine's requirements and probe controls.
 
 ## Key facts
 
@@ -21,8 +22,10 @@ sources.
   targets, even when an adopted ComfyUI root overlaps them or through a symlink
   alias.
 - **Auto-detect existing models.** **Find existing models** asks the active local
-  ComfyUI for its model folder paths (`/internal/folder_paths`) and checks a
-  small fixed list of common local install locations. Reported categories whose
+  engine for its model folder paths and checks a small fixed list of common local
+  install locations. ComfyUI reports folders through `/internal/folder_paths`;
+  stable-diffusion.cpp uses its owned launch roots or a verified
+  `/sdcpp/v1/model-files` response. Reported categories whose
   folders do not exist, and non-model folders such as `custom_nodes` and
   `datasets`, are ignored. Detected folders are shown as candidates with
   category hints and are not recursively scanned until approved. A fresh Kiyora
@@ -36,16 +39,18 @@ sources.
   (`/mnt/c`, `/mnt/d`, `/mnt/e`), confirmation is required before any filesystem
   probe.
 - **Renderer visibility and search order.** An extra source satisfies a profile
-  only when the active local ComfyUI renderer for that job reports the source's
-  category folder and the required file is the effective match in ComfyUI's
-  folder search order. Duplicate filenames are reported as shadowed. An earlier
+  only when the active local engine renderer for that job proves the source's
+  category folder and the required file is the effective match in its folder
+  search order. Duplicate filenames are reported as shadowed. An earlier
   unapproved folder blocks resolution only when it contains the requested file
   or cannot be checked; missing files in earlier folders are skipped, and
   unapproved folders that contain the file or cannot be checked are reported as
-  unresolved shadow risk. When ComfyUI is offline or does not expose folder
-  paths, existing primary-root checks keep working but extra sources do not
-  count as available. Remote renderers never trigger local filesystem
-  detection.
+  unresolved shadow risk. When the active engine is offline, unverified or does
+  not expose folder paths, existing primary-root checks keep working but extra
+  sources do not count as available. Remote renderers never trigger local
+  filesystem detection. An adopted stable-diffusion.cpp tree is never edited or
+  auto-approved; its folders are offered as read-only candidates like any other
+  detected folder.
 - **Complete inventory listing.** Approved sources and the models root are
   listed in full through bounded pages and a cancellable read-only scan; the
   legacy 2000-file single-shot cap applies only to bounded chat/context
@@ -53,7 +58,9 @@ sources.
   **Rescan** starts a fresh scan; **Cancel scan** stops scheduling further work.
 - **Matching subfolders and exact filenames.** `checkpoints/foo.safetensors`
   means the file must be at `<folder>/checkpoints/foo.safetensors` in a folder
-  visible to ComfyUI. Folder and filename case matter. Configured primary-root
+  visible to the active engine. Folder and filename case matter, and
+  stable-diffusion.cpp profiles may require different files or component slots
+  than the ComfyUI manifest (for example quantized GGUF checkpoints). Configured primary-root
   folders may use intentional symlinks to external ext4 model storage; extra
   source category symlinks escaping their source root are rejected.
 - **Reload after changing files.** Add or remove a file, then choose **Reload
@@ -104,11 +111,13 @@ sources.
    **Add model folder manually**, enter the path and optionally a single
    category, preview it, and choose **Add source**.
 3. Pick a profile in Create. If its files are missing, the composer shows a
-   **Missing models** warning listing the exact required filenames. Use **Copy
-   required filenames**, **Open models folder**, **Reload profiles** or **Ask
-   Kira**. A source marked `not visible to ComfyUI` must first be added to
-   ComfyUI's `extra_model_paths.yaml` or folder configuration; an external or
-   adopted ComfyUI is never edited automatically.
+   **Missing models** warning listing the exact required filenames for the active
+   engine. Use **Copy required filenames**, **Open models folder**, **Reload
+   profiles** or **Ask Kira**. A source not visible to the active engine must
+   first be added to that engine's folder configuration: ComfyUI uses
+   `extra_model_paths.yaml`; an owned stable-diffusion.cpp server receives
+   resolved roots on launch, while an adopted server must be reconfigured by the
+   user. Kiyora never edits an external or adopted engine automatically.
 4. Put any missing required file in the matching subfolder under a visible
    source (usually the models root), for example `checkpoints/`,
    `diffusion_models/`, `text_encoders/`, `vae/` or `loras/`. A file in the
@@ -198,14 +207,15 @@ Kira chat, profiles or workflow files.
 ## Troubleshooting
 
 - **Profile stays unavailable after adding a file:** check the exact relative
-  path and filename from the warning, confirm the source is marked `visible to
-  ComfyUI` for the renderer, then choose **Reload profiles**. Open the Custom
+  path and filename from the warning, confirm the source is marked visible to the
+  active engine's renderer, then choose **Reload profiles**. Open the Custom
   models card and look under **Near misses**, and check whether another folder
-  earlier in ComfyUI's search order shadows the filename.
-- **Detected folder is not visible to ComfyUI:** add the folder to ComfyUI's
-  `extra_model_paths.yaml` or folder configuration, restart/reload ComfyUI, and
-  choose **Rescan** or reopen Settings. Kiyora never edits an external/adopted
-  ComfyUI configuration.
+  earlier in the engine's search order shadows the filename.
+- **Detected folder is not visible to the active engine:** add the folder to that
+  engine's folder configuration (ComfyUI's `extra_model_paths.yaml`, or reconfigure
+  an adopted stable-diffusion.cpp server), restart/reload the service, and choose
+  **Rescan** or reopen Settings. Kiyora never edits an external/adopted engine
+  configuration.
 - **Auto-detect finds nothing:** the manual form opens automatically; enter the
   folder path and category there. Automatic discovery never crawls the home
   directory or whole disks.

@@ -3281,3 +3281,106 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
 .primary, .studio-view .primary:not(:disabled), .seg.sig > .on,
 .view-switch .mode-option.active, #view-studio-btn.active,
 body[data-view="studio"] .view-switch .mode-option.active { background-origin: border-box; }
+
+
+/* Local engine cards */
+.engine-setup-card {
+  border: 1px solid var(--border, #d8dde6);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.engine-card {
+  border: 1px solid var(--border, #d8dde6);
+  border-radius: 9px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.engine-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.engine-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.engine-badge {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--border, #d8dde6);
+}
+.engine-badge.verdict-unsupported,
+.engine-badge.verdict-exceeds_specs {
+  border-color: var(--warn, #b7791f);
+  color: var(--warn, #b7791f);
+}
+.engine-badge.verdict-recommended {
+  border-color: var(--ok, #2f855a);
+  color: var(--ok, #2f855a);
+}
+.engine-tooltip-wrap {
+  position: relative;
+  display: inline-flex;
+  margin-left: auto;
+}
+.engine-info {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border, #d8dde6);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+.engine-tooltip {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: 24px;
+  width: min(320px, 70vw);
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d8dde6);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.engine-info:hover + .engine-tooltip,
+.engine-info:focus + .engine-tooltip,
+.engine-info:focus-visible + .engine-tooltip {
+  display: block;
+}
+.engine-reasons {
+  margin: 0;
+  padding-left: 18px;
+}
+.engine-requirements {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr;
+  gap: 2px 8px;
+  margin: 0;
+}
+.engine-requirements dd {
+  margin: 0;
+}
+.engine-manual {
+  border-top: 1px solid var(--border, #d8dde6);
+  padding-top: 10px;
+  margin-top: 10px;
+}

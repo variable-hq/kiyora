@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -89,24 +88,51 @@ def public_entry(entry: Any, *, policy: RatingPolicy | None = None) -> bool:
 def profile_params_allowed(profile: Any, params: Any) -> bool:
     if not isinstance(params, dict):
         return False
-    fields = {
-        str(field.get("key")): field
-        for field in profile.public_fields()
-        if isinstance(field, dict) and field.get("key")
-    }
-    for key, value in params.items():
-        field = fields.get(str(key))
-        if not isinstance(field, dict):
-            continue
-        if field.get("type") != "select":
-            continue
-        options = field.get("options") or []
-        choices: Iterable[Any]
-        if isinstance(options, (dict, list)):
-            choices = options
+    getter = getattr(profile, "public_fields", None)
+    if not callable(getter):
+        return False
+    field_maps: list[dict[str, dict[str, Any]]] = []
+    engine_getter = getattr(profile, "supported_engines", None)
+    engines = engine_getter() if callable(engine_getter) else [None]
+    if not engines:
+        engines = [None]
+    from .workflows import engine_context
+
+    for engine in engines:
+        if engine is None:
+            field_list = getter()
         else:
-            return False
-        if str(value) not in {str(item) for item in choices}:
+            with engine_context(str(engine)):
+                field_list = getter()
+        field_maps.append({
+            str(field.get("key")): field
+            for field in field_list
+            if isinstance(field, dict) and field.get("key")
+        })
+    for key, value in params.items():
+        matched = [
+            fields[str(key)]
+            for fields in field_maps
+            if str(key) in fields
+        ]
+        if not matched:
+            continue
+        selects = [
+            field for field in matched
+            if field.get("type") == "select"
+        ]
+        if not selects:
+            continue
+        # A blank picker is an unset override, not an invalid option.
+        if value in ("", None):
+            continue
+        allowed_values: set[str] = set()
+        for field in selects:
+            options = field.get("options") or []
+            if not isinstance(options, (dict, list)):
+                return False
+            allowed_values.update(str(item) for item in options)
+        if str(value) not in allowed_values:
             return False
     return True
 

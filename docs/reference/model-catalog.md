@@ -22,6 +22,7 @@ Catalog entries are intentionally revision-pinned. Every artifact includes:
 | Wan 2.2 T2V 14B FP8 | Comfy-Org/Wan-2.2 | `5df3a4a3ed0628002308022198249dbbbd045d09` | two 14,293,923,632-byte denoisers, 6,735,906,897-byte text encoder and 253,815,318-byte Wan 2.1 VAE | Apache-2.0 |
 | Wan 2.2 TI2V 5B | Comfy-Org/Wan-2.2 | `5df3a4a3ed0628002308022198249dbbbd045d09` | 9,999,658,848-byte denoiser, 6,735,906,897-byte text encoder and 1,409,400,960-byte VAE | Apache-2.0 |
 | Segmind SSD-1B | segmind/SSD-1B | `60987f37e94cd59c36b1cba832b9f97b57395a10` | one 4,465,671,322-byte checkpoint | Apache-2.0 |
+| SDXL Lightning 4-step (quantized GGUF) | mzwing/SDXL-Lightning-GGUF | `4fe21f71b298e088be341bb6545f6a2df950b5ff` | one 2,584,858,432-byte `checkpoints/sdxl_lightning_4step.q4_0.gguf` (`engines: ["stable_diffusion_cpp"]`) | OpenRAIL++-M (SDXL Lightning derivative) |
 
 The Wan 2.2 14B variant intentionally uses the `wan_2.1_vae.safetensors`
 companion (253,815,318 bytes, SHA
@@ -31,14 +32,20 @@ TI2V 5B variant uses `wan2.2_vae.safetensors`.
 The repository API LFS `size` and `sha256` fields are the source of the exact
 artifact metadata. `gated: false` and `auth: none` were verified for each
 repository. Hardware VRAM/RAM thresholds are Kiyora fit estimates for T008,
-not claims made by the artifact publishers.
+not claims made by the artifact publishers. Variants may carry an optional
+`engines` array (`comfyui`, `stable_diffusion_cpp`); when absent, a variant is
+ComfyUI-compatible. The quantized SDXL Lightning starter is
+stable-diffusion.cpp-only and requires 7,680 MiB RAM, an estimate that has not
+been tested live. Requirement objects may
+also declare optional `os_min_version`, `unified_memory_min_mib` and
+`unified_memory_recommended_mib`; managed backends include `metal`.
 
 The shipped catalog's current defaults are one image bundle and one video
 bundle. Variants may declare ordered fallbacks, but the loader rejects unknown,
-cross-bundle, self-referential or cyclic fallback IDs. Profile lists are
-empty until a later policy/workflow checkpoint verifies runtime compatibility;
-the catalog must not claim that these files are wired into an existing
-profile before that review.
+cross-bundle, self-referential or cyclic fallback IDs. Engine-specific variants
+list the profiles whose request mapping they target (the quantized stable-diffusion.cpp
+starter lists `sdxl_fast`); runtime gating and live model availability remain
+separate checks. See [local-engines.md](local-engines.md).
 
 Hardware fit is defined by the fixture
 `tests/fixtures/model_fit_contract.json`. Capacity values are MiB and nullable

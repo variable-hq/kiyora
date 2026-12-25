@@ -143,6 +143,50 @@
           "fallback_variant_ids": [],
           "rating": "public",
           "notes": "Apache-2.0 distilled SDXL-compatible checkpoint for lower-resource installations. Profile wiring remains T013 scope."
+        },
+        {
+          "id": "starter-image-sdxl-4step-sdcpp",
+          "name": "SDXL Lightning 4-step (quantized GGUF)",
+          "default": false,
+          "repository": "mzwing/SDXL-Lightning-GGUF",
+          "revision": "4fe21f71b298e088be341bb6545f6a2df950b5ff",
+          "auth": "none",
+          "gated": false,
+          "license": {
+            "id": "openrail-plus-plus",
+            "name": "OpenRAIL++-M (SDXL Lightning derivative)",
+            "url": "https://huggingface.co/ByteDance/SDXL-Lightning"
+          },
+          "source_bytes_total": 2584858432,
+          "disk_bytes_total": 2584858432,
+          "requirements": {
+            "vram_min_mib": null,
+            "vram_recommended_mib": null,
+            "ram_min_mib": 7680,
+            "ram_recommended_mib": 16384,
+            "backends": ["cpu", "vulkan", "metal"],
+            "os": ["linux", "macos"],
+            "architectures": ["x86_64", "arm64"]
+          },
+          "artifacts": [
+            {
+              "id": "checkpoint",
+              "role": "checkpoint",
+              "repository": "mzwing/SDXL-Lightning-GGUF",
+              "revision": "4fe21f71b298e088be341bb6545f6a2df950b5ff",
+              "source": "sdxl_lightning_4step.q4_0.gguf",
+              "destination": "checkpoints/sdxl_lightning_4step.q4_0.gguf",
+              "url": "https://huggingface.co/mzwing/SDXL-Lightning-GGUF/resolve/4fe21f71b298e088be341bb6545f6a2df950b5ff/sdxl_lightning_4step.q4_0.gguf",
+              "source_bytes": 2584858432,
+              "disk_bytes": 2584858432,
+              "sha256": "33cc25b6f5dd121ecf3ad28e35eb38cb21427b7794c53527ceafe2dc3b109f4f",
+              "auth": "none"
+            }
+          ],
+          "profiles": ["sdxl_fast"],
+          "fallback_variant_ids": [],
+          "notes": "Quantized GGUF variant for the optional stable-diffusion.cpp engine; fits hosts reporting about 7,792 MiB RAM.",
+          "engines": ["stable_diffusion_cpp"]
         }
       ]
     },

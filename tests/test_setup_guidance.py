@@ -23,7 +23,7 @@ def _blocked_plan() -> dict:
                         "environment."
                     ),
                     "detected": "python3.12",
-                    "required": "python",
+                    "required": [3, 12],
                 },
                 {
                     "code": "mps_python_unverified",
@@ -65,8 +65,10 @@ def test_remediation_explains_missing_prerequisites(monkeypatch):
     }
     remediation = setup_guidance.remediation_for_reason(python)
     assert remediation is not None
-    assert "`python3.12`" in remediation
+    assert "Install native arm64 Python 3.12 alongside" in remediation
+    assert "nothing needs to be replaced" not in remediation
     assert "brew install python@3.12" in remediation
+    assert "install uv and run setup again" in remediation
 
     version = setup_guidance.remediation_for_reason({
         "code": "mps_python_unverified",
@@ -76,6 +78,7 @@ def test_remediation_explains_missing_prerequisites(monkeypatch):
     assert version is not None
     assert "Python 3.12" in version
     assert "brew install python@3.12" in version
+    assert "nothing needs to be replaced" not in version
 
     git = setup_guidance.remediation_for_reason({
         "code": "git_unavailable",
@@ -118,7 +121,6 @@ def test_remediation_adapts_to_platform_and_requested_version(monkeypatch):
     })
     assert mac is not None
     assert "Python 3.13" in mac
-    assert "`python3.13`" in mac
     assert "brew install python@3.13" in mac
 
 
@@ -139,11 +141,35 @@ def test_cli_setup_plan_prints_blocking_reasons_and_fixes():
     assert "ComfyUI: blocked" in output
     assert "Blocking issues:" in output
     assert "python_unavailable: Python is required" in output
-    assert "detected python3.12; required python" in output
-    assert "fix: Install Python 3.12 and make sure `python3.12` is on PATH" in output
+    assert "detected python3.12; required 3.12" in output
+    assert "fix: Install native arm64 Python 3.12 alongside" in output
     assert "mps_python_unverified:" in output
     assert "required 3.12" in output
-    assert "fix: Install a native arm64 Python 3.12 interpreter" in output
+    assert "nothing needs to be replaced" not in output
+
+
+def test_cli_setup_plan_prints_planned_uv_python_download():
+    plan = _blocked_plan()
+    plan["blocked"] = False
+    plan["runtime"].update({
+        "blocked": False,
+        "install": True,
+        "action": "install_managed",
+        "actions": ["install_managed"],
+        "reasons": [{
+            "code": "mps_python_uv_download_planned",
+            "blocking": False,
+            "message": (
+                "Setup will download it with uv for ComfyUI only; "
+                "Kiyora's current Python is unchanged."
+            ),
+        }],
+    })
+    stream = io.StringIO()
+
+    cli._print_setup_plan(plan, stream=stream)
+
+    assert "Setup note: Setup will download it with uv" in stream.getvalue()
 
 
 def test_cli_setup_blocked_shows_reasons_and_actionable_error(monkeypatch, capsys):
@@ -160,7 +186,7 @@ def test_cli_setup_blocked_shows_reasons_and_actionable_error(monkeypatch, capsy
     assert "ComfyUI: blocked" in captured.err
     assert "Blocking issues:" in captured.err
     assert (
-        "fix: Install Python 3.12 and make sure `python3.12` is on PATH"
+        "fix: Install native arm64 Python 3.12 alongside"
         in captured.err
     )
     assert (

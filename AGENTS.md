@@ -47,8 +47,8 @@ and hotfixes target `main`.
 ## Layout
 
 ```
-app/                 FastAPI app, job queue, ComfyUI client, Studio, Kira, CLI
-workflows/<id>/      manifest.json (fields, param → node map) + workflow.json (ComfyUI graph)
+app/                 FastAPI app, job queue, local engines (ComfyUI/stable-diffusion.cpp), Studio, Kira, CLI
+workflows/<id>/      manifest.json + workflow.json (ComfyUI graph); optional stable_diffusion_cpp.json sidecar
 studio/templates/    Studio project templates (JSON)
 templates/, static/  single page, CSS and vanilla JS (app.js, studio.js, compare.js)
 .opencode/           Kira agents, skills and the typed-tool plugin
@@ -64,6 +64,10 @@ local ComfyUI renderer. Adding a profile needs only the two JSON files.
 
 - **One job at a time.** Restarting the app kills in-flight jobs and marks them
   `interrupted`.
+- **Local engines:** ComfyUI is the full engine; stable-diffusion.cpp is an optional
+  native engine for curated profiles with a sidecar. ComfyUI-only features (node
+  graphs, custom nodes, workflow import, `sdxl_inpaint`, Paid backends) stay on
+  ComfyUI. Engine/requirements/probe details: `docs/reference/local-engines.md`.
 - **Local vs Paid:** a job's mode follows the backend it actually ran on, never a
   UI setting. Paid generation asks for confirmation unless the operator turns
   `paid_confirm` off. External agent tools are Local-only unless the operator opts

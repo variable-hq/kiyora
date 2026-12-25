@@ -21,13 +21,17 @@ from app import config
 from app.comfy_runtime import (
     DEFAULT_RUNTIME_SPEC,
     MACOS_MPS_RUNTIME_SPEC,
+    MPS_PROBE_TIMEOUT_SECONDS,
     ComfyRuntimeCancelled,
     ComfyRuntimeManager,
     ComfyRuntimeOwnershipError,
     ComfyRuntimePreflightError,
     ComfyRuntimeProcessTreeError,
+    PreflightReason,
     RuntimeDescriptor,
+    RuntimeDetection,
     RuntimeOperation,
+    RuntimePreflight,
     SubprocessRunner,
     endpoint_identity,
     resolve_model_folder,
@@ -193,6 +197,340 @@ async def test_mps_plan_is_provisionable_before_torch_without_writes(
     assert manager.managed_root.exists() is before
 
 
+def _mps_python_host(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.comfy_runtime.platform.machine",
+        lambda: "arm64",
+    )
+    monkeypatch.setattr(
+        "app.comfy_runtime.platform.mac_ver",
+        lambda: ("14.0.0", ("", "", ""), ""),
+    )
+    monkeypatch.setattr(
+        "app.comfy_runtime.sys.platform",
+        "darwin",
+    )
+
+
+@pytest.mark.asyncio
+async def test_mps_python_uses_running_kiyora_312_without_path(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    initial_python = manager.python_executable
+    _mps_python_host(monkeypatch)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(
+        manager,
+        "_uv_python_find",
+        lambda _uv, _version: (_ for _ in ()).throw(
+            AssertionError("a verified earlier candidate must win")
+        ),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_python_interpreter_probe",
+        lambda candidate: {
+            "version": (3, 12),
+            "machine": "arm64",
+            "executable": candidate,
+        },
+    )
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    plan = await manager.plan()
+
+    assert plan.state == "provisionable"
+    assert plan.platform["python_executable"] == sys.executable
+    assert manager.python_executable == initial_python
+    assert manager.runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_mps_python_skips_wrong_version_broken_and_wrong_arch_candidates(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    initial_python = manager.python_executable
+    _mps_python_host(monkeypatch)
+    monkeypatch.setattr("app.comfy_runtime.sys.executable", "/kiyora/python3.14")
+    monkeypatch.setattr(
+        "app.comfy_runtime.shutil.which",
+        lambda command: (
+            "/bad/python3.12"
+            if command == "python3.12"
+            else "/usr/bin/uv"
+            if command == "uv"
+            else "/usr/bin/git"
+        ),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_uv_python_find",
+        lambda _uv, _version: "/managed/uv/python3.12",
+    )
+    probes = {
+        "/kiyora/python3.14": {
+            "version": (3, 14),
+            "machine": "arm64",
+            "executable": "/kiyora/python3.14",
+        },
+        "/bad/python3.12": {
+            "version": (3, 12),
+            "machine": "x86_64",
+            "executable": "/bad/python3.12",
+        },
+        "/opt/homebrew/bin/python3.12": {"error": "python_probe_failed"},
+        "/managed/uv/python3.12": {
+            "version": (3, 12),
+            "machine": "arm64",
+            "executable": "/managed/uv/python3.12",
+        },
+    }
+    seen: list[str] = []
+
+    def probe(candidate):
+        seen.append(candidate)
+        return probes[candidate]
+
+    monkeypatch.setattr(manager, "_python_interpreter_probe", probe)
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    plan = await manager.plan()
+
+    assert plan.state == "provisionable"
+    assert seen == [
+        "/kiyora/python3.14",
+        "/bad/python3.12",
+        "/opt/homebrew/bin/python3.12",
+        "/managed/uv/python3.12",
+    ]
+    assert manager.python_executable == initial_python
+
+
+@pytest.mark.asyncio
+async def test_mps_python_missing_with_uv_plans_download_without_writes(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_python_host(monkeypatch)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(manager, "_uv_python_find", lambda _uv, _version: None)
+    monkeypatch.setattr(
+        manager,
+        "_python_interpreter_probe",
+        lambda _candidate: {"error": "python_probe_failed"},
+    )
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    plan = await manager.plan()
+
+    assert plan.state == "provisionable"
+    assert plan.actions == ("install_managed",)
+    assert any(
+        reason.code == "mps_python_uv_download_planned"
+        and reason.blocking is False
+        and "download it with uv" in reason.message
+        for reason in plan.reasons
+    )
+    assert manager.runner.calls == []
+    assert not manager.managed_root.exists()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_actions"),
+    [
+        ("start", ("start_managed",)),
+        ("reuse", ("reuse_managed",)),
+        ("external", ()),
+    ],
+)
+@pytest.mark.asyncio
+async def test_mps_uv_download_reason_is_only_kept_for_install(
+    tmp_path,
+    monkeypatch,
+    scenario,
+    expected_actions,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    preflight = RuntimePreflight(
+        ok=True,
+        available_bytes=1_000,
+        required_bytes=1,
+        reasons=(
+            PreflightReason(
+                "mps_python_uv_download_planned",
+                False,
+                "Setup will download Python 3.12 with uv.",
+            ),
+        ),
+        python_probe={"error": "FileNotFoundError"},
+    )
+    monkeypatch.setattr(manager, "preflight", lambda: preflight)
+    marker = {"ready": True}
+    monkeypatch.setattr(
+        manager,
+        "_runtime_marker",
+        lambda: None if scenario == "external" else marker,
+    )
+    monkeypatch.setattr(manager, "_managed_start_only_error", lambda _marker: None)
+    monkeypatch.setattr(
+        manager,
+        "detect",
+        lambda **_kwargs: _detection_for_scenario(manager, scenario),
+    )
+
+    plan = await manager.plan(
+        managed_process_owned=scenario == "reuse",
+    )
+    payload = plan.as_dict()
+
+    assert plan.actions == expected_actions
+    assert "mps_python_uv_download_planned" not in {
+        reason.code for reason in plan.reasons
+    }
+    assert "mps_python_uv_download_planned" not in {
+        reason["code"] for reason in payload["preflight"]["reasons"]
+    }
+
+
+async def _detection_for_scenario(
+    manager: ComfyRuntimeManager,
+    scenario: str,
+) -> RuntimeDetection:
+    return RuntimeDetection(
+        kind="adopted" if scenario == "external" else "managed",
+        reachable=scenario in {"reuse", "external"},
+        installed=scenario in {"start", "reuse"},
+        url=manager.url,
+        managed_root=(
+            None if scenario == "external" else str(manager.managed_root)
+        ),
+        comfy_revision=None,
+        custom_nodes=(),
+        model_folders={},
+        filesystem_authority="verified_local",
+        renderer_devices=(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_mps_python_missing_without_uv_is_blocked(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_python_host(monkeypatch)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: None)
+    monkeypatch.setattr(
+        manager,
+        "_python_interpreter_probe",
+        lambda _candidate: {"error": "FileNotFoundError"},
+    )
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    plan = await manager.plan()
+
+    assert plan.state == "blocked"
+    reason = next(
+        reason for reason in plan.reasons if reason.code == "python_unavailable"
+    )
+    assert reason.detected is None
+    assert "Kiyora can run on the current Python" in reason.message
+    assert "nothing needs to be replaced" in reason.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_mps_python_installed_after_manager_creation_is_found_on_next_plan(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_python_host(monkeypatch)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: None)
+    installed = False
+
+    def probe(candidate):
+        if not installed:
+            return {"error": "FileNotFoundError"}
+        return {
+            "version": (3, 12),
+            "machine": "arm64",
+            "executable": candidate,
+        }
+
+    monkeypatch.setattr(manager, "_python_interpreter_probe", probe)
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    first = await manager.plan()
+    installed = True
+    second = await manager.plan()
+
+    assert first.state == "blocked"
+    assert second.state == "provisionable"
+    assert second.platform["python_version"] == "3.12"
+
+
+def test_non_mps_python_selection_stays_on_sys_executable(tmp_path, monkeypatch):
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        spec=DEFAULT_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    monkeypatch.setattr(
+        manager,
+        "_resolve_mps_python",
+        lambda: (_ for _ in ()).throw(AssertionError("not an MPS runtime")),
+    )
+
+    assert manager.python_executable == sys.executable
+    assert manager.preflight().ok is True
+
+
 @pytest.mark.asyncio
 async def test_mps_plan_blocks_unsupported_host_before_commands(
     tmp_path,
@@ -211,10 +549,10 @@ async def test_mps_plan_blocks_unsupported_host_before_commands(
     monkeypatch.setattr(
         manager,
         "_python_interpreter_probe",
-        lambda: {
+        lambda candidate: {
             "version": (3, 12),
             "machine": "x86_64",
-            "executable": manager.python_executable,
+            "executable": candidate,
         },
     )
 
@@ -395,6 +733,222 @@ async def test_mps_install_stages_exact_hash_pins_and_stock_nodes(
 
 
 @pytest.mark.asyncio
+async def test_mps_install_downloads_python_with_uv_before_venv(
+    tmp_path,
+    monkeypatch,
+):
+    installed = False
+
+    class InstallUvRunner(FakeRunner):
+        async def run(self, argv, *, cwd, operation):
+            nonlocal installed
+            await super().run(argv, cwd=cwd, operation=operation)
+            if tuple(str(item) for item in argv) == (
+                "/usr/bin/uv",
+                "python",
+                "install",
+                "3.12",
+            ):
+                installed = True
+
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        runner=InstallUvRunner(),
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_host(monkeypatch, manager)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(
+        manager,
+        "_uv_python_find",
+        lambda _uv, _version: "/managed/uv/python3.12" if installed else None,
+    )
+
+    def probe(candidate):
+        if (
+            not installed
+            or candidate != "/managed/uv/python3.12"
+        ):
+            return {"error": "FileNotFoundError"}
+        return {
+            "version": (3, 12),
+            "machine": "arm64",
+            "executable": "/managed/uv/python3.12",
+        }
+
+    monkeypatch.setattr(manager, "_python_interpreter_probe", probe)
+    monkeypatch.setattr(manager, "_probe_mps", lambda root=None: _verified_mps_probe())
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    plan = await manager.plan()
+    assert manager.runner.calls == []
+    assert plan.state == "provisionable"
+
+    operation = await manager.install()
+
+    commands = [command for command, _cwd in manager.runner.calls]
+    uv_index = commands.index(
+        ("/usr/bin/uv", "python", "install", "3.12")
+    )
+    venv_index = next(
+        index
+        for index, command in enumerate(commands)
+        if len(command) > 2 and command[1:3] == ("-m", "venv")
+    )
+    assert uv_index < venv_index
+    assert commands[venv_index][0] == "/managed/uv/python3.12"
+    assert operation.status == "ready"
+
+
+@pytest.mark.asyncio
+async def test_overlapping_preflight_cannot_change_installed_venv_python(
+    tmp_path,
+    monkeypatch,
+):
+    installed = False
+    uv_started = asyncio.Event()
+    release_uv = asyncio.Event()
+    overlap_probe_started = threading.Event()
+    release_overlap_probe = threading.Event()
+    venv_started = asyncio.Event()
+    release_venv = asyncio.Event()
+
+    class OverlapRunner(FakeRunner):
+        async def run(self, argv, *, cwd, operation):
+            command = tuple(str(item) for item in argv)
+            if command == ("/usr/bin/uv", "python", "install", "3.12"):
+                self.calls.append((command, Path(cwd)))
+                operation.log("fake runner: uv")
+                uv_started.set()
+                await release_uv.wait()
+                return
+            if len(command) > 2 and command[1:3] == ("-m", "venv"):
+                self.calls.append((command, Path(cwd)))
+                operation.log("fake runner: venv")
+                venv_started.set()
+                await release_venv.wait()
+                await super().run(argv, cwd=cwd, operation=operation)
+                self.calls.pop()
+                return
+            await super().run(argv, cwd=cwd, operation=operation)
+
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        runner=OverlapRunner(),
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_host(monkeypatch, manager)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(
+        manager,
+        "_uv_python_find",
+        lambda _uv, _version: "/managed/uv/python3.12" if installed else None,
+    )
+
+    def probe(candidate):
+        if candidate == "/managed/uv/python3.12" and installed:
+            return {
+                "version": (3, 12),
+                "machine": "arm64",
+                "executable": candidate,
+            }
+        if uv_started.is_set() and candidate == sys.executable:
+            overlap_probe_started.set()
+            release_overlap_probe.wait(2)
+            return {
+                "version": (3, 12),
+                "machine": "arm64",
+                "executable": "/overlapping/python3.12",
+            }
+        return {"error": "FileNotFoundError"}
+
+    monkeypatch.setattr(manager, "_python_interpreter_probe", probe)
+    monkeypatch.setattr(manager, "_probe_mps", lambda root=None: _verified_mps_probe())
+
+    async def unreachable(_path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
+    install_task = asyncio.create_task(manager.install())
+    await asyncio.wait_for(uv_started.wait(), 1)
+    preflight_task = asyncio.create_task(asyncio.to_thread(manager.preflight))
+    assert await asyncio.to_thread(overlap_probe_started.wait, 1)
+    installed = True
+    release_uv.set()
+    await asyncio.wait_for(venv_started.wait(), 1)
+
+    release_overlap_probe.set()
+    await preflight_task
+    release_venv.set()
+    await install_task
+
+    venv_command = next(
+        command
+        for command, _cwd in manager.runner.calls
+        if len(command) > 2 and command[1:3] == ("-m", "venv")
+    )
+    assert venv_command[0] == "/managed/uv/python3.12"
+    assert manager.python_executable == sys.executable
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.asyncio
+async def test_mps_uv_python_download_failure_and_cancel_clean_staging(
+    tmp_path,
+    monkeypatch,
+    cancelled,
+):
+    from app.comfy_runtime import ComfyRuntimeCommandError
+
+    class UvFailureRunner(FakeRunner):
+        async def run(self, argv, *, cwd, operation):
+            if tuple(str(item) for item in argv)[:3] == (
+                "/usr/bin/uv",
+                "python",
+                "install",
+            ):
+                self.calls.append((tuple(str(item) for item in argv), Path(cwd)))
+                operation.log("uv failed")
+                if cancelled:
+                    operation.cancel()
+                    raise ComfyRuntimeCancelled("cancelled")
+                raise ComfyRuntimeCommandError("uv failed")
+            await super().run(argv, cwd=cwd, operation=operation)
+
+    manager = manager_for(
+        tmp_path,
+        monkeypatch,
+        runner=UvFailureRunner(),
+        spec=MACOS_MPS_RUNTIME_SPEC,
+        python_executable=None,
+    )
+    _mps_host(monkeypatch, manager)
+    monkeypatch.setattr(manager, "_uv_executable", lambda: "/usr/bin/uv")
+    monkeypatch.setattr(manager, "_uv_python_find", lambda _uv, _version: None)
+    monkeypatch.setattr(
+        manager,
+        "_python_interpreter_probe",
+        lambda _candidate: {"error": "FileNotFoundError"},
+    )
+
+    expected = ComfyRuntimeCancelled if cancelled else ComfyRuntimeCommandError
+    with pytest.raises(expected) as caught:
+        await manager.install()
+
+    if not cancelled:
+        assert "uv could not download Python 3.12" in str(caught.value)
+    assert not manager.managed_root.exists()
+    assert not list(manager.data_dir.glob(".comfyui.installing-*"))
+
+
+@pytest.mark.asyncio
 async def test_mps_install_refuses_unverified_probe_before_publication(
     tmp_path,
     monkeypatch,
@@ -419,6 +973,78 @@ async def test_mps_install_refuses_unverified_probe_before_publication(
 
     assert manager.managed_root.exists() is False
     assert not list(manager.data_dir.glob(".comfyui.installing-*"))
+
+
+@pytest.mark.asyncio
+async def test_mps_install_reports_probe_timeout_and_removes_staging(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    _mps_host(monkeypatch, manager)
+    timeouts = []
+
+    def run(argv, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr("app.comfy_runtime.subprocess.run", run)
+
+    with pytest.raises(
+        ComfyRuntimeOwnershipError,
+        match=(
+            "the graphics check did not finish within 120 seconds; "
+            "close other apps and run setup again"
+        ),
+    ):
+        await manager.install()
+
+    assert timeouts == [MPS_PROBE_TIMEOUT_SECONDS]
+    assert manager.managed_root.exists() is False
+    assert not list(manager.data_dir.glob(".comfyui.installing-*"))
+
+
+@pytest.mark.asyncio
+async def test_mps_install_probe_keeps_event_loop_responsive(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    _mps_host(monkeypatch, manager)
+    loop_thread = threading.get_ident()
+    started = threading.Event()
+    release = threading.Event()
+    probe_threads = []
+
+    def probe(root=None):
+        probe_threads.append(threading.get_ident())
+        if len(probe_threads) == 1:
+            started.set()
+            assert release.wait(2)
+        return _verified_mps_probe()
+
+    monkeypatch.setattr(manager, "_probe_mps", probe)
+    install_task = asyncio.create_task(manager.install())
+    assert await asyncio.to_thread(started.wait, 1)
+
+    tick_finished = False
+
+    async def tick():
+        nonlocal tick_finished
+        await asyncio.sleep(0.01)
+        tick_finished = True
+
+    ticker = asyncio.create_task(tick())
+    await asyncio.wait_for(ticker, 0.5)
+    assert tick_finished is True
+    assert release.is_set() is False
+
+    release.set()
+    operation = await install_task
+
+    assert operation.status == "ready"
+    assert len(probe_threads) == 2
+    assert all(thread_id != loop_thread for thread_id in probe_threads)
 
 
 @pytest.mark.asyncio
@@ -1113,6 +1739,7 @@ def manager_for(
     models_root: Path | None = None,
     input_dir: Path | None = None,
     spec=DEFAULT_RUNTIME_SPEC,
+    python_executable: str | None = sys.executable,
 ) -> ComfyRuntimeManager:
     from app import comfy_runtime
 
@@ -1132,7 +1759,7 @@ def manager_for(
         input_dir=input_dir or data / "input",
         spec=spec,
         runner=runner or FakeRunner(),
-        python_executable=sys.executable,
+        python_executable=python_executable,
     )
     monkeypatch.setattr(manager, "_driver_cuda_version", lambda: None)
     monkeypatch.setattr(
@@ -1160,12 +1787,83 @@ def _mps_host(monkeypatch, manager: ComfyRuntimeManager):
     monkeypatch.setattr(
         manager,
         "_python_interpreter_probe",
-        lambda: {
+        lambda candidate: {
             "version": (3, 12),
             "machine": "arm64",
-            "executable": str(manager.python_path),
+            "executable": candidate,
         },
     )
+
+
+def test_mps_venv_accepts_uv_python_through_symlinked_install_directory(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    actual = tmp_path / "uv" / "cpython-3.12.9" / "bin"
+    actual.mkdir(parents=True)
+    target = actual / "python3.12"
+    target.write_text("", encoding="utf-8")
+    linked = tmp_path / "uv" / "current"
+    linked.symlink_to(actual.parent, target_is_directory=True)
+    environment = manager.managed_root / ".venv"
+    executable = environment / "bin" / "python"
+    executable.parent.mkdir(parents=True)
+    executable.symlink_to(linked / "bin" / "python3.12")
+    (environment / "pyvenv.cfg").write_text(
+        f"home = {linked / 'bin'}\n",
+        encoding="utf-8",
+    )
+    site = environment / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+
+    assert manager._venv_interpreter_valid() is True
+    assert manager._venv_write_targets_valid() is True
+
+
+def test_mps_venv_accepts_homebrew_framework_interpreter(
+    tmp_path,
+    monkeypatch,
+):
+    manager = manager_for(tmp_path, monkeypatch, spec=MACOS_MPS_RUNTIME_SPEC)
+    cellar = (
+        tmp_path
+        / "Cellar"
+        / "python@3.12"
+        / "3.12.3"
+        / "Frameworks"
+        / "Python.framework"
+        / "Versions"
+        / "3.12"
+        / "bin"
+    )
+    cellar.mkdir(parents=True)
+    framework_python = cellar / "python3.12"
+    framework_python.write_text("", encoding="utf-8")
+    home = tmp_path / "opt" / "python@3.12" / "bin"
+    home.mkdir(parents=True)
+    (home / "python3.12").symlink_to(framework_python)
+    environment = manager.managed_root / ".venv"
+    executable = environment / "bin" / "python"
+    executable.parent.mkdir(parents=True)
+    executable.symlink_to(home / "python3.12")
+    (environment / "pyvenv.cfg").write_text(
+        f"home = {home}\n",
+        encoding="utf-8",
+    )
+    site = environment / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+
+    assert manager._venv_interpreter_valid() is True
+    assert manager._venv_write_targets_valid() is True
+
+    foreign = tmp_path / "foreign" / "python3.12"
+    foreign.parent.mkdir()
+    foreign.write_text("", encoding="utf-8")
+    executable.unlink()
+    executable.symlink_to(foreign)
+
+    assert manager._venv_interpreter_valid() is False
 
 
 def _verified_mps_probe() -> dict:

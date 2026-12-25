@@ -6,6 +6,7 @@ import shlex
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from app import __version__
 
@@ -261,6 +262,62 @@ COMFY_WORKDIR = _path(
     "KIYORA_COMFY_WORKDIR",
     ("comfyui", "working_dir"),
     default=DATA_DIR,
+)
+ENGINE = str(
+    _value("KIYORA_ENGINE", ("engine", "id"), ("engine", "engine"), default="auto")
+).strip().lower()
+if ENGINE not in {"auto", "comfyui", "stable_diffusion_cpp"}:
+    ENGINE = "auto"
+SDCPP_URL = str(
+    _value(
+        "KIYORA_SDCPP_URL",
+        ("stable_diffusion_cpp", "url"),
+        default="http://127.0.0.1:8368",
+    )
+).rstrip("/")
+_SDCPP_URL_HOST = (urlsplit(SDCPP_URL).hostname or "").lower()
+if _SDCPP_URL_HOST not in {"127.0.0.1", "::1", "localhost"}:
+    raise ConfigError(
+        "KIYORA_SDCPP_URL must point to a loopback address; remote "
+        "stable-diffusion.cpp servers are not supported."
+    )
+
+
+def _sdcpp_command() -> tuple[str, ...] | None:
+    command = _command(
+        "KIYORA_SDCPP_COMMAND",
+        ("stable_diffusion_cpp", "command"),
+    )
+    if command:
+        return command
+    raw = os.getenv("KIYORA_SDCPP_BINARY", "").strip()
+    if raw:
+        return tuple(shlex.split(raw)) or (raw,)
+    value = _toml_value(("stable_diffusion_cpp", "binary"))
+    if value is None:
+        return None
+    if isinstance(value, str):
+        command = tuple(shlex.split(value))
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        command = tuple(value)
+    else:
+        raise ConfigError(
+            "KIYORA_SDCPP_BINARY must be a string or an array of strings"
+        )
+    return command or None
+
+
+SDCPP_COMMAND = _sdcpp_command()
+SDCPP_WORKDIR = _path(
+    "KIYORA_SDCPP_WORKDIR",
+    ("stable_diffusion_cpp", "working_dir"),
+    default=DATA_DIR,
+)
+SDCPP_API_KEY_FILE = _path(
+    "KIYORA_SDCPP_API_KEY_FILE",
+    ("stable_diffusion_cpp", "api_key_file"),
+    ("paths", "sdcpp_api_key_file"),
+    default=STATE_DIR / "stable-diffusion-cpp" / "api-key",
 )
 COMFY_INPUT_DIR = _path(
     "KIYORA_COMFY_INPUT_DIR",
@@ -633,6 +690,8 @@ def resolved_path_environment() -> dict[str, str]:
         "KIYORA_COMFY_WORKDIR": COMFY_WORKDIR,
         "KIYORA_COMFY_INPUT_DIR": COMFY_INPUT_DIR,
         "KIYORA_LLM_WORKDIR": LLM_WORKDIR,
+        "KIYORA_SDCPP_WORKDIR": SDCPP_WORKDIR,
+        "KIYORA_SDCPP_API_KEY_FILE": SDCPP_API_KEY_FILE,
         "KIYORA_CHAT_DIR": CHAT_DIR,
         "KIYORA_CHAT_WORKSPACE_DIR": CHAT_WORKSPACE_DIR,
         "KIYORA_CHAT_GUIDE_DIR": CHAT_GUIDE_DIR,
@@ -672,6 +731,8 @@ def application_path_candidates() -> tuple[tuple[str, Path], ...]:
         "COMFY_INPUT_DIR",
         "MODELS_DIR",
         "LLM_WORKDIR",
+        "SDCPP_WORKDIR",
+        "SDCPP_API_KEY_FILE",
         "BACKENDS_FILE",
         "CHAT_DIR",
         "CHAT_WORKSPACE_DIR",
@@ -695,6 +756,8 @@ for directory in (
     OUTPUT_DIR,
     LOG_DIR,
     COMFY_INPUT_DIR,
+    SDCPP_WORKDIR,
+    SDCPP_API_KEY_FILE.parent,
     CHAT_DIR,
 ):
     directory.mkdir(parents=True, exist_ok=True)

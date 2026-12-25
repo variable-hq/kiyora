@@ -380,6 +380,63 @@ def test_stack_requires_an_explicit_start_command(monkeypatch):
         asyncio.run(manager.start_all())
 
 
+@pytest.mark.parametrize(
+    ("engine", "expected"),
+    [
+        ("comfyui", {"comfy", "llm"}),
+        ("stable_diffusion_cpp", {"stable_diffusion_cpp", "llm"}),
+    ],
+)
+def test_start_all_starts_only_the_active_engine_and_llm(
+    monkeypatch, engine, expected
+):
+    from app import stack
+
+    manager = stack.StackManager()
+    calls = []
+
+    async def start(service_id):
+        calls.append(service_id)
+        return {"id": service_id}
+
+    async def all_status():
+        return {"ready": True}
+
+    monkeypatch.setattr(stack, "active_local_engine", lambda: engine)
+    monkeypatch.setattr(manager, "start", start)
+    monkeypatch.setattr(manager, "all_status", all_status)
+    if engine == "stable_diffusion_cpp":
+        service = dataclasses.replace(stack.SERVICES["comfy"], command=None)
+        monkeypatch.setitem(stack.SERVICES, "comfy", service)
+
+    result = asyncio.run(manager.start_all())
+
+    assert set(calls) == expected
+    assert result == {"ready": True}
+
+
+@pytest.mark.parametrize("failing_service", ["stable_diffusion_cpp", "llm"])
+def test_start_all_raises_active_service_errors(monkeypatch, failing_service):
+    from app import stack
+
+    manager = stack.StackManager()
+
+    async def start(service_id):
+        if service_id == failing_service:
+            raise stack.StackError(f"{service_id} failed")
+        return {"id": service_id}
+
+    monkeypatch.setattr(
+        stack,
+        "active_local_engine",
+        lambda: "stable_diffusion_cpp",
+    )
+    monkeypatch.setattr(manager, "start", start)
+
+    with pytest.raises(stack.StackError, match=f"{failing_service} failed"):
+        asyncio.run(manager.start_all())
+
+
 def test_mode_banner_carries_mode_and_nsfw():
     from app import chat, sandbox
 

@@ -1,9 +1,10 @@
 # Kiyora
 
-A local prompt-to-media studio for ComfyUI. Write a prompt, drop in an image or a
-video, pick a profile and get a result, with no node graphs. Kiyora runs on your
-machine, keeps everything on disk and works with the GPU you already have. **Kira**,
-the built-in assistant, helps with prompts, projects and fixing the stack.
+A local prompt-to-media studio for ComfyUI and the optional stable-diffusion.cpp
+engine. Write a prompt, drop in an image or a video, pick a profile and get a
+result, with no node graphs. Kiyora runs on your machine, keeps everything on
+disk and works with the GPU you already have. **Kira**, the built-in assistant,
+helps with prompts, projects and fixing the stack.
 
 - **Create** — one prompt, one result, with history, metrics and saved recipes.
 - **Studio** — projects that go *draft → lock → produce*, so a character, a series
@@ -57,20 +58,27 @@ The installer creates an isolated environment under
 1. `kiyora start` opens <http://127.0.0.1:7860> when a desktop is detected
    (macOS, Windows/WSL or Linux with `xdg-open`); headless sessions skip it and a
    broken opener cannot block startup. Set `KIYORA_NO_BROWSER=1` to skip the browser.
-2. `kiyora setup --plan` shows the starter models that fit your hardware, plus
-   blocking requirements, detected/required values and how to fix them. Confirm with
-   `kiyora setup --variant <variant-id>`, or use **Settings → Models**. On Linux and
-   WSL, confirming also starts a local ComfyUI that is not running and waits up to
-   three minutes for it to answer. The starter downloads there do not yet enable a
-   shipped profile; generating needs the model files a profile lists (step 4).
+2. `kiyora setup --plan` evaluates ComfyUI and stable-diffusion.cpp, suggests an
+   engine and shows the starter models that fit your hardware, plus blocking
+   requirements, detected/required values and how to fix them. Confirm with
+   `kiyora setup --variant <variant-id>` (add `--engine` / `--engine-path` to choose
+   explicitly), or use **Settings → Models**. On Linux and WSL, confirming ComfyUI
+   setup also starts a local ComfyUI that is not running and waits up to three
+   minutes for it to answer. The ComfyUI starter downloads there do not yet enable
+   a shipped profile; generating needs the model files a profile lists (step 4).
+   The quantized stable-diffusion.cpp starter fits lower-RAM hosts and `sdxl_fast`.
 3. Point Kiyora at ComfyUI and the prompt LLM, either running already or started by
    Kiyora. Set `KIYORA_COMFY_URL` / `KIYORA_LLM_URL`, or the `KIYORA_COMFY_COMMAND` /
-   `KIYORA_LLM_COMMAND` start commands, in `kiyora.toml` or the environment.
+   `KIYORA_LLM_COMMAND` start commands, in `kiyora.toml` or the environment. To use
+   stable-diffusion.cpp instead, select it in **Settings → Models → Local engine** or
+   set `KIYORA_ENGINE=stable_diffusion_cpp`; see
+   [docs/reference/local-engines.md](docs/reference/local-engines.md).
 4. Choose a profile, type a prompt and press **Generate** (`Ctrl/Cmd+Enter`). A profile
    whose models are missing tells you which files it needs.
 
-`kiyora start` starts the UI only. `kiyora up` also starts the ComfyUI and LLM commands
-you configured. Run `kiyora status` and `kiyora doctor` any time to check readiness.
+`kiyora start` starts the UI only. `kiyora up` also starts the active local engine and
+the LLM commands you configured. Run `kiyora status` and `kiyora doctor` any time to
+check readiness and both engine evaluations.
 When Kiyora detects incomplete setup or a fixable issue, a **Setup** / **Repair**
 button appears in the header; it lists the issues and exact steps and runs nothing
 until you confirm. When a repair starts services, the dialog shows each service's
@@ -83,14 +91,14 @@ progress and closes once they report ready.
 | Command | What it does |
 |---|---|
 | `kiyora start [-p PORT]` | Start the UI and open the detected desktop browser (`--no-browser` or `KIYORA_NO_BROWSER=1` keeps it headless) |
-| `kiyora up [-p PORT]` | Start the UI, then the configured ComfyUI and LLM commands |
-| `kiyora status [--json]` | Readiness of the UI, ComfyUI and the LLM |
+| `kiyora up [-p PORT]` | Start the UI, then the active engine and LLM commands |
+| `kiyora status [--json]` | Readiness of the UI, active engine, both engine verdicts and the LLM |
 | `kiyora stop [--force]` / `restart` | Stop or restart the UI; external services keep running |
-| `kiyora logs [ui\|comfy\|llm]` | Show a log; add `--follow` to tail it |
-| `kiyora doctor` | Resolved paths, assets and service diagnostics (`--overlay` checks overlays) |
-| `kiyora setup [--yes]` | Propose a starter that fits this machine and install it after one confirmation |
+| `kiyora logs [ui\|comfy\|stable_diffusion_cpp\|llm]` | Show a log; add `--follow` to tail it |
+| `kiyora doctor` | Resolved paths, assets, engines and service diagnostics (`--overlay` checks overlays) |
+| `kiyora setup [--yes] [--engine ID] [--engine-path PATH]` | Propose an engine and starter that fit this machine and install after one confirmation |
 | `kiyora models …` | List fit choices; install, verify or repair models |
-| `kiyora free [--llm]` | Unload ComfyUI's cached models; `--llm` also stops an owned LLM |
+| `kiyora free [--llm]` | Ask the active engine to release cached models; `--llm` also stops an owned LLM |
 | `kiyora ask [--admin] "…"` | Talk to Kira from the terminal |
 | `kiyora mcp` | Serve Kiyora to external agents over MCP (`kiyora[mcp]`) |
 
@@ -98,15 +106,18 @@ Bare `kiyora` prints help. Setup uses the same fit and content-policy checks as 
 Model Manager. Choosing something beyond your detected specs needs an explicit
 override, while impossible states (not enough disk, no runtime) always block.
 
-**Services.** ComfyUI and the LLM run as detached processes, so restarting Kiyora does
-not stop them. Start, stop or restart them from **Settings → Services**; stopping
-services is refused while a job is queued or running unless you force it.
-**Stop Kiyora** and **Restart Kiyora** leave the services up but interrupt any queued or
-running job.
+**Services.** ComfyUI, stable-diffusion.cpp and the LLM run as detached processes, so
+restarting Kiyora does not stop them. Start, stop or restart them from **Settings →
+Services**; stopping services is refused while a job is queued or running unless you
+force it. **Stop Kiyora** and **Restart Kiyora** leave the services up but interrupt any
+queued or running job. An adopted stable-diffusion.cpp process is never stopped unless
+Kiyora owns it.
 
 **Freeing GPU and RAM.** ComfyUI keeps the last job's models in memory and the prompt LLM
 holds several GB while idle. On a small card, run `kiyora free` (or **Free memory** in
 the status bar) before switching model families. It is refused while a job runs.
+stable-diffusion.cpp has no unload endpoint; owned servers use weight-residency TTL or a
+managed restart.
 
 **Where things live.** Data follows XDG roots (`~/.local/share/kiyora` for inputs,
 outputs and recipes, `~/.local/state/kiyora` for the database, logs and Kira's
@@ -150,10 +161,11 @@ figures and **Free memory**.
 | **Inspector** | The selected item's prompt, cast, parameters and references, a **Generate next take** button, and its takes |
 
 **Kira** opens as a panel on the right. **Settings** has four tabs: **Services**
-(power, memory, notifications, workflows, policy), **Models** (fit labels, downloads,
-verify and repair), **Assistant** (provider, endpoint, model) and **Paid** (backends,
-budget, ledger). **Docs** shows this handbook with a **Paths** tab. The theme follows
-your system, or you can choose Tide (dark) or Mist (light).
+(power, memory, notifications, workflows, policy), **Models** (local engine cards,
+tooltips and requirements, custom models, fit labels, downloads, verify and repair),
+**Assistant** (provider, endpoint, model) and **Paid** (backends, budget, ledger).
+**Docs** shows this handbook with a **Paths** tab. The theme follows your system, or
+you can choose Tide (dark) or Mist (light).
 
 More: [docs/guides/interface-details.md](docs/guides/interface-details.md) covers results, history, compare, metrics and
 revising in full.
@@ -182,8 +194,10 @@ More: [docs/guides/paid-backend.md](docs/guides/paid-backend.md).
 
 ## Key features
 
-**Profiles.** A profile is a curated ComfyUI workflow with a simple form. The picker is
-grouped **Image / Edit / Video / Utility**.
+**Profiles.** A profile is a curated workflow with a simple form. ComfyUI profiles use
+`manifest.json` + `workflow.json`; profiles that also run on stable-diffusion.cpp add a
+`stable_diffusion_cpp.json` sidecar. The picker is grouped **Image / Edit / Video /
+Utility**.
 
 | Group | Profiles |
 |---|---|
@@ -192,12 +206,19 @@ grouped **Image / Edit / Video / Utility**.
 | Video | Wan 2.2 text-to-video and image-to-video, plus 14B variants on Paid |
 | Utility | Remove BG, Upscale ×2 / ×4 |
 
-A profile is available when every model it requires is present. Adding a profile needs
-only two JSON files. See [docs/guides/profiles.md](docs/guides/profiles.md).
+A profile is available when every model it requires is present. Adding a ComfyUI
+profile needs only two JSON files. See [docs/guides/profiles.md](docs/guides/profiles.md)
+and [docs/reference/local-engines.md](docs/reference/local-engines.md).
 
-**Models and setup.** `kiyora setup` and **Settings → Models** detect your hardware and
-label each choice **Recommended**, **Runs slower**, **Exceeds detected specs** or
-**Unsupported**. They install multi-file bundles with exact sizes and checksums, and can
+**Models and setup.** `kiyora setup` and **Settings → Models** evaluate both local
+engines and label each choice **Recommended**, **Runs slower**, **Exceeds detected
+specs**, **Unsupported** or **Unknown**. ComfyUI remains the full engine for node graphs,
+custom nodes, workflow import, `sdxl_inpaint`, `upscale` and Paid backends.
+stable-diffusion.cpp is an optional lightweight native engine for lower-end and Mac
+machines with a curated set of profiles, experimental; if ComfyUI does not qualify and
+stable-diffusion.cpp does, setup suggests stable-diffusion.cpp. When neither qualifies
+or detection is unreliable, nothing is preselected and an explicit warning appears.
+The setup flow installs multi-file bundles with exact sizes and checksums, and can
 pause, resume, verify and repair. When a model needs more VRAM than you have, Kiyora
 suggests a lighter fallback and estimates the RAM a CPU-offload run would need.
 
@@ -263,7 +284,9 @@ environment variables; a repository `.env` is not loaded implicitly. The most co
 | Variable | Default | Purpose |
 |---|---|---|
 | `KIYORA_HOST` / `KIYORA_PORT` | `127.0.0.1` / `7860` | Where the UI listens |
+| `KIYORA_ENGINE` | `auto` | Local engine: `auto`, `comfyui` or `stable_diffusion_cpp` |
 | `KIYORA_COMFY_URL` / `KIYORA_COMFY_COMMAND` | — | The ComfyUI endpoint, and how to start it |
+| `KIYORA_SDCPP_URL` / `KIYORA_SDCPP_BINARY` | `http://127.0.0.1:8368` / — | stable-diffusion.cpp endpoint and adopted binary |
 | `KIYORA_LLM_URL` / `KIYORA_LLM_COMMAND` | — | The prompt LLM endpoint, and how to start it |
 | `KIYORA_MODELS_DIR` | `~/.local/share/kiyora/models` | Where model weights live |
 | `KIYORA_OVERLAYS` | — | Private overlay directories (workflows, models, backends) |
@@ -300,6 +323,9 @@ More: [docs/guides/security.md](docs/guides/security.md).
 | Stop or delete is refused (`409`) | A job is queued or running. Finish or stop it, or force the stop |
 | Jobs stay `queued` | ComfyUI is down, or another job is running (one at a time) |
 | Profile shows `unavailable` | Models are missing; use **Settings → Models** or `kiyora setup` |
+| Profile says it requires ComfyUI | Switch to ComfyUI in **Settings → Models → Local engine** |
+| No engine is preselected | Review both engine cards and requirements; over-spec choices need the acknowledgment |
+| Engine probe refused | Confirm the action, use the local UI origin, or set `KIYORA_UI_TOKEN` before binding beyond loopback |
 | `ComfyUI rejected the workflow` | Open the job's error log; usually a wrong filename or missing node |
 | Enhance prompt returns `503` | Start the LLM in **Settings → Services**, or choose another provider |
 | Kira only explains, never acts | You are in **Guide** mode; enable **Admin** in the Kira panel |
@@ -314,6 +340,10 @@ More symptoms and fixes: [docs/guides/troubleshooting.md](docs/guides/troublesho
 ## Known limits
 
 - **One job at a time.** Restarting Kiyora marks in-flight jobs `interrupted`.
+- **Curated stable-diffusion.cpp support.** ComfyUI graphs, custom nodes, workflow
+  import, `sdxl_inpaint`, `upscale` and Paid/remote backends stay ComfyUI-only. Native
+  profiles require a `stable_diffusion_cpp.json` mapping; adopted servers are not
+  edited or automatically given new model roots.
 - **Small GPUs.** On 8 GB, video is slow and long clips need chunking. VAE decode, not
   sampling, is the long pole and has no progress events.
 - **Draft first.** Render small, then upscale or stitch.
@@ -334,6 +364,7 @@ This handbook is the quick path. The detail is in `docs/`:
 | Profiles, LoRAs, presets, post-processing | [docs/guides/profiles.md](docs/guides/profiles.md), [docs/guides/generation.md](docs/guides/generation.md) |
 | Recipes and Studio | [docs/guides/recipes-and-studio.md](docs/guides/recipes-and-studio.md) |
 | Kira, MCP, integrations | [docs/guides/kira.md](docs/guides/kira.md), [docs/guides/mcp.md](docs/guides/mcp.md), [docs/guides/integrations.md](docs/guides/integrations.md) |
+| Engines and requirements | [docs/reference/local-engines.md](docs/reference/local-engines.md) |
 | Paid backends, security, overlays | [docs/guides/paid-backend.md](docs/guides/paid-backend.md), [docs/guides/security.md](docs/guides/security.md), [docs/guides/overlays.md](docs/guides/overlays.md) |
 | API, data, job lifecycle | [docs/reference/api.md](docs/reference/api.md), [docs/reference/storage-and-metrics.md](docs/reference/storage-and-metrics.md), [docs/reference/job-lifecycle.md](docs/reference/job-lifecycle.md) |
 | Everything else | [docs/README.md](docs/README.md) |

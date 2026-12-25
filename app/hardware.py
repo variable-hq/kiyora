@@ -249,6 +249,20 @@ def _rocm_runtime() -> dict[str, Any]:
     }
 
 
+_SOFTWARE_VULKAN_MARKERS = (
+    "llvmpipe",
+    "lavapipe",
+    "swiftshader",
+    "software rasterizer",
+    "physical_device_type_cpu",
+)
+_HARDWARE_VULKAN_MARKERS = (
+    "physical_device_type_discrete_gpu",
+    "physical_device_type_integrated_gpu",
+    "physical_device_type_virtual_gpu",
+)
+
+
 def _vulkan_runtime() -> dict[str, Any]:
     command = "vulkaninfo"
     if not shutil.which(command):
@@ -264,14 +278,31 @@ def _vulkan_runtime() -> dict[str, Any]:
         return {"state": "unknown", "version": None}
     output = f"{result.stdout}\n{result.stderr}"
     lowered = output.lower()
+    match = re.search(r"vulkan instance version:\s*([^\s]+)", output, re.I)
+    version = match.group(1) if match else None
+    software = any(marker in lowered for marker in _SOFTWARE_VULKAN_MARKERS)
+    hardware = any(marker in lowered for marker in _HARDWARE_VULKAN_MARKERS)
+    if software and not hardware:
+        return {"state": "cpu_only", "version": version}
     if result.returncode == 0 and "devices:" in lowered and any(
         marker in lowered for marker in ("gpu", "device name")
     ):
-        match = re.search(r"vulkan instance version:\s*([^\s]+)", output, re.I)
-        return {"state": "compatible", "version": match.group(1) if match else None}
+        return {"state": "compatible", "version": version}
     if "no vulkan devices" in lowered or "failed to find a vulkan icd" in lowered:
         return {"state": "missing", "version": None}
     return {"state": "unknown", "version": None}
+
+
+def _is_wsl() -> bool:
+    if os.getenv("WSL_DISTRO_NAME") or os.getenv("WSL_INTEROP"):
+        return True
+    if platform.system().lower() != "linux":
+        return False
+    try:
+        version = Path("/proc/version").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "microsoft" in version.lower() or "wsl" in version.lower()
 
 
 def probe_hardware(
@@ -297,15 +328,23 @@ def probe_hardware(
     staging_facts = _path_facts(staging)
     os_version = platform.mac_ver()[0] or None if os_name == "macos" else None
     apple_unified_memory = os_name == "macos" and arch == "arm64"
+    mps = _mps_runtime()
+    metal = (
+        {**mps, "runtime_id": "macos-arm64-metal"}
+        if apple_unified_memory
+        else {"state": "missing", "version": None}
+    )
     return {
         "os": os_name,
         "os_version": os_version,
         "arch": arch,
+        "wsl": _is_wsl(),
         "runtime": {
             "cuda": cuda,
             "rocm": rocm,
             "vulkan": _vulkan_runtime(),
-            "mps": _mps_runtime(),
+            "mps": mps,
+            "metal": metal,
             "cpu": {"state": "compatible"},
         },
         "ram_total_mib": ram.get("total_mb"),

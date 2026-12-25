@@ -161,29 +161,34 @@ class FakeStackManager:
         restart_error: str | None = None,
     ) -> None:
         self.state = state
+        self._service_states: dict[str, str] = {}
         self.owned = owned
         self.stop_stopped = stop_stopped
         self.restart_error = restart_error
         self.calls: list[tuple] = []
         self.on_restart = None
 
+    def _state_for(self, service_id: str) -> str:
+        return self._service_states.get(service_id, self.state)
+
     async def status(self, service_id: str):
         self.calls.append(("status", service_id))
-        return {"id": service_id, "state": self.state}
+        return {"id": service_id, "state": self._state_for(service_id)}
 
     async def stop(self, service_id: str):
         self.calls.append(("stop", service_id))
         if self.stop_stopped:
-            self.state = "stopped"
+            self._service_states[service_id] = "stopped"
+        state = self._state_for(service_id)
         return {
             "id": service_id,
-            "state": self.state,
-            "managed_stopped": bool(self.stop_stopped and self.state == "stopped"),
+            "state": state,
+            "managed_stopped": bool(self.stop_stopped and state == "stopped"),
         }
 
     async def start(self, service_id: str):
         self.calls.append(("start", service_id))
-        self.state = "running"
+        self._service_states[service_id] = "running"
         return {"id": service_id, "state": "running"}
 
     def owns_service(self, service_id: str, *, url: str | None = None) -> bool:
@@ -194,7 +199,7 @@ class FakeStackManager:
         self.calls.append(("restart", service_id))
         if self.restart_error:
             raise RuntimeError(self.restart_error)
-        self.state = "running"
+        self._service_states[service_id] = "running"
         if callable(self.on_restart):
             self.on_restart()
         return {"id": service_id, "state": "running"}

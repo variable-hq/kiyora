@@ -1128,23 +1128,28 @@ def detect_candidates(
             group_categories["_raw_categories"][category] = raw_dir
 
     if evidence.state == "ok":
+        origin_label = (
+            "stable-diffusion.cpp runtime"
+            if getattr(evidence, "backend_id", "") == "stable_diffusion_cpp"
+            else "ComfyUI runtime"
+        )
         for category, dirs in evidence.folders.items():
             if str(category) in NON_MODEL_CATEGORIES:
                 continue
             for raw_dir in dirs:
                 if _is_slow_raw(raw_dir):
-                    add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
+                    add_raw(str(raw_dir), str(category), str(raw_dir), origin_label)
                     continue
                 try:
                     candidate_path = Path(str(raw_dir)).expanduser()
                 except (TypeError, ValueError):
-                    add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
+                    add_raw(str(raw_dir), str(category), str(raw_dir), origin_label)
                     continue
                 if candidate_path.is_absolute():
                     info = _safe_stat(candidate_path)
                     if info is None or not stat.S_ISDIR(info.st_mode):
                         continue
-                add_raw(str(raw_dir), str(category), str(raw_dir), "ComfyUI runtime")
+                add_raw(str(raw_dir), str(category), str(raw_dir), origin_label)
 
     # Fixed candidate roots are a secondary signal and remain strictly bounded.
     checked: list[str] = []

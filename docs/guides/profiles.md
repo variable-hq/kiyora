@@ -106,6 +106,27 @@ edit**, and **nothing larger until the paid GPU is configured**. LTX-2.3's
 synchronized audio is attractive, but it belongs on the paid path, not this
 GPU.
 
+### stable-diffusion.cpp support
+
+Profiles default to ComfyUI. To make a profile available on the optional
+stable-diffusion.cpp engine, add `workflows/<id>/stable_diffusion_cpp.json` next
+to the manifest and workflow. It declares:
+
+- `mode` (`img_gen` or `vid_gen`);
+- `model` / `models` / `recipe` and optional `model_fields` for native model
+  selection;
+- engine-specific `requires_models` (these replace the manifest list on that
+  engine);
+- `params` mapping shared field keys to native request paths (with sampling and
+  output defaults);
+- `input` / `inputs`, `supports_loras`, `features` and `unsupported` flags.
+
+Shipped sidecars cover `sdxl_fast`, `sdxl_photo`, `sdxl_edit`, `flux3_klein`,
+`flux3_edit`, `wan_t2v`, `wan_i2v` and `vace_edit`; `remove_bg` is
+engine-independent. `sdxl_inpaint`, `upscale` and Paid profiles stay
+ComfyUI-only. See [local-engines.md](../reference/local-engines.md) for the
+engine contract, requirements and selection policy.
+
 ### Adding a profile
 
 Create `workflows/<id>/` with two files — no Python changes needed:
@@ -113,7 +134,8 @@ Create `workflows/<id>/` with two files — no Python changes needed:
 ```
 workflows/my_profile/
 ├── manifest.json     # metadata, field definitions, param → node mapping
-└── workflow.json     # ComfyUI API-format graph
+├── workflow.json     # ComfyUI API-format graph
+└── stable_diffusion_cpp.json  # optional native sidecar for the second engine
 ```
 
 `manifest.json`:
