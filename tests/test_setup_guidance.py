@@ -23,7 +23,7 @@ def _blocked_plan() -> dict:
                         "environment."
                     ),
                     "detected": "python3.12",
-                    "required": "python",
+                    "required": [3, 12],
                 },
                 {
                     "code": "mps_python_unverified",
@@ -141,7 +141,7 @@ def test_cli_setup_plan_prints_blocking_reasons_and_fixes():
     assert "ComfyUI: blocked" in output
     assert "Blocking issues:" in output
     assert "python_unavailable: Python is required" in output
-    assert "detected python3.12; required python" in output
+    assert "detected python3.12; required 3.12" in output
     assert "fix: Kiyora can keep running on the current Python" in output
     assert "mps_python_unverified:" in output
     assert "required 3.12" in output

@@ -87,15 +87,23 @@ def remediation_for_reason(reason: Mapping[str, Any]) -> str | None:
     detected = reason.get("detected")
     required = reason.get("required")
 
+    managed_mps_python = code in {
+        "mps_python_unverified",
+        "mps_python_version_unsupported",
+    } or (
+        code == "python_unavailable"
+        and isinstance(required, (list, tuple))
+        and len(required) == 2
+        and all(isinstance(item, int) for item in required)
+    )
     if (
         platform.system().lower() == "darwin"
-        and code
-        in {
+        and code in {
             "python_unavailable",
             "mps_python_unverified",
             "mps_python_version_unsupported",
         }
-    ):
+    ) or managed_mps_python:
         return _macos_managed_python_hint(reason)
     if code == "python_unavailable":
         detected_value = str(detected or "").replace("\\", "/")
