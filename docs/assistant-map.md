@@ -49,7 +49,7 @@ and [kira.md](guides/kira.md).
 | `static/app.js` | core frontend logic (vanilla JS, no framework) |
 | `static/studio.js` | Studio view: collapsible Image/Video rail, board, brief, inspector |
 | `static/studio-region.js` | Studio rectangular area selector (`#studio-region-modal`) |
-| `static/tab-icon.js` | Browser-tab icon glow while the queue is busy |
+| `static/tab-icon.js` | Browser-tab icon mirroring the emblem's run progress, sweep and failure colour while the queue is busy |
 | `static/app.css` | styles |
 | `templates/index.html` | the single page |
 | `workflows/<id>/` | `manifest.json` metadata/field mapping + `workflow.json` graph |
@@ -264,7 +264,17 @@ and [kira.md](guides/kira.md).
   live service health; `#btn-chat-send`,
   `#btn-chat-stop`, `#btn-chat-clear`, `#btn-chat-screen`, `#btn-chat-attach`,
   `#chat-file`, `#chat-attach-name`; fenced replies render `.chat-code` with a
-  `.chat-copy` button that copies the exact text.
+  `.chat-copy` button that copies the exact text. Assistant replies sit in a
+  `.chat-msg-row` with Kira's mark cloned from `#kira-mark-template`.
+- Kira caution: `chatCaution()` (context at 85 % or more, or the stored model
+  unavailable) makes `updateChatIndicator()` add `chat-caution` to `#btn-chat`,
+  fill `#chat-caution-tip` (hover/focus tooltip) and show `#chat-caution` with
+  `#btn-chat-caution-compact` at the top of the drawer.
+- Header emblem: `templates/_brand_mark.html`; `kickBrandProgress()` in
+  `static/app.js` sets `mk-busy` / `mk-wait` / `mk-final` / `mk-fail` and
+  `--mk-p` on `#brand-home .mk` and calls `KiyoraTabIcon.setProgress()`;
+  `playBrandIntro()` runs the once-per-session intro. Spec: "Motion and
+  effects" in `docs/brand/README.md` (checkout only).
 
 Panels are toggled by adding/removing `hidden`; Create and Studio are full-page
 views (`#view-create`, `#view-studio`), and `#settings-modal`,

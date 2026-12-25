@@ -73,8 +73,8 @@ menu). The full baseline is
 [Current implementation](#current-implementation-tide--mist).
 
 **Mark, wordmark and Kira.** The mark is a segmented circular ring around a
-layered diamond woven from gradient ribbons; Kira's mark is the standalone
-four-point spark. See [Brand system rules](#brand-system-rules). The emblem uses
+layered diamond woven from gradient ribbons; Kira's mark is a standalone faceted
+four-point spark on the same colour ladder. See [Brand system rules](#brand-system-rules). The emblem uses
 the brand cyan on Tide and purple on Mist, with the neutral arc taking the text
 colour. Wordmark: uppercase **KIYORA**, 700, +0.32 em tracking; minimum sizes:
 16 px mark, 12 px wordmark text. **The emblem is adopted as the Kiyora logo**
@@ -118,23 +118,44 @@ something verified in the specimens, it says so.
   change with a paid profile: gold is a chip on the profile and on Generate only;
   there is no gold product mark. The favicon and app icons set the cyan mark on
   `#0a0e14`.
-- **Don't:** recolour the mark outside the Tide cyan / Mist purple variants, crop
-  or box the ring, rotate it, add points or sparkles, place Kira's spark inside
-  the ring, use the retired Viewfinder Spark or K marks, or write the name in all
-  caps in running text.
+- **Motion.** The emblem is static at rest and moves only on events: a one-time
+  assembly on the first load of a session, the arcs opening slightly on hover or
+  focus of the home link, run progress on the white arc with a sweep round the
+  ring while the queue is busy, a glint across the diamond when a job finishes,
+  and a red arc for 1.5 s when a job fails. The full specification is in
+  [docs/brand/README.md](docs/brand/README.md#motion-and-effects).
+- **Don't:** recolour the mark outside the Tide cyan / Mist purple variants (the
+  only exception is the red failure arc), crop or box the ring, rotate it at rest
+  or as decoration, add ambient motion, add points or sparkles, place Kira's spark
+  inside the ring, use the retired Viewfinder Spark or K marks, or write the name
+  in all caps in running text.
 - **Prose:** always **Kiyora** and **Kira**, title case. Uppercase KIYORA appears
   only in the lockup.
 
 ### Kira
 
-- Mark: the **spark on its own**, in the Kiyora star's colour: cyan `#67e8f9` on
-  Tide and purple `#5b5bd6` on Mist (`--star-kira`; `--kira` stays violet for
-  text and edges). Never gold, never inside the product mark, never a face or
-  mascot. 12 px minimum; 16–20 px in the UI.
-- States: idle is static; thinking and streaming pulse the opacity (2.4 s); the
-  button shows a dashed outline and a muted spark when the assistant is
-  unavailable (never amber, which would read as Paid); error is danger-tinted.
-  Reduced motion stops the pulse and the state is carried by the text label.
+- Mark: a **faceted four-point spark**: eight straight-edged facets around a small
+  diamond core, with gaps between the points like the gaps in the emblem's ring.
+  The facets use the emblem's `--mk-*` ladder lit from the top left (cyan on Tide,
+  purple on Mist) and the core takes the neutral arc colour (`--mk-neutral`).
+  `--kira` stays violet for text and message edges. Never gold, never inside the
+  product mark, never a face or mascot. 12 px minimum, where the flat
+  `kira-spark-currentcolor.svg` silhouette is used; 20 px in the header button and
+  beside replies, 22 px in the drawer header.
+- States: idle is static; opening the drawer gives one quarter turn (500 ms);
+  thinking runs a dimming wave clockwise round the facets (1.6 s); replying beats
+  the spark while the core flares (1.1 s); an unread reply turns it once and
+  glints the core; error switches to the danger ladder with one short shake;
+  unavailable shows a muted ladder, a hollow core and a dashed outline.
+- Caution: an **amber Kira** on the button marks a problem the user can fix now
+  (context at 85 % or more, or the chosen model being unavailable). The button
+  shows only the amber mark; the reason appears in a tooltip on hover or focus,
+  in the button's accessible name and as a notice at the top of the open drawer.
+  Standing mode warnings (Admin read-only, sandbox off) stay in the drawer.
+  Priority: busy › unavailable › error › caution › done. Kira is never gold, so an
+  amber Kira cannot read as Paid.
+- Reduced motion stops every Kira animation; the label, tooltip and accessible
+  name still carry the state.
 - Name in copy: "Kira" with no honorific or role suffix; the mode badge
   (guide / admin / workspace) carries capability.
 
@@ -172,7 +193,8 @@ something verified in the specimens, it says so.
 
 - Transitions 120 ms (press), 150 ms (hover), 180 ms (toast), 400 ms (meter width).
 - The only loops report work: 1.1 s dot pulse / spinner, 1.2 s progress sweep,
-  1.6 s "Generating" blink. No decorative or ambient animation.
+  1.6 s "Generating" blink, the emblem's 2.4 s ring sweep while the queue is busy
+  and Kira's thinking and replying loops. No decorative or ambient animation.
 - `prefers-reduced-motion` removes every animation and transition; state is still
   carried by icon and text.
 
@@ -182,7 +204,9 @@ something verified in the specimens, it says so.
   re-verify when tokens change (the specimen table is the baseline).
 - Focus ring: 2 px `--signal` outline, 2 px offset, on every interactive element.
 - Status is never colour alone: icon + word. Gold and amber are close in hue, so
-  Paid always has the coin and warnings always have the triangle.
+  Paid always has the coin and warnings always have the triangle. One exception:
+  Kira's closed button shows caution as an amber mark only, with the triangle and
+  reason in its tooltip, accessible name and the open drawer.
 - Landmarks, one `h1` per page, labelled icon buttons, alt text on media.
 - **Touch (judgement):** visual controls stay 28 px, but on `pointer: coarse` the
   hit area grows to at least 40 × 40 px by padding; inspector and tab bars use 44 px
@@ -223,10 +247,10 @@ something verified in the specimens, it says so.
 | Asset | Path and format |
 |---|---|
 | Mark | `static/brand/kiyora-mark.svg` (Tide cyan), `kiyora-mark-on-light.svg` (Mist purple); the header includes `templates/_brand_mark.html` and switches the gradient stops through the `--mk-*` tokens in `static/app.css` |
-| Kira mark | `static/brand/kira-mark.svg` (`#67e8f9`), `kira-mark-on-light.svg` (`#5b5bd6`); in the UI an inline spark filled with `--star-kira` (unchanged) |
+| Kira mark | `static/brand/kira-mark.svg` (Tide ladder), `kira-mark-on-light.svg` (Mist ladder); in the UI `templates/_kira_mark.html`, whose facets take the `--mk-*` tokens, also cloned for reply avatars and the command palette |
 | Wordmark | Live text, condensed grotesk 700, +0.32 em, uppercase. No SVG file and no web font |
 | Favicon / app icon | `static/favicon.svg` (cyan mark on a `#0a0e14` rounded tile), `favicon-32.png`, `icon-512.png`, and `apple-touch-icon-180.png` (from `static/brand/app-icon-fullbleed.svg`, full-bleed square, mark at 77 %) |
-| Tab icon (busy) | `static/tab-icon.js` swaps the favicon for eight pre-rendered cyan-mark frames with a pulsing mint → cyan halo while the queue is active (favicons cannot run CSS or SMIL animation); it restores the stock icons when idle and holds one mid-glow frame under `prefers-reduced-motion` |
+| Tab icon (busy) | `static/tab-icon.js` mirrors the header emblem while the queue is active: the white arc shows run progress, a sweep circles the ring (cyan over the progress arc) and a failed job turns the arc red. Favicons cannot run CSS or SMIL animation, so frames are drawn on a 220 ms timer and cached by phase, 2 % progress step and sweep angle; the stock icons return when idle, and `prefers-reduced-motion` drops the sweep but keeps progress |
 | Source files | [docs/brand/](docs/brand/README.md) holds the master SVGs, the usage spec and `logo-preview.png` |
 | Social preview | `docs/brand/social-preview-1280x640.png` (**not yet made**) |
 | Screenshots | `docs/screenshots/<view>-<theme>.png`, e.g. `create-tide.png`, `studio-mist.png`; 1440 × 900, 1×, PNG |
@@ -366,8 +390,9 @@ A non-modal panel fixed to the right, under the header, 400 px wide (never wider
 than the window less 16 px). Top to bottom: name, mode badge and close; model,
 Admin and Workspace; warnings and context use; the conversation; suggested
 prompts; attachment; message box with Share view, Attach, Clear, Stop and Send.
-Kira's spark is violet and replies carry a left edge in the assistant colour. The
-page behind it stays usable.
+Kira's faceted spark sits beside each reply, vertically centred on the bubble,
+and replies carry a left edge in the assistant colour. A caution notice appears
+above the conversation when one applies. The page behind it stays usable.
 
 ### Settings and dialogs
 

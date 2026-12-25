@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Kira">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="24" height="24" role="img" aria-label="Kira">
   <title>Kira</title>
-  <path d="M12 1.5c.9 6.4 4.1 9.6 10.5 10.5-6.4.9-9.6 4.1-10.5 10.5C11.1 16.1 7.9 12.9 1.5 12 7.9 11.1 11.1 7.9 12 1.5z" fill="#67e8f9"/>
+  <polygon points="50,4 59,37 50,46" fill="#4fd2e9"/>
+  <polygon points="96,50 54,50 63,41" fill="#5cdff2"/>
+  <polygon points="96,50 63,59 54,50" fill="#1f89a2"/>
+  <polygon points="50,96 50,54 59,63" fill="#2494aa"/>
+  <polygon points="50,96 41,63 50,54" fill="#1f89a2"/>
+  <polygon points="4,50 46,50 37,59" fill="#39bbd4"/>
+  <polygon points="4,50 37,41 46,50" fill="#5cdff2"/>
+  <polygon points="50,4 50,46 41,37" fill="#67e8f9"/>
+  <polygon points="50,47 53,50 50,53 47,50" fill="#e7eef7"/>
 </svg>

@@ -1054,10 +1054,11 @@ def test_assistant_button_shows_status_effects(temp_db_for_api):
 
     css = (config.BASE_DIR / "static/app.css").read_text()
     js = (config.BASE_DIR / "static/app.js").read_text()
-    for name in ("chat-working", "chat-done", "chat-error"):
+    for name in ("chat-working", "chat-done", "chat-error", "chat-caution"):
         assert name in css
         assert name in js
-    assert "@keyframes chat-breathe" in css
+    for keyframes in ("kira-wave", "kira-beat", "kira-turn", "kira-shake", "kira-swell"):
+        assert f"@keyframes {keyframes}" in css
 
 
 def test_gpu_resource_meter_warns_when_fully_utilized(temp_db_for_api):

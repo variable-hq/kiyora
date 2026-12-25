@@ -19,7 +19,11 @@ class Element {
     this.open = false;
     this.dataset = {};
     this.listeners = {};
-    this.style = {};
+    this.style = {
+      setProperty(name, value) {
+        this[name] = value;
+      },
+    };
     this.children = [];
     this.parent = null;
     this._classes = new Set();

@@ -14,19 +14,11 @@
   let selected = 0;
   let returnFocus = null;
 
+  // Kira's faceted spark, cloned from the shared template in index.html.
   const kiraIcon = () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("class", "kira-mark");
-    svg.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("class", "kira-spark");
-    path.setAttribute(
-      "d",
-      "M12 1.5c.9 6.4 4.1 9.6 10.5 10.5-6.4.9-9.6 4.1-10.5 10.5C11.1 16.1 7.9 12.9 1.5 12 7.9 11.1 11.1 7.9 12 1.5z",
-    );
-    svg.appendChild(path);
-    return svg;
+    const template = document.getElementById("kira-mark-template");
+    const svg = template?.content.querySelector(".kira-mark");
+    return svg ? svg.cloneNode(true) : document.createElement("span");
   };
 
   const goCreate = () => { closeStudio(); window.scrollTo({ top: 0, behavior: "smooth" }); };

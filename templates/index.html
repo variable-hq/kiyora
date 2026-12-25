@@ -54,10 +54,12 @@
       <button class="icon-btn top-icon" id="btn-chat" type="button"
               title="Open Kira, the Kiyora assistant" aria-label="Open Kira, the Kiyora assistant"
               aria-controls="chat-drawer" aria-expanded="false">
-        <svg class="kira-mark" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="kira-spark" d="M12 1.5c.9 6.4 4.1 9.6 10.5 10.5-6.4.9-9.6 4.1-10.5 10.5C11.1 16.1 7.9 12.9 1.5 12 7.9 11.1 11.1 7.9 12 1.5z"/>
-        </svg>
+        {% include "_kira_mark.html" %}
         <span class="chat-state-label" id="chat-state-label" aria-live="polite"></span>
+        <span class="chat-caution-tip hidden" id="chat-caution-tip" role="tooltip">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#status-warn"></use></svg>
+          <span id="chat-caution-tip-text"></span>
+        </span>
       </button>
       <button class="icon-btn top-icon theme-toggle" id="btn-theme" type="button"
               title="Switch to light theme" aria-label="Switch to light theme">
@@ -1525,9 +1527,7 @@
       <span>History</span>
     </button>
     <button type="button" data-phone-tab="kira">
-      <svg class="kira-mark" viewBox="0 0 24 24" aria-hidden="true">
-        <path class="kira-spark" d="M12 1.5c.9 6.4 4.1 9.6 10.5 10.5-6.4.9-9.6 4.1-10.5 10.5C11.1 16.1 7.9 12.9 1.5 12 7.9 11.1 11.1 7.9 12 1.5z"/>
-      </svg>
+      {% include "_kira_mark.html" %}
       <span>Kira</span>
     </button>
   </nav>
@@ -1571,9 +1571,7 @@
     <div class="chat-head">
       <div class="chat-head-main">
         <h2 class="chat-name-row">
-          <svg class="kira-mark" viewBox="0 0 24 24" aria-hidden="true">
-            <path class="kira-spark" d="M12 1.5c.9 6.4 4.1 9.6 10.5 10.5-6.4.9-9.6 4.1-10.5 10.5C11.1 16.1 7.9 12.9 1.5 12 7.9 11.1 11.1 7.9 12 1.5z"/>
-          </svg>
+          {% include "_kira_mark.html" %}
           <span id="chat-name">Kira</span>
           <span class="badge" id="chat-mode-badge">guide</span>
         </h2>
@@ -1607,6 +1605,11 @@
                   title="Summarise older context now">Compact</button>
         </div>
       </div>
+    </div>
+    <div class="chat-caution-notice hidden" id="chat-caution" role="status">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#status-warn"></use></svg>
+      <span id="chat-caution-text"></span>
+      <button class="ghost small hidden" id="btn-chat-caution-compact" type="button">Compact</button>
     </div>
     <div class="chat-log" id="chat-log">
       <div class="chat-empty" id="chat-empty">
@@ -1719,6 +1722,7 @@
   <script src="/static/compare.js?v={{ asset_version }}"></script>
   <script src="/static/palette.js?v={{ asset_version }}"></script>
   <script src="/static/panes.js?v={{ asset_version }}"></script>
+  <template id="kira-mark-template">{% include "_kira_mark.html" %}</template>
   <script src="/static/tab-icon.js?v={{ asset_version }}"></script>
 </body>
 </html>

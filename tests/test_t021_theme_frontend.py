@@ -90,7 +90,7 @@ def test_brand_mark_uses_theme_tokens_and_new_assets_are_wired():
     assert "--mk-neutral: #0c1622;" in css
     assert ".mk-neutral { fill: var(--mk-neutral); }" in css
     assert ".mk-stop-bright { stop-color: var(--mk-bright); }" in css
-    assert 'class="mk-neutral"' in partial
+    assert 'class="mk-neutral mk-track"' in partial
     assert "mk-stop-floor-c" in partial
     assert "Viewfinder" not in partial
     assert 'M8 22V8h14' not in partial
@@ -116,6 +116,70 @@ def test_brand_mark_uses_theme_tokens_and_new_assets_are_wired():
     ):
         path = ROOT / asset
         assert path.is_file() and path.stat().st_size > 0, asset
+
+
+def test_brand_mark_motion_is_event_driven_and_reduced_motion_safe():
+    css = (ROOT / "static/app.css").read_text()
+    js = (ROOT / "static/app.js").read_text()
+    partial = (ROOT / "templates/_brand_mark.html").read_text()
+    tab_icon = (ROOT / "static/tab-icon.js").read_text()
+
+    assert "translate(-40.8" not in partial
+    for hook in ('class="mk-progress"', 'pathLength="100"', "kiyora-mk-neutral-clip",
+                 'class="mk-sweep-anim"', 'class="mk-sweep-tint"', 'class="mk-glint-anim"'):
+        assert hook in partial
+    assert partial.count('begin="indefinite"') == 2
+    for rule in (".mk.mk-busy .mk-progress", ".mk.mk-wait .mk-progress", ".mk.mk-final .mk-progress",
+                 ".mk.mk-fail .mk-progress", ".mk .mk-sweep-tint { fill: var(--mk-bright)",
+                 ".mk.mk-intro .mk-arc", ".brand:hover .mk .a-top"):
+        assert rule in css
+    assert ".mk *, .mk.mk-intro * { animation: none !important; transition: none !important; }" in css
+    assert "kickBrandProgress(active > 0)" in js
+    assert 'api(scopedPath("/api/jobs?status=running&limit=1", "all"))' in js
+    assert "BRAND_FAIL_MS = 1500" in js
+    assert 'sessionStorage.getItem("kiyora_brand_intro")' in js
+    assert "setProgress(progress)" in tab_icon
+    assert "#6ee7b7" not in tab_icon
+    assert "setBusy" not in js and "setBusy" not in tab_icon
+
+
+def test_kira_mark_is_one_faceted_partial_on_the_mark_ladder():
+    html = (ROOT / "templates/index.html").read_text()
+    partial = (ROOT / "templates/_kira_mark.html").read_text()
+    css = (ROOT / "static/app.css").read_text()
+    palette = (ROOT / "static/palette.js").read_text()
+
+    assert partial.count('class="kira-facet') == 8
+    assert 'class="kira-core"' in partial
+    assert html.count('{% include "_kira_mark.html" %}') == 4
+    assert '<template id="kira-mark-template">' in html
+    assert "kira-spark" not in html and "kira-spark" not in palette
+    assert 'getElementById("kira-mark-template")' in palette
+    assert ".kira-mark .kf-bright { fill: var(--mk-bright); }" in css
+    assert ".kira-mark .kira-core { fill: var(--mk-neutral);" in css
+    assert "#btn-chat.chat-caution .kira-facet.lit, #btn-chat.chat-caution .kira-core { fill: var(--warn); }" in css
+    assert ".chat-msg-row { display: grid; grid-template-columns: 20px minmax(0, 1fr);" in css
+    for asset in ("static/brand/kira-mark.svg", "docs/brand/kira-spark.svg"):
+        svg = (ROOT / asset).read_text()
+        assert svg.count("<polygon") == 9 and "#67e8f9" in svg and "#e7eef7" in svg
+    for asset in ("static/brand/kira-mark-on-light.svg", "docs/brand/kira-spark-on-light.svg"):
+        svg = (ROOT / asset).read_text()
+        assert svg.count("<polygon") == 9 and "#5b5bd6" in svg and "#0c1622" in svg
+
+
+def test_kira_caution_shows_reason_only_on_hover_and_in_the_drawer():
+    html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/app.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    assert 'id="chat-caution-tip"' in html and 'role="tooltip"' in html
+    assert 'id="chat-caution"' in html and 'id="btn-chat-caution-compact"' in html
+    assert "state.chat.contextCaution = pct >= 85 ? pct : null;" in js
+    assert "state.chat.modelFallback = stored && !valid && state.chat.model" in js
+    priority = re.search(r'state\.chat\.errorNotice\s*\?\s*"error"\s*:\s*caution\s*\?\s*"caution"\s*:\s*state\.chat\.unread', js)
+    assert priority, "caution must rank below error and above done"
+    assert 'if (mode === "caution") button.removeAttribute("title");' in js
+    assert "#btn-chat.chat-caution:hover .chat-caution-tip:not(.hidden)" in css
 
 
 def test_theme_preference_and_os_change_fixture():

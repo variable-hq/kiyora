@@ -143,6 +143,8 @@ const state = {
     active: null,
     unread: false,
     errorNotice: false,
+    contextCaution: null,
+    modelFallback: null,
     statusLoaded: false,
   },
 };
@@ -4733,6 +4735,7 @@ function renderJobDetails(job) {
 function renderJob(job) {
   const previousId = state.currentJob && state.currentJob.id;
   state.currentJob = job;
+  if (!isTerminal(job.status)) kickBrandProgress(true);
   if (previousId !== job.id) {
     resultResetView();
     clearResultNav(job.id);
@@ -6162,6 +6165,147 @@ function renderService(name, info) {
   button.title = base + ": " + st + (detail ? " — " + detail : "") + " · click to toggle";
 }
 
+/* ---------- emblem progress ----------
+ * While the queue runs, the header emblem's white arc shows progress across the
+ * whole run (finished jobs + the running job's fraction, over every job seen),
+ * a sweep circles the ring, each finished job glints the diamond and a failed
+ * job turns the arc red for 1.5 s. The tab icon mirrors the same state. */
+const BRAND_PROGRESS_MS = 1500;
+const BRAND_FAIL_MS = 1500;
+const BRAND_GLINT_GAP_MS = 900;
+const brandProgress = {
+  timer: 0,
+  polling: false,
+  run: null,
+  failUntil: 0,
+  failPct: 0,
+  lastGlint: 0,
+};
+
+function brandMark() {
+  return document.querySelector("#brand-home .mk");
+}
+
+function brandReducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function brandGlint() {
+  const now = Date.now();
+  if (now - brandProgress.lastGlint < BRAND_GLINT_GAP_MS || brandReducedMotion()) return;
+  brandProgress.lastGlint = now;
+  brandMark()?.querySelector(".mk-glint-anim")?.beginElement?.();
+}
+
+function renderBrandProgress(phase, pct) {
+  const mark = brandMark();
+  if (mark) {
+    const busy = phase !== "idle";
+    const sweep = mark.querySelector(".mk-sweep-anim");
+    const sweeping = busy && phase !== "fail" && !brandReducedMotion();
+    if (sweep && sweeping !== mark.classList.contains("mk-sweeping")) {
+      if (sweeping) sweep.beginElement?.();
+      else sweep.endElement?.();
+    }
+    mark.classList.toggle("mk-sweeping", sweeping);
+    mark.classList.toggle("mk-busy", busy);
+    mark.classList.toggle("mk-wait", phase === "wait");
+    mark.classList.toggle("mk-final", phase === "final");
+    mark.classList.toggle("mk-fail", phase === "fail");
+    mark.style.setProperty("--mk-p", String(Math.round(pct * 10) / 10));
+  }
+  window.KiyoraTabIcon?.setProgress(phase === "idle" ? null : { phase, pct });
+}
+
+async function settleBrandJob(id) {
+  try {
+    const job = await api("/api/jobs/" + id);
+    if (job.status === "succeeded") brandGlint();
+    else if (job.status === "failed") {
+      brandProgress.failUntil = Date.now() + BRAND_FAIL_MS;
+      brandProgress.failPct = brandProgress.run ? brandProgress.run.lastPct : 0;
+    }
+  } catch (error) {
+    console.warn("brand progress settle failed", error);
+  }
+}
+
+async function pollBrandProgress() {
+  if (brandProgress.polling) return;
+  brandProgress.polling = true;
+  try {
+    const [running, queued] = await Promise.all([
+      api(scopedPath("/api/jobs?status=running&limit=1", "all")),
+      api(scopedPath("/api/jobs?status=queued&limit=1", "all")),
+    ]);
+    const job = (running.jobs || [])[0] || null;
+    const active = Number(running.total || 0) + Number(queued.total || 0);
+    let run = brandProgress.run;
+    if (!run && active) run = brandProgress.run = { done: 0, current: null, lastPct: 0 };
+    if (run && run.current && run.current !== job?.id) {
+      run.done += 1;
+      await settleBrandJob(run.current);
+    }
+    if (run) run.current = job ? job.id : null;
+    const failing = Date.now() < brandProgress.failUntil;
+    if (!active) {
+      brandProgress.run = null;
+      if (failing) {
+        renderBrandProgress("fail", brandProgress.failPct);
+        return;
+      }
+      renderBrandProgress("idle", 0);
+      stopBrandProgress();
+      return;
+    }
+    const max = Number(job?.progress_max || 0);
+    const value = Number(job?.progress_value || 0);
+    const fraction = max > 0 ? Math.min(1, value / max) : 0;
+    const total = run.done + active;
+    const pct = total > 0 ? Math.min(100, ((run.done + fraction) / total) * 100) : 0;
+    run.lastPct = pct;
+    let phase = "run";
+    if (failing) phase = "fail";
+    else if (!job || !max) phase = run.done ? "run" : "wait";
+    else if (value >= max) phase = "final";
+    renderBrandProgress(phase, failing ? brandProgress.failPct : pct);
+  } catch (error) {
+    // The health check restarts polling while the queue is still active.
+    console.warn("brand progress poll failed", error);
+    brandProgress.run = null;
+    renderBrandProgress("idle", 0);
+    stopBrandProgress();
+  } finally {
+    brandProgress.polling = false;
+  }
+}
+
+function stopBrandProgress() {
+  if (brandProgress.timer) clearInterval(brandProgress.timer);
+  brandProgress.timer = 0;
+}
+
+function kickBrandProgress(active) {
+  if (!active || brandProgress.timer) return;
+  pollBrandProgress();
+  brandProgress.timer = setInterval(pollBrandProgress, BRAND_PROGRESS_MS);
+}
+
+function playBrandIntro() {
+  const mark = brandMark();
+  if (!mark || brandReducedMotion()) return;
+  try {
+    if (sessionStorage.getItem("kiyora_brand_intro")) return;
+    sessionStorage.setItem("kiyora_brand_intro", "1");
+  } catch (error) {
+    return;
+  }
+  mark.classList.add("mk-intro");
+  mark.addEventListener("animationend", (event) => {
+    if (event.target.classList.contains("r6")) mark.classList.remove("mk-intro");
+  });
+}
+
 function renderKiyoraStatus() {
   const pill = $("#kiyora-status");
   if (!pill) return;
@@ -6179,7 +6323,7 @@ function renderKiyoraStatus() {
   );
   const dot = $("#kiyora-dot");
   const text = $("#kiyora-label");
-  if (window.KiyoraTabIcon) window.KiyoraTabIcon.setBusy(active > 0);
+  kickBrandProgress(active > 0);
   if (active > 0) {
     pill.classList.add("generating");
     if (dot) setStatusIcon(dot, "generating");
@@ -9238,6 +9382,11 @@ function scrollChat(force = false) {
   if (force || nearBottom) log.scrollTop = log.scrollHeight;
 }
 
+function kiraMark() {
+  const svg = $("#kira-mark-template")?.content.querySelector(".kira-mark");
+  return svg ? svg.cloneNode(true) : document.createElement("span");
+}
+
 function addChatMessage(role, content = "", { error = false } = {}) {
   const empty = $("#chat-empty");
   if (empty) empty.remove();
@@ -9255,7 +9404,14 @@ function addChatMessage(role, content = "", { error = false } = {}) {
   if (role === "user" || error) body.textContent = content;
   else if (content) body.innerHTML = renderMarkdown(content);
   bubble.append(tools, body);
-  wrap.append(roleEl, bubble);
+  if (role === "assistant") {
+    const row = document.createElement("div");
+    row.className = "chat-msg-row";
+    row.append(kiraMark(), bubble);
+    wrap.append(roleEl, row);
+  } else {
+    wrap.append(roleEl, bubble);
+  }
   chatLog().appendChild(wrap);
   scrollChat(true);
   return { wrap, body, tools };
@@ -9429,6 +9585,9 @@ function populateChatModels(info) {
   const stored = localStorage.getItem(CHAT_MODEL_STORAGE);
   const valid = state.chat.models.some((item) => item.id === stored);
   state.chat.model = valid ? stored : defaultModelForMode();
+  state.chat.modelFallback = stored && !valid && state.chat.model
+    ? { from: stored, to: state.chat.model }
+    : null;
   if (state.chat.model) select.value = state.chat.model;
   select.disabled = state.chat.models.length < 2 || state.chat.busy;
   const source = info.models_source === "opencode"
@@ -9561,7 +9720,9 @@ function applyChatContext(context) {
   const button = $("#btn-chat-compact");
   if (!meter) return;
   meter.classList.remove("warn", "bad");
+  state.chat.contextCaution = null;
   if (!context || !context.limit) {
+    updateChatIndicator();
     meter.textContent = "";
     meter.removeAttribute("title");
     if (button) button.classList.add("hidden");
@@ -9570,6 +9731,7 @@ function applyChatContext(context) {
   const pct = Math.min(100, Math.round((100 * (context.tokens || 0)) / context.limit));
   meter.classList.toggle("warn", pct >= 60 && pct < 85);
   meter.classList.toggle("bad", pct >= 85);
+  state.chat.contextCaution = pct >= 85 ? pct : null;
   meter.textContent =
     `context ${formatTokens(context.tokens)} / ${formatTokens(context.limit)} · ${pct}%`;
   meter.title = context.compact_at
@@ -9590,6 +9752,7 @@ function applyChatContext(context) {
       ? "Summarise older context now"
       : "Send a message first";
   }
+  updateChatIndicator();
 }
 
 const CHAT_SUGGESTIONS = [
@@ -9807,6 +9970,45 @@ function chatDrawerOpen() {
   return !$("#chat-drawer").classList.contains("hidden");
 }
 
+/* A fixable problem worth a look: amber Kira on the button, reason on hover and in the drawer. */
+function chatCaution() {
+  if (state.chat.contextCaution) {
+    return {
+      kind: "context",
+      text: `Context ${state.chat.contextCaution}% full. Compact to keep earlier turns.`,
+    };
+  }
+  if (state.chat.modelFallback) {
+    const { from, to } = state.chat.modelFallback;
+    return { kind: "model", text: `${from} isn't available; Kira is using ${to}.` };
+  }
+  return null;
+}
+
+function renderChatCaution(caution) {
+  const tip = $("#chat-caution-tip");
+  const tipText = $("#chat-caution-tip-text");
+  if (tip && tipText) {
+    tip.classList.toggle("hidden", !caution);
+    tipText.textContent = caution ? caution.text : "";
+  }
+  const notice = $("#chat-caution");
+  const noticeText = $("#chat-caution-text");
+  if (notice && noticeText) {
+    notice.classList.toggle("hidden", !caution);
+    noticeText.textContent = caution ? caution.text : "";
+  }
+  const compact = $("#btn-chat-caution-compact");
+  if (compact) {
+    const source = $("#btn-chat-compact");
+    compact.classList.toggle(
+      "hidden",
+      caution?.kind !== "context" || !source || source.classList.contains("hidden"),
+    );
+    compact.disabled = Boolean(source?.disabled);
+  }
+}
+
 function updateChatIndicator() {
   const button = $("#btn-chat");
   if (!button) return;
@@ -9815,15 +10017,25 @@ function updateChatIndicator() {
     state.chat.statusLoaded
     && (!state.chat.enabled || !(state.chat.models || []).length)
   );
+  const caution = chatCaution();
   const mode = state.chat.busy
     ? (replying ? "speaking" : "working")
     : unavailable
       ? "unavailable"
       : state.chat.errorNotice
         ? "error"
-        : state.chat.unread
-          ? "done"
-          : "";
+        : caution
+          ? "caution"
+          : state.chat.unread
+            ? "done"
+            : "";
+  renderChatCaution(caution);
+  const drawer = $("#chat-drawer");
+  if (drawer) {
+    drawer.classList.toggle("kira-working", mode === "working");
+    drawer.classList.toggle("kira-speaking", mode === "speaking");
+  }
+  button.classList.toggle("chat-caution", mode === "caution");
   button.classList.toggle("chat-working", mode === "working");
   button.classList.toggle("chat-speaking", mode === "speaking");
   button.classList.toggle("chat-done", mode === "done");
@@ -9846,10 +10058,14 @@ function updateChatIndicator() {
       ? "Kira is unavailable — no model is reachable"
     : mode === "error"
       ? "Kira hit an error — open to read it"
+    : mode === "caution"
+      ? `Open Kira, the Kiyora assistant. ${caution.text}`
       : mode === "done"
         ? "Kira replied — open to read it"
         : CHAT_BUTTON_TITLE;
-  if (button.title !== accessibleName) button.title = accessibleName;
+  // The caution tooltip replaces the native title so the reason is not shown twice.
+  if (mode === "caution") button.removeAttribute("title");
+  else if (button.title !== accessibleName) button.title = accessibleName;
   if (button.getAttribute("aria-label") !== accessibleName) {
     button.setAttribute("aria-label", accessibleName);
   }
@@ -10683,6 +10899,7 @@ function closeChat({ restoreFocus = true } = {}) {
   $("#chat-scrim").classList.add("hidden");
   $("#btn-chat").classList.remove("active");
   $("#btn-chat").setAttribute("aria-expanded", "false");
+  state.chat.modelFallback = null;
   updateChatIndicator();
   syncPhoneTabs();
   updateUrl({ chat: null, ask: null });
@@ -11048,6 +11265,7 @@ function bind() {
   $("#btn-chat-send").addEventListener("click", sendChat);
   $("#btn-chat-stop").addEventListener("click", stopChat);
   $("#btn-chat-compact").addEventListener("click", compactChat);
+  $("#btn-chat-caution-compact").addEventListener("click", compactChat);
   $("#btn-chat-clear").addEventListener("click", clearChat);
   $("#chat-model").addEventListener("change", async () => {
     state.chat.model = $("#chat-model").value;
@@ -11170,6 +11388,7 @@ async function init() {
   const historySize = $("#history-page-size");
   if (historySize) historySize.value = String(state.historyPageSize);
   bind();
+  playBrandIntro();
   setCreateTab(state.createTab);
   loadChat();
   try {
