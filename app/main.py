@@ -5345,6 +5345,11 @@ async def uploads(limit: int = 30):
     return {"uploads": visible[:min(limit, 100)]}
 
 
+@app.get("/api/uploads/{upload_id}")
+async def upload_detail(upload_id: str):
+    return _require_upload(upload_id)
+
+
 @app.get("/api/queue")
 async def queue_summary():
     """The shared queue across every scope, from one cheap count. Also the capability probe

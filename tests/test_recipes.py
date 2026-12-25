@@ -54,6 +54,21 @@ def test_references_drop_malformed_entries_and_cap_length():
     assert refs[-1] == {"kind": "image", "name": "kept"}
 
 
+def test_references_keep_upload_pointer_and_drop_blank_ids():
+    entry = recipes.upsert({
+        "name": "Pointer refs",
+        "profile": "flux3_edit",
+        "references": [
+            {"kind": "image", "name": "pose.png", "upload_id": "u1"},
+            {"kind": "image", "name": "light.png", "upload_id": "  "},
+        ],
+    })
+    assert entry["references"] == [
+        {"kind": "image", "name": "pose.png", "upload_id": "u1"},
+        {"kind": "image", "name": "light.png"},
+    ]
+
+
 def test_non_list_references_are_ignored():
     entry = recipes.upsert({"name": "Bad refs", "profile": "flux3_edit", "references": 7})
     assert entry["references"] == []
@@ -140,8 +155,8 @@ def test_from_job_captures_ordered_references(temp_db):
         "inputs": [second["id"], first["id"]],
     }, "Two refs")
     assert entry["references"] == [
-        {"kind": "image", "name": "lighting.png"},
-        {"kind": "image", "name": "pose.png"},
+        {"kind": "image", "name": "lighting.png", "upload_id": second["id"]},
+        {"kind": "image", "name": "pose.png", "upload_id": first["id"]},
     ]
 
 

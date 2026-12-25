@@ -79,6 +79,38 @@ def test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels():
     assert '"Prompt"' not in tile
 
 
+def test_recipes_capture_reference_pointers_and_use_available_pane_space():
+    js = (ROOT / "static/app.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    tile_start = js.index("function buildRecipeTile(recipe)")
+    tile_end = js.index("function renderRecipes()", tile_start)
+    tile = js[tile_start:tile_end]
+    assert "refs.length ? `ref: ${refs.length}` : null" in tile
+    assert "Expected references:" not in tile
+
+    payload_start = js.index("function currentRecipePayload(extra = {})")
+    payload_end = js.index("function saveCurrentRecipe()", payload_start)
+    payload = js[payload_start:payload_end]
+    assert 'prompt: $("#prompt").value.trim()' in payload
+    assert "upload_id: upload.id" in payload
+
+    apply_start = js.index("async function applyRecipe(")
+    apply_end = js.index("function currentRecipePayload", apply_start)
+    assert "resolveRecipeUploads(state.expectedRefs)" in js[apply_start:apply_end]
+    assert "/api/uploads/" in js[js.index("async function resolveRecipeUploads") : apply_start]
+
+    assert ".create .pane.r:has(#create-panel-recipes:not([hidden]))" in css
+    assert "align-self: start;" in css[
+        css.index(".create .pane.r:has(#create-panel-recipes:not([hidden]))") :
+    ][:120]
+    menu = css[css.index(".recipe-menu-pop {"):]
+    assert "position: fixed;" in menu[: menu.index("}")]
+    assert "max-height: calc(100vh - 16px);" in menu[: menu.index("}")]
+    assert "placeRecipeMenu(summary, pop)" in js
+    assert 'window.addEventListener("resize", closeRecipeMenus)' in js
+
+
 def test_status_bar_spans_create_below_the_panes():
     html = (ROOT / "templates/index.html").read_text()
     css = (ROOT / "static/app.css").read_text()

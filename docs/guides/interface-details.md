@@ -46,8 +46,9 @@ The full behaviour of the Create view, result viewer, history, compare and metri
   overrides, Custom reveals the editable paths.
 - **Recipes** — a compact tray above Prompt for saved configurations
   (prompt included); apply, save, import or manage from the item's icon menu
-  without leaving Create. The prompt appears as an editable field in the recipe
-  form and view, not in the recipe row label.
+  without leaving Create. Recipe rows show `ref: N` when references are saved;
+  the prompt appears as an editable field in the recipe form and view, not in
+  the recipe row label.
 - **Generate** — queues the job. `Ctrl/Cmd+Enter` works too. A reference staged
   while a text-only profile is selected stays visible in the Reference card with
   its remove button so it can be dropped or used after picking a compatible

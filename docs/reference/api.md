@@ -44,6 +44,7 @@ set, send it as `X-API-Token`.
 | POST | `/api/jobs/{id}/use-as-input` | feed output back in |
 | POST | `/api/uploads` | upload media |
 | GET | `/api/uploads` | recent uploads |
+| GET | `/api/uploads/{upload_id}` | one policy-visible upload record, used to restore recipe pointers |
 | GET | `/media/outputs/{job}/{file}` | output file |
 | GET | `/media/inputs/{upload_id}` | input file |
 | GET | `/media/thumbnails/{job}.jpg` | thumbnail |

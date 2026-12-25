@@ -377,6 +377,8 @@ def test_generated_upload_preserves_and_enforces_source_lineage(
         assert [
             item["id"] for item in client.get("/api/uploads").json()["uploads"]
         ] == [ordinary["id"]]
+        assert client.get(f"/api/uploads/{derived['id']}").status_code == 404
+        assert client.get(f"/api/uploads/{ordinary['id']}").status_code == 200
         denied = client.post(
             "/api/jobs",
             json={

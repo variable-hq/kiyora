@@ -46,6 +46,10 @@ def test_app_boots_and_profiles(temp_db_for_api, monkeypatch):
         upload = response.json()
         assert upload["kind"] == "file"
         assert client.get(f"/media/inputs/{upload['id']}").status_code == 200
+        detail = client.get(f"/api/uploads/{upload['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["id"] == upload["id"]
+        assert client.get("/api/uploads/missing").status_code == 404
 
 
 def test_compare_view_is_wired(temp_db_for_api):
@@ -899,7 +903,7 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         "presets": {"quality": "standard", "aspect": "2:3"},
         "params": {"width": 832, "height": 1216},
         "loras": [{"id": "sdxl-realism", "weight": 0.85}],
-        "references": [{"kind": "image", "name": "pose.png"}],
+        "references": [{"kind": "image", "name": "pose.png", "upload_id": "pose-1"}],
         "lora_mode": "manual",
         "negative": "blurry",
         "prompt_suffix": "soft window light",
@@ -911,6 +915,7 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         assert entry["name"] == payload["name"]
         assert entry["prompt"] == payload["prompt"]
         assert entry["loras"] == payload["loras"]
+        assert entry["references"] == payload["references"]
         listed = client.get("/api/recipes").json()["recipes"]
         assert [item["id"] for item in listed] == [entry["id"]]
         invalid = client.post("/api/recipes", json={"name": "No profile"})

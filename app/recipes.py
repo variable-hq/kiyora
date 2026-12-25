@@ -5,9 +5,10 @@ params, LoRA selection and mode, negative prompt, and an optional prompt
 suffix. Storing the LoRA list is what lets a recipe carry your own trained
 adapters into a repeatable one-click configuration.
 
-References are stored as an ordered set of kinds and original names, not as
-upload ids: uploads are runtime state and may be gone later, so applying the
-recipe asks for the matching files instead of silently reusing stale ones.
+References are stored as an ordered set of kinds, original names and, when
+available, the upload id pointer. The image itself is never copied into the
+recipe; applying the recipe reuses the upload while it still exists and falls
+back to matching attached files by kind and name.
 """
 from __future__ import annotations
 
@@ -77,6 +78,11 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
             {
                 "kind": str(item.get("kind") or "image")[:16],
                 "name": str(item.get("name") or "")[:120],
+                **(
+                    {"upload_id": str(item.get("upload_id") or "").strip()[:64]}
+                    if str(item.get("upload_id") or "").strip()
+                    else {}
+                ),
             }
             for item in references if isinstance(item, dict)
         ][:16],
@@ -139,6 +145,7 @@ def from_job(
         references.append({
             "kind": record.get("kind") or "unknown",
             "name": record.get("original_name") or "",
+            "upload_id": str(upload_id),
         })
     payload: dict[str, Any] = {
         "name": name or (existing or {}).get("name") or f"Recipe {job['id'][:6]}",

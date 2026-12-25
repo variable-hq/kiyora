@@ -830,6 +830,11 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .pane.l { border-right: 1px solid var(--line); }
 /* contain: size keeps a long tab from growing the pane row and pushing the status bar away */
 .pane.r { border-left: 1px solid var(--line); display: flex; flex-direction: column; max-height: calc(100vh - 44px); overflow: hidden; contain: size; }
+/* Recipes fit their content up to the pane limit and shrink again after a delete. */
+.create .pane.r:has(#create-panel-recipes:not([hidden])) {
+  align-self: start;
+  contain: none;
+}
 .pane-h {
   display: flex;
   align-items: center;
@@ -1320,14 +1325,17 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .recipe-menu > summary::-webkit-details-marker { display: none; }
 .recipe-menu[open] > summary { color: var(--text); background: var(--hover); }
 .recipe-menu-pop {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 30;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 70;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 170px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--ctl);
   border-radius: var(--r-sm);

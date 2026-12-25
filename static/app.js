@@ -7492,6 +7492,33 @@ async function loadRecipes() {
   }
 }
 
+function placeRecipeMenu(summary, pop) {
+  const margin = 8;
+  const gap = 4;
+  const trigger = summary.getBoundingClientRect();
+  pop.style.visibility = "hidden";
+  const menu = pop.getBoundingClientRect();
+  const height = Math.min(menu.height, window.innerHeight - margin * 2);
+  const width = menu.width;
+  const left = Math.max(
+    margin,
+    Math.min(trigger.right - width, window.innerWidth - width - margin),
+  );
+  let top = trigger.bottom + gap;
+  if (top + height > window.innerHeight - margin && trigger.top - height - gap >= margin) {
+    top = trigger.top - height - gap;
+  } else if (top + height > window.innerHeight - margin) {
+    top = Math.max(margin, window.innerHeight - margin - height);
+  }
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+  pop.style.visibility = "";
+}
+
+function closeRecipeMenus() {
+  for (const menu of $$(".recipe-menu[open]")) menu.open = false;
+}
+
 function buildRecipeTile(recipe) {
   const isActive = state.activeRecipeId === recipe.id;
   const item = document.createElement("div");
@@ -7523,17 +7550,9 @@ function buildRecipeTile(recipe) {
     profileLabel,
     Object.entries(recipe.presets || {}).map(([k, v]) => `${k}:${v}`).join(" "),
     loras ? "LoRA: " + loras : null,
-    refs.length ? `${refs.length} expected reference${refs.length === 1 ? "" : "s"}` : null,
+    refs.length ? `ref: ${refs.length}` : null,
   ].filter(Boolean).join(" · ");
   left.append(name, meta);
-  if (refs.length) {
-    const refsLine = document.createElement("div");
-    refsLine.className = "tiny muted";
-    refsLine.textContent = "Expected references: " + refs
-      .map((ref, index) => `Ref ${index + 1}${ref.name ? " " + ref.name : ""}`)
-      .join(", ");
-    left.appendChild(refsLine);
-  }
 
   const actions = document.createElement("div");
   actions.className = "recipe-item-actions";
@@ -7589,6 +7608,7 @@ function buildRecipeTile(recipe) {
     for (const other of document.querySelectorAll(".recipe-menu[open]")) {
       if (other !== menu) other.open = false;
     }
+    placeRecipeMenu(summary, pop);
   });
 
   actions.append(applyButton, menu);
@@ -7600,6 +7620,7 @@ function buildRecipeTile(recipe) {
 function renderRecipes() {
   const list = $("#recipe-list");
   if (!list) return;
+  closeRecipeMenus();
   const activeSlot = $("#recipe-active");
   const active = activeRecipe();
   if (activeSlot) {
@@ -7678,9 +7699,24 @@ function uploadsMatchRecipe(refs) {
   return refs.every((ref, index) => {
     const upload = state.uploads[index];
     if (ref.kind && ref.kind !== "unknown" && upload.kind !== ref.kind) return false;
+    if (ref.upload_id && upload.id === ref.upload_id) return true;
     const expected = String(ref.name || "").toLowerCase();
     return !expected || String(upload.original_name || "").toLowerCase() === expected;
   });
+}
+
+async function resolveRecipeUploads(refs) {
+  if (!refs.length || refs.some((ref) => !ref.upload_id)) return null;
+  try {
+    const uploads = await Promise.all(
+      refs.map((ref) => api("/api/uploads/" + encodeURIComponent(ref.upload_id))),
+    );
+    return uploads.every((upload, index) => upload?.id === refs[index].upload_id)
+      ? uploads
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 async function applyRecipe(recipe, { quiet = false } = {}) {
@@ -7753,6 +7789,11 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
   const refs = Array.isArray(recipe.references) ? recipe.references : [];
   const maxRefs = Number(selectedProfile()?.max_inputs || 0);
   state.expectedRefs = maxRefs > 0 ? refs.slice(0, maxRefs) : [];
+  const resolvedUploads = await resolveRecipeUploads(state.expectedRefs);
+  if (resolvedUploads) {
+    state.uploads = resolvedUploads;
+    renderPreview();
+  }
   const mismatch = state.expectedRefs.length > 0
     && state.uploads.length > 0
     && !uploadsMatchRecipe(state.expectedRefs);
@@ -7780,6 +7821,7 @@ function currentRecipePayload(extra = {}) {
       ? state.uploads.map((upload) => ({
           kind: upload.kind,
           name: upload.original_name || "",
+          upload_id: upload.id,
         }))
       : [],
     lora_mode: $("#lora-mode").value,
@@ -8426,6 +8468,9 @@ function parseRecipeImport(text, { quiet = false } = {}) {
     for (const [index, item] of payload.references.entries()) {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         return fail("`references[" + index + "]` must be an object with `kind` and `name`.");
+      }
+      if (item.upload_id !== undefined && typeof item.upload_id !== "string") {
+        return fail("`references[" + index + "].upload_id` must be a string.");
       }
     }
   }
@@ -11322,6 +11367,14 @@ function bind() {
     for (const menu of $$(".recipe-menu[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
     }
+  });
+  window.addEventListener("resize", closeRecipeMenus);
+  document.addEventListener("scroll", (event) => {
+    if (event.target?.closest?.(".recipe-menu-pop")) return;
+    closeRecipeMenus();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeRecipeMenus();
   });
   $("#lora-mode").addEventListener("change", async () => {
     if ($("#lora-mode").value === "suggest") await refreshLoraSuggestions();

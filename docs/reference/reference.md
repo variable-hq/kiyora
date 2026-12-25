@@ -100,4 +100,4 @@ interrupts the owned running prompt), `POST /api/jobs/{id}/retry`
 Ref 1; optional `profile` and `reference_ids`), `POST /api/jobs/{id}/upscale`,
 `DELETE /api/jobs/{id}` (remove/delete). Reference inputs are ordered upload ids
 in `jobs.inputs` (`input_id` mirrors index 0); `flux3_edit` caps at 2.
-Recipes store reference kinds and names, not upload ids.
+Recipes store reference kinds, names and optional `upload_id` pointers, not copied image bytes.
