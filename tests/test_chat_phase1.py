@@ -21,9 +21,11 @@ def _stack_payload() -> dict:
     }
 
 
-def test_models_endpoint_returns_the_local_default(temp_db_for_api):
+def test_models_endpoint_returns_the_local_default(temp_db_for_api, monkeypatch):
     import app.main as main
+    from app import config
 
+    monkeypatch.setattr(config, "LLM_URL", "http://127.0.0.1:9")
     with TestClient(main.app) as client:
         body = client.get("/api/chat/models").json()
 

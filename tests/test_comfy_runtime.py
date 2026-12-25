@@ -1221,6 +1221,10 @@ def manager_for(
 
 
 def _mps_host(monkeypatch, manager: ComfyRuntimeManager):
+    async def unreachable(path):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(manager, "_http_json", unreachable)
     monkeypatch.setattr(
         manager,
         "_host_platform_probe",
