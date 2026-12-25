@@ -145,6 +145,7 @@ const state = {
     errorNotice: false,
     contextCaution: null,
     modelFallback: null,
+    dismissedFallback: null,
     statusLoaded: false,
   },
 };
@@ -6224,6 +6225,8 @@ async function settleBrandJob(id) {
     else if (job.status === "failed") {
       brandProgress.failUntil = Date.now() + BRAND_FAIL_MS;
       brandProgress.failPct = brandProgress.run ? brandProgress.run.lastPct : 0;
+      // The interval poll can land just before failUntil; this one ends the red arc on time.
+      setTimeout(pollBrandProgress, BRAND_FAIL_MS + 50);
     }
   } catch (error) {
     console.warn("brand progress settle failed", error);
@@ -9586,6 +9589,7 @@ function populateChatModels(info) {
   const valid = state.chat.models.some((item) => item.id === stored);
   state.chat.model = valid ? stored : defaultModelForMode();
   state.chat.modelFallback = stored && !valid && state.chat.model
+    && stored !== state.chat.dismissedFallback
     ? { from: stored, to: state.chat.model }
     : null;
   if (state.chat.model) select.value = state.chat.model;
@@ -9828,10 +9832,30 @@ async function refreshChatContext() {
   }
 }
 
+async function selectChatModel() {
+  state.chat.model = $("#chat-model").value;
+  localStorage.setItem(CHAT_MODEL_STORAGE, state.chat.model);
+  state.chat.modelFallback = null;
+  updateChatIndicator();
+  applySelectedModelCapabilities();
+  updateChatCapabilities();
+  updateChatMode();
+  refreshChatContext();
+  try {
+    await api("/api/chat/model", {
+      method: "POST",
+      json: { model: state.chat.model },
+    });
+  } catch (error) {
+    console.warn("chat model default save failed", error);
+  }
+}
+
 async function compactChat() {
   if (!state.chat.sessionId || state.chat.busy) return;
-  const button = $("#btn-chat-compact");
-  if (button) button.disabled = true;
+  const buttons = [$("#btn-chat-compact"), $("#btn-chat-caution-compact")].filter(Boolean);
+  if (buttons.some((button) => button.disabled)) return;
+  for (const button of buttons) button.disabled = true;
   try {
     const data = await api("/api/chat/compact", {
       method: "POST",
@@ -9847,7 +9871,7 @@ async function compactChat() {
   } catch (error) {
     toast("Compact failed: " + error.message, "error");
   } finally {
-    if (button) button.disabled = false;
+    for (const button of buttons) button.disabled = false;
   }
 }
 
@@ -10899,6 +10923,7 @@ function closeChat({ restoreFocus = true } = {}) {
   $("#chat-scrim").classList.add("hidden");
   $("#btn-chat").classList.remove("active");
   $("#btn-chat").setAttribute("aria-expanded", "false");
+  if (state.chat.modelFallback) state.chat.dismissedFallback = state.chat.modelFallback.from;
   state.chat.modelFallback = null;
   updateChatIndicator();
   syncPhoneTabs();
@@ -11267,22 +11292,7 @@ function bind() {
   $("#btn-chat-compact").addEventListener("click", compactChat);
   $("#btn-chat-caution-compact").addEventListener("click", compactChat);
   $("#btn-chat-clear").addEventListener("click", clearChat);
-  $("#chat-model").addEventListener("change", async () => {
-    state.chat.model = $("#chat-model").value;
-    localStorage.setItem(CHAT_MODEL_STORAGE, state.chat.model);
-    applySelectedModelCapabilities();
-    updateChatCapabilities();
-    updateChatMode();
-    refreshChatContext();
-    try {
-      await api("/api/chat/model", {
-        method: "POST",
-        json: { model: state.chat.model },
-      });
-    } catch (error) {
-      console.warn("chat model default save failed", error);
-    }
-  });
+  $("#chat-model").addEventListener("change", selectChatModel);
   $("#btn-chat-screen").addEventListener("click", shareKiyoraView);
   $("#btn-chat-attach-remove").addEventListener("click", clearAttachment);
   $("#chat-attach-img").addEventListener("click", (event) => {

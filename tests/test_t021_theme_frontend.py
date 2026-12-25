@@ -134,6 +134,9 @@ def test_brand_mark_motion_is_event_driven_and_reduced_motion_safe():
                  ".mk.mk-intro .mk-arc", ".brand:hover .mk .a-top"):
         assert rule in css
     assert ".mk *, .mk.mk-intro * { animation: none !important; transition: none !important; }" in css
+    assert ".mk.mk-sweeping .mk-sweep { opacity: 0.75; }" in css
+    assert "mk-busy:not(.mk-fail) .mk-sweep" not in css
+    assert "setTimeout(pollBrandProgress, BRAND_FAIL_MS" in js
     assert "kickBrandProgress(active > 0)" in js
     assert 'api(scopedPath("/api/jobs?status=running&limit=1", "all"))' in js
     assert "BRAND_FAIL_MS = 1500" in js
@@ -156,6 +159,7 @@ def test_kira_mark_is_one_faceted_partial_on_the_mark_ladder():
     assert "kira-spark" not in html and "kira-spark" not in palette
     assert 'getElementById("kira-mark-template")' in palette
     assert ".kira-mark .kf-bright { fill: var(--mk-bright); }" in css
+    assert "--star-kira" not in css
     assert ".kira-mark .kira-core { fill: var(--mk-neutral);" in css
     assert "#btn-chat.chat-caution .kira-facet.lit, #btn-chat.chat-caution .kira-core { fill: var(--warn); }" in css
     assert ".chat-msg-row { display: grid; grid-template-columns: 20px minmax(0, 1fr);" in css

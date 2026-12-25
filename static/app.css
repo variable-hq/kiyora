@@ -67,7 +67,6 @@
   --mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-brand: "Avenir Next Condensed", "DIN Condensed", "Arial Narrow", sans-serif;
   --kira: #8b8cf8;
-  --star-kira: #67e8f9;
   --mk-bright: #67e8f9;
   --mk-soft: #5cdff2;
   --mk-mid: #4fd2e9;
@@ -119,7 +118,6 @@
   --hi: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   --shadow: 0 18px 50px rgba(30, 60, 80, 0.2);
   --kira: #5b5bd6;
-  --star-kira: #5b5bd6;
   --mk-bright: #5b5bd6;
   --mk-soft: #5555d0;
   --mk-mid: #4c4cc4;
@@ -697,8 +695,8 @@ button.chip:hover { filter: brightness(1.15); }
 .mk.mk-fail .mk-track { fill: var(--danger); }
 .mk .mk-sweep { fill: #fff; opacity: 0; transition: opacity 0.5s ease; pointer-events: none; }
 .mk .mk-sweep-tint { fill: var(--mk-bright); opacity: 0.8; }
-.mk.mk-busy:not(.mk-fail) .mk-sweep { opacity: 0.75; }
-:root[data-theme="light"] .mk.mk-busy:not(.mk-fail) .mk-sweep { opacity: 0.55; }
+.mk.mk-sweeping .mk-sweep { opacity: 0.75; }
+:root[data-theme="light"] .mk.mk-sweeping .mk-sweep { opacity: 0.55; }
 :root[data-theme="light"] .mk .mk-sweep-tint { opacity: 1; }
 .mk .mk-glint { fill: #fff; pointer-events: none; }
 @keyframes mk-scan { from { stroke-dashoffset: 18; } to { stroke-dashoffset: -82; } }

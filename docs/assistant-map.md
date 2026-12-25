@@ -269,7 +269,9 @@ and [kira.md](guides/kira.md).
 - Kira caution: `chatCaution()` (context at 85 % or more, or the stored model
   unavailable) makes `updateChatIndicator()` add `chat-caution` to `#btn-chat`,
   fill `#chat-caution-tip` (hover/focus tooltip) and show `#chat-caution` with
-  `#btn-chat-caution-compact` at the top of the drawer.
+  `#btn-chat-caution-compact` at the top of the drawer. `selectChatModel()`
+  clears the model caution; `closeChat()` records it in
+  `state.chat.dismissedFallback` so status refreshes do not raise it again.
 - Header emblem: `templates/_brand_mark.html`; `kickBrandProgress()` in
   `static/app.js` sets `mk-busy` / `mk-wait` / `mk-final` / `mk-fail` and
   `--mk-p` on `#brand-home .mk` and calls `KiyoraTabIcon.setProgress()`;

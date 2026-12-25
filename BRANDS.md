@@ -151,6 +151,8 @@ something verified in the specimens, it says so.
   (context at 85 % or more, or the chosen model being unavailable). The button
   shows only the amber mark; the reason appears in a tooltip on hover or focus,
   in the button's accessible name and as a notice at the top of the open drawer.
+  The model caution clears when the user picks a model, and once the drawer is
+  closed it does not return for that same model in the page session.
   Standing mode warnings (Admin read-only, sandbox off) stay in the drawer.
   Priority: busy › unavailable › error › caution › done. Kira is never gold, so an
   amber Kira cannot read as Paid.

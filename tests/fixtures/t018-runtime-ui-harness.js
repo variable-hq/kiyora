@@ -486,6 +486,11 @@ globalThis.t018UiHarness = {
   loadStudioTransferSource,
   studioEditSources,
   setStudioEditSources,
+  populateChatModels,
+  selectChatModel,
+  closeChat,
+  chatCaution,
+  compactChat,
 };`,
   context,
   { filename: appPath },
@@ -1157,6 +1162,59 @@ async function main() {
     bySelector("#settings-modal").classList.contains("hidden"),
     false,
   );
+
+  const storedModels = {};
+  localStorage.getItem = (key) => storedModels[key] ?? null;
+  localStorage.setItem = (key, value) => { storedModels[key] = String(value); };
+  const chatModels = {
+    models: [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }],
+    defaults: { local: "alpha", paid: "alpha" },
+  };
+  const modelKey = "kiyora_chat_model";
+  storedModels[modelKey] = "gone-model";
+  harness.populateChatModels(chatModels);
+  assert.match(harness.chatCaution()?.text || "", /gone-model/);
+  bySelector("#chat-model").value = "beta";
+  await harness.selectChatModel();
+  assert.equal(harness.chatCaution(), null, "picking a model clears the model caution at once");
+
+  storedModels[modelKey] = "gone-model";
+  harness.populateChatModels(chatModels);
+  assert.match(harness.chatCaution()?.text || "", /gone-model/);
+  bySelector("#chat-drawer").classList.remove("hidden");
+  harness.closeChat({ restoreFocus: false });
+  harness.populateChatModels(chatModels);
+  assert.equal(harness.chatCaution(), null, "a dismissed model caution stays dismissed");
+  storedModels[modelKey] = "other-gone";
+  harness.populateChatModels(chatModels);
+  assert.match(harness.chatCaution()?.text || "", /other-gone/, "a different missing model warns again");
+  harness.state.chat.modelFallback = null;
+
+  harness.state.chat.sessionId = "chat-1";
+  harness.state.chat.busy = false;
+  bySelector("#btn-chat-compact").disabled = false;
+  bySelector("#btn-chat-caution-compact").disabled = false;
+  let compactCalls = 0;
+  let finishCompact;
+  const realFetch = context.fetch;
+  context.fetch = async (url, options) => {
+    if (String(url).includes("/api/chat/compact")) {
+      compactCalls += 1;
+      await new Promise((resolve) => { finishCompact = resolve; });
+      return jsonResponse({ compacted: true, context: null });
+    }
+    return realFetch(url, options);
+  };
+  const firstCompact = harness.compactChat();
+  assert.equal(bySelector("#btn-chat-caution-compact").disabled, true);
+  const secondCompact = harness.compactChat();
+  while (!finishCompact) await new Promise((resolve) => setImmediate(resolve));
+  finishCompact();
+  await Promise.all([firstCompact, secondCompact]);
+  context.fetch = realFetch;
+  assert.equal(compactCalls, 1, "compact runs once while a request is pending");
+  assert.equal(bySelector("#btn-chat-compact").disabled, false);
+  assert.equal(bySelector("#btn-chat-caution-compact").disabled, false);
 
   process.stdout.write("t018 runtime UI harness passed\n");
 }
