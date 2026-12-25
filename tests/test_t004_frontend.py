@@ -107,6 +107,10 @@ def test_recipes_capture_reference_pointers_and_use_available_pane_space():
     ]
     uploads = js[js.index("async function uploadFiles"):js.index("function profileAcceptsReference")]
     assert "invalidateRecipeApply();" in uploads
+    assert "if (uploadToken !== state.recipeApplyToken) return;" in uploads
+    assert "placeReferenceUpload(upload, target);" in uploads
+    preview = js[js.index("function renderPreview()"):js.index("async function uploadFiles")]
+    assert "state.referenceReplaceTarget = upload;" in preview
 
     assert ".create .pane.r:has(#create-panel-recipes:not([hidden]))" in css
     assert "align-self: start;" in css[
@@ -130,6 +134,18 @@ def test_recipe_apply_race_and_partial_references_fixture():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "Recipe apply fixture: PASS" in result.stdout
+
+
+def test_reference_slot_replacement_and_stale_upload_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/reference-slot-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Reference slot replacement fixture: PASS" in result.stdout
 
 
 def test_engine_cards_use_the_radio_without_duplicate_select_buttons():

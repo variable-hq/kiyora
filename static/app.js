@@ -90,6 +90,7 @@ const state = {
   uploads: [],
   expectedRefs: [],
   recipeApplyToken: 0,
+  referenceReplaceTarget: null,
   currentJob: null,
   historyJobs: [],
   historyPage: 0,
@@ -4675,7 +4676,16 @@ function recipePlaceholder(ref) {
   };
 }
 
-function placeReferenceUpload(upload) {
+function placeReferenceUpload(upload, target = null) {
+  if (target) {
+    const chosen = state.uploads.findIndex(
+      (item) => item === target && item?.missing_ref,
+    );
+    if (chosen >= 0) {
+      state.uploads[chosen] = upload;
+      return chosen + 1;
+    }
+  }
   const slot = state.uploads.findIndex((item) => item?.missing_ref);
   if (slot >= 0) {
     state.uploads[slot] = upload;
@@ -4783,6 +4793,7 @@ function renderPreview() {
       replace.setAttribute("aria-label", replace.title);
       replace.addEventListener("click", (event) => {
         event.stopPropagation();
+        state.referenceReplaceTarget = upload;
         $("#file-input").click();
       });
       actions.appendChild(replace);
@@ -4839,6 +4850,7 @@ function renderPreview() {
     add.title = "Add a reference";
     add.addEventListener("click", (event) => {
       event.stopPropagation();
+      state.referenceReplaceTarget = null;
       $("#file-input").click();
     });
     grid.appendChild(add);
@@ -4857,6 +4869,17 @@ async function uploadFiles(fileList) {
   if (kind && files.some((file) => file.type && !file.type.startsWith(kind + "/"))) {
     return toast("This profile needs " + (kind === "video" ? "a video" : "an image") + ".", "error");
   }
+  const requestedTarget = state.referenceReplaceTarget || null;
+  state.referenceReplaceTarget = null;
+  if (
+    requestedTarget
+    && !state.uploads.some(
+      (item) => item === requestedTarget && item?.missing_ref,
+    )
+  ) {
+    return toast("That reference slot changed. Choose Replace again.", "error");
+  }
+  const target = requestedTarget;
   const room = Math.max(0, max - (max === 1 ? 0 : attachedUploads().length));
   if (room <= 0) {
     return toast(
@@ -4865,7 +4888,8 @@ async function uploadFiles(fileList) {
     );
   }
   invalidateRecipeApply();
-  if (max === 1) state.uploads = [];
+  const uploadToken = state.recipeApplyToken;
+  if (max === 1 && !target) state.uploads = [];
   const accepted = files.slice(0, room);
   if (accepted.length < files.length) {
     toast(`Only ${room} more ${room === 1 ? "file fits" : "files fit"} here; extras were skipped.`, "error");
@@ -4876,12 +4900,15 @@ async function uploadFiles(fileList) {
     toast("Uploading " + file.name + "…");
     try {
       const upload = await api("/api/uploads", { method: "POST", body: form });
-      placeReferenceUpload(upload);
+      if (uploadToken !== state.recipeApplyToken) return;
+      placeReferenceUpload(upload, target);
     } catch (error) {
+      if (uploadToken !== state.recipeApplyToken) return;
       toast("Upload failed: " + error.message, "error");
       break;
     }
   }
+  if (uploadToken !== state.recipeApplyToken) return;
   state.uploads = state.uploads.slice(0, max);
   renderPreview();
   const attached = attachedUploads().length;
@@ -11611,9 +11638,16 @@ function bind() {
 
   const dropzone = $("#dropzone");
   const fileInput = $("#file-input");
-  dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("click", () => {
+    state.referenceReplaceTarget = null;
+    fileInput.click();
+  });
   dropzone.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); fileInput.click(); }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      state.referenceReplaceTarget = null;
+      fileInput.click();
+    }
   });
   fileInput.addEventListener("change", () => {
     uploadFiles(fileInput.files);
@@ -11624,6 +11658,7 @@ function bind() {
   for (const eventName of ["dragenter", "dragover"]) {
     dropzone.addEventListener(eventName, (event) => {
       event.preventDefault();
+      state.referenceReplaceTarget = null;
       dropzone.classList.add("dragover");
     });
   }
@@ -11633,7 +11668,10 @@ function bind() {
       dropzone.classList.remove("dragover");
     });
   }
-  dropzone.addEventListener("drop", (event) => uploadFiles(event.dataTransfer.files));
+  dropzone.addEventListener("drop", (event) => {
+    state.referenceReplaceTarget = null;
+    uploadFiles(event.dataTransfer.files);
+  });
 
   $("#btn-settings").addEventListener("click", () => openSettings());
   $("#btn-setup-repair").addEventListener("click", openSetupRepairModal);

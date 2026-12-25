@@ -13,9 +13,12 @@ const moveStart = source.indexOf("function moveUpload(index, delta)");
 const moveEnd = source.indexOf("\nfunction syncReferenceSurface", moveStart);
 const recipeStart = source.indexOf("function deselectRecipe(recipe)");
 const recipeEnd = source.indexOf("\nfunction currentRecipePayload", recipeStart);
+const uploadStart = source.indexOf("async function uploadFiles(fileList)");
+const uploadEnd = source.indexOf("\nfunction profileAcceptsReference", uploadStart);
 assert(helperStart > 0 && helperEnd > helperStart, "recipe helper slice missing");
 assert(moveStart > 0 && moveEnd > moveStart, "moveUpload slice missing");
 assert(recipeStart > 0 && recipeEnd > recipeStart, "recipe apply slice missing");
+assert(uploadStart > 0 && uploadEnd > uploadStart, "uploadFiles slice missing");
 
 const elements = {
   "#profile": {
@@ -64,8 +67,15 @@ const uploads = {
 };
 const pending = {};
 const immediate = {};
+const uploadRequests = [];
+let profileMax = 3;
 
-function api(url) {
+function api(url, options = {}) {
+  if (url === "/api/uploads" && options.method === "POST") {
+    return new Promise((resolve, reject) => {
+      uploadRequests.push({ resolve, reject });
+    });
+  }
   if (!url.startsWith("/api/uploads/")) {
     return Promise.reject(new Error(`unexpected URL ${url}`));
   }
@@ -103,6 +113,7 @@ const load = new Function(
   `${source.slice(helperStart, helperEnd)}
    ${source.slice(moveStart, moveEnd)}
    ${source.slice(recipeStart, recipeEnd)}
+   ${source.slice(uploadStart, uploadEnd)}
    return {
      applyRecipe,
      deselectRecipe,
@@ -111,6 +122,7 @@ const load = new Function(
      missingRecipeRefLabels,
      recipeRefLabels,
      invalidateRecipeApply,
+     uploadFiles,
    };`,
 );
 const {
@@ -119,6 +131,8 @@ const {
   moveUpload,
   missingRecipeRefLabels,
   recipeRefLabels,
+  invalidateRecipeApply,
+  uploadFiles,
 } = load(
   state,
   $,
@@ -126,7 +140,7 @@ const {
   localStorage,
   api,
   (text, kind = "ok") => toasts.push({ text, kind }),
-  () => ({ id: elements["#profile"].value, max_inputs: 3, requires_input: "image" }),
+  () => ({ id: elements["#profile"].value, max_inputs: profileMax, requires_input: "image" }),
   () => "local",
   () => false,
   () => {
@@ -259,6 +273,79 @@ async function main() {
     "name-only reference did not reuse the matching attached upload",
   );
   assert(missingRecipeRefLabels().length === 0, "reused recipe references still reported missing");
+
+  // A delayed upload must not fill a replacement slot on a newer recipe.
+  state.uploads = [];
+  state.expectedRefs = [];
+  profileMax = 3;
+  const delayedUpload = uploadFiles([
+    new File(["late"], "late.png", { type: "image/png" }),
+  ]);
+  assert(uploadRequests.length === 1, "manual upload did not start");
+  await applyRecipe(recipe("later", "Later", [
+    { kind: "image", name: "first.png" },
+    { kind: "image", name: "second.png" },
+  ]));
+  assert(
+    state.uploads.length === 2
+      && state.uploads.every((upload) => upload.missing_ref)
+      && state.uploads[0].original_name === "first.png"
+      && state.uploads[1].original_name === "second.png",
+    "later recipe did not stage its replacement slots",
+  );
+  uploadRequests.shift().resolve(uploads.late);
+  await delayedUpload;
+  assert(
+    state.uploads.length === 2
+      && state.uploads.every((upload) => upload.missing_ref)
+      && state.uploads[0].original_name === "first.png"
+      && state.uploads[1].original_name === "second.png",
+    "delayed upload filled a newer recipe's replacement slot",
+  );
+
+  // A delayed upload must not overwrite references after recipe unselect.
+  state.uploads = [];
+  state.expectedRefs = [];
+  const unselectRecipe = recipe("unselect", "Unselect", [
+    { kind: "image", name: "pose.png", upload_id: "ok" },
+    { kind: "image", name: "lighting.png" },
+  ]);
+  await applyRecipe(unselectRecipe);
+  assert(state.uploads.length === 2 && state.uploads[1].missing_ref === true,
+    "unselect recipe did not stage its mixed references");
+  const delayedAfterUnselect = uploadFiles([
+    new File(["late"], "late-unselect.png", { type: "image/png" }),
+  ]);
+  deselectRecipe(unselectRecipe);
+  uploadRequests.shift().resolve(uploads.late);
+  await delayedAfterUnselect;
+  assert(
+    state.uploads.length === 1
+      && state.uploads[0].id === "ok"
+      && state.expectedRefs.length === 0,
+    "delayed upload changed references after recipe unselect",
+  );
+
+  // A delayed upload under a narrower profile must not trim a newer profile's references.
+  state.uploads = [];
+  state.expectedRefs = [];
+  profileMax = 1;
+  const narrowUpload = uploadFiles([
+    new File(["late"], "late-narrow.png", { type: "image/png" }),
+  ]);
+  profileMax = 3;
+  state.uploads = [uploads.a, uploads.b, uploads.c];
+  state.expectedRefs = [];
+  invalidateRecipeApply();
+  uploadRequests.shift().resolve(uploads.late);
+  await narrowUpload;
+  assert(
+    state.uploads.length === 3
+      && state.uploads[0].id === "a"
+      && state.uploads[1].id === "b"
+      && state.uploads[2].id === "c",
+    "delayed upload trimmed newer profile references with the old limit",
+  );
 
   console.log("Recipe apply fixture: PASS");
 }
