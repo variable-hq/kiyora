@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -163,6 +164,24 @@ def test_tab_icon_frames_follow_emblem_motion_fixture():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "tab icon fixture: PASS" in result.stdout
+
+
+def test_asset_version_tracks_every_icon_file(tmp_path, monkeypatch):
+    from app import main
+
+    app_js = tmp_path / "app.js"
+    app_js.write_text("")
+    os.utime(app_js, ns=(1, 1))
+    monkeypatch.setattr(main.config, "STATIC_DIR", tmp_path)
+    for index, icon in enumerate(
+        ("favicon.svg", "favicon-32.png", "icon-512.png", "apple-touch-icon-180.png"),
+        start=1,
+    ):
+        path = tmp_path / icon
+        path.write_bytes(b"icon")
+        stamp = 2_000_000_000 + index * 1_000_000_000
+        os.utime(path, ns=(stamp, stamp))
+        assert main._asset_version() == str(path.stat().st_mtime_ns), icon
 
 
 def test_kira_mark_is_one_faceted_partial_on_the_mark_ladder():

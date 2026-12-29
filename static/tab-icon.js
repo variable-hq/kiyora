@@ -8,18 +8,26 @@
   "use strict";
 
   const TICK_MS = 200;
+  const SWEEP_MS = 2400;
   const SWEEP_STEPS = 12;
-  const SCAN_STEPS = 16;
-  const PULSE_STEPS = 6;
-  const GLINT_STEPS = 4;
+  const SCAN_MS = 1600;
+  const PULSE_MS = 1200;
+  const GLINT_MS = 800;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let timer = 0;
-  let tick = 0;
   let stock = [];
   let link = null;
   let current = null;
-  let glintAge = -1;
+  let phaseStarted = 0;
+  let sweepStarted = 0;
+  let glintStarted = -1;
   const cache = new Map();
+
+  function now() {
+    return window.performance && typeof window.performance.now === "function"
+      ? window.performance.now()
+      : Date.now();
+  }
 
   const GRADIENTS = [
     ["top", 0, 12, 0, 77, [["0", "#67e8f9"], ["1", "#5cdff2"]]],
@@ -121,40 +129,50 @@
     return "data:image/svg+xml," + encodeURIComponent(svg);
   }
 
-  function cachedFrame(phase, pct, step, glint) {
+  function cachedFrame(phase, pct, at, glint) {
     const still = reduced.matches || phase === "fail";
-    const angle = phase !== null && !still ? (step % SWEEP_STEPS) * (360 / SWEEP_STEPS) : null;
+    const sweepElapsed = Math.max(0, at - sweepStarted);
+    const sweepStep = Math.floor((sweepElapsed / SWEEP_MS) * SWEEP_STEPS) % SWEEP_STEPS;
+    const angle = phase !== null && !still ? sweepStep * (360 / SWEEP_STEPS) : null;
     const bucket = Math.round(pct / 2) * 2;
+    const phaseElapsed = Math.max(0, at - phaseStarted);
     let scan = 0;
     if (phase === "wait") {
       if (still) {
         scan = -32;
       } else {
-        const phaseStep = step % SCAN_STEPS;
-        const wave = phaseStep < 8 ? phaseStep / 8 : (SCAN_STEPS - phaseStep) / 8;
+        const cycle = (phaseElapsed % (SCAN_MS * 2)) / SCAN_MS;
+        const wave = cycle <= 1 ? cycle : 2 - cycle;
         scan = Math.round(18 - wave * 100);
       }
     }
     let pulse = 1;
     if (phase === "final" && !reduced.matches) {
-      const wave = (1 - Math.cos(((step % PULSE_STEPS) / PULSE_STEPS) * Math.PI * 2)) / 2;
+      const wave = (1 - Math.cos(((phaseElapsed % PULSE_MS) / PULSE_MS) * Math.PI * 2)) / 2;
       pulse = Math.round((1 - 0.45 * wave) * 100) / 100;
     }
-    const glintKey = glint === null ? "" : Math.round(glint * 100);
-    const key = phase + "|" + bucket + "|" + angle + "|" + scan + "|" + pulse + "|" + glintKey;
-    if (!cache.has(key)) cache.set(key, frame(phase, bucket, angle, scan, pulse, glint));
+    const glintBucket = glint === null ? null : Math.round(glint * 100) / 100;
+    const key = phase + "|" + bucket + "|" + angle + "|" + scan + "|" + pulse + "|" + glintBucket;
+    if (!cache.has(key)) cache.set(key, frame(phase, bucket, angle, scan, pulse, glintBucket));
     return cache.get(key);
   }
 
   function paint() {
     if (!link) return;
-    const glint = glintAge < 0 ? null : Math.min(1, glintAge / GLINT_STEPS);
-    link.href = cachedFrame(current ? current.phase : null, current ? current.pct : 0, tick++, glint);
-    if (glintAge >= 0) {
-      glintAge += 1;
-      if (glintAge > GLINT_STEPS) glintAge = -1;
+    const at = now();
+    if (glintStarted >= 0 && (reduced.matches || at - glintStarted >= GLINT_MS)) glintStarted = -1;
+    if (!current && glintStarted < 0) {
+      stop();
+      return;
     }
-    if (!current && glintAge < 0) stop();
+    const glint = glintStarted < 0 ? null : Math.min(1, Math.max(0, (at - glintStarted) / GLINT_MS));
+    link.href = cachedFrame(current ? current.phase : null, current ? current.pct : 0, at, glint);
+  }
+
+  function ensureTimer() {
+    if (!timer && !reduced.matches && (current || glintStarted >= 0)) {
+      timer = window.setInterval(paint, TICK_MS);
+    }
   }
 
   function start() {
@@ -170,9 +188,10 @@
   function stop() {
     if (timer) window.clearInterval(timer);
     timer = 0;
-    tick = 0;
     current = null;
-    glintAge = -1;
+    phaseStarted = 0;
+    sweepStarted = 0;
+    glintStarted = -1;
     if (!link) return;
     link.remove();
     link = null;
@@ -180,27 +199,60 @@
     stock = [];
   }
 
+  function onMotionPreferenceChange() {
+    if (!link) return;
+    if (reduced.matches) {
+      if (timer) window.clearInterval(timer);
+      timer = 0;
+      glintStarted = -1;
+      if (current) paint();
+      else stop();
+      return;
+    }
+    ensureTimer();
+    paint();
+  }
+
+  if (reduced.addEventListener) reduced.addEventListener("change", onMotionPreferenceChange);
+  else if (reduced.addListener) reduced.addListener(onMotionPreferenceChange);
+
   window.KiyoraTabIcon = {
     /* null clears busy progress and restores the stock icons once any glint ends;
      * otherwise {phase, pct} as for the header emblem */
     setProgress(progress) {
       if (!progress) {
         current = null;
-        if (glintAge < 0) stop();
+        sweepStarted = 0;
+        if (glintStarted >= 0) {
+          paint();
+          ensureTimer();
+        } else {
+          stop();
+        }
         return;
       }
-      current = { phase: progress.phase, pct: Math.max(0, Math.min(100, Number(progress.pct) || 0)) };
+      const at = now();
+      const phase = progress.phase;
+      const pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
+      const previous = current ? current.phase : null;
+      if (!current) sweepStarted = at;
+      if (phase === "fail") sweepStarted = 0;
+      if (phase !== previous) {
+        phaseStarted = at;
+        if (previous === "fail" && phase !== "fail") sweepStarted = at;
+      }
+      current = { phase, pct };
       start();
       paint();
-      if (!timer && !reduced.matches) timer = window.setInterval(paint, TICK_MS);
+      ensureTimer();
     },
     /* one light band crosses the diamond after a job succeeds */
     glint() {
       if (reduced.matches) return;
-      glintAge = 0;
+      glintStarted = now();
       start();
       paint();
-      if (!timer) timer = window.setInterval(paint, TICK_MS);
+      ensureTimer();
     },
   };
 })();
