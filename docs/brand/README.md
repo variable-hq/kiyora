@@ -116,10 +116,11 @@ transition; progress still updates.
 `static/app.js` drives the header emblem (`kickBrandProgress`, polling
 `/api/jobs` for the running and queued jobs while the queue is active) and hands
 the same phase and percentage to `static/tab-icon.js`. The tab icon draws the
-same arc, sweep and failure colour as SVG frames on a 220 ms timer (favicons
-cannot run CSS or SMIL animation reliably), caches them by phase, 2 % progress
-step and sweep angle, and restores the stock icons when idle. Its halo is cyan
-only.
+same arc, scan, progress, sweep, decode pulse, success glint and failure colour
+as SVG frames on a 200 ms timer (favicons cannot run CSS or SMIL animation
+reliably), caches them by phase, 2 % progress step, motion step and glint
+position, and restores the stock icons at rest. Favicon links carry the asset
+version so a release does not leave the old logo cached in the browser tab.
 
 Kira's mark animates with Kira's state:
 

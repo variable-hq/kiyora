@@ -6874,6 +6874,7 @@ function brandGlint() {
   if (now - brandProgress.lastGlint < BRAND_GLINT_GAP_MS || brandReducedMotion()) return;
   brandProgress.lastGlint = now;
   brandMark()?.querySelector(".mk-glint-anim")?.beginElement?.();
+  window.KiyoraTabIcon?.glint();
 }
 
 function renderBrandProgress(phase, pct) {

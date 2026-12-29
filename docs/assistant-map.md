@@ -55,7 +55,7 @@ and [kira.md](guides/kira.md).
 | `static/app.js` | core frontend logic (vanilla JS, no framework) |
 | `static/studio.js` | Studio view: collapsible Image/Video rail, board, brief, inspector |
 | `static/studio-region.js` | Studio rectangular area selector (`#studio-region-modal`) |
-| `static/tab-icon.js` | Browser-tab icon mirroring the emblem's run progress, sweep and failure colour while the queue is busy |
+| `static/tab-icon.js` | Browser-tab icon mirroring the emblem's run progress, sweep, glint and failure colour while the queue is busy |
 | `static/app.css` | styles |
 | `templates/index.html` | the single page |
 | `workflows/<id>/` | `manifest.json` metadata/field mapping + `workflow.json` graph |
@@ -305,8 +305,9 @@ and [kira.md](guides/kira.md).
 - Header emblem: `templates/_brand_mark.html`; `kickBrandProgress()` in
   `static/app.js` sets `mk-busy` / `mk-wait` / `mk-final` / `mk-fail` and
   `--mk-p` on `#brand-home .mk` and calls `KiyoraTabIcon.setProgress()`;
-  `playBrandIntro()` runs the once-per-session intro. Spec: "Motion and
-  effects" in `docs/brand/README.md` (checkout only).
+  `brandGlint()` also calls `KiyoraTabIcon.glint()`. `playBrandIntro()` runs the
+  once-per-session intro. Spec: "Motion and effects" in `docs/brand/README.md`
+  (checkout only).
 
 Panels are toggled by adding/removing `hidden`; Create and Studio are full-page
 views (`#view-create`, `#view-studio`), and `#settings-modal`,
