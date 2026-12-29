@@ -1580,10 +1580,15 @@ def _mask(value: str) -> str:
 def _asset_version() -> str:
     """A cache-busting stamp that changes when a static asset changes."""
     latest = 0
-    for name in ("app.js", "chat-scope.js", "app.css", "compare.js", "studio.js", "studio-region.js", "palette.js", "panes.js", "tab-icon.js", "outputs.js", "outputs.css", "metrics.css", "favicon.svg", "favicon-32.png", "icon-512.png", "apple-touch-icon-180.png"):
+    for name in ("app.js", "chat-scope.js", "app.css", "compare.js", "studio.js", "studio-region.js", "palette.js", "panes.js", "tab-icon.js", "outputs.js", "outputs.css", "metrics.css"):
         with suppress(OSError):
             latest = max(latest, (config.STATIC_DIR / name).stat().st_mtime_ns)
-    return str(latest)
+    digest = hashlib.sha256()
+    for name in ("favicon.svg", "favicon-32.png", "icon-512.png", "apple-touch-icon-180.png"):
+        digest.update(name.encode())
+        with suppress(OSError):
+            digest.update((config.STATIC_DIR / name).read_bytes())
+    return f"{latest}-{digest.hexdigest()[:12]}"
 
 
 def paths_public() -> dict[str, str]:

@@ -166,22 +166,28 @@ def test_tab_icon_frames_follow_emblem_motion_fixture():
     assert "tab icon fixture: PASS" in result.stdout
 
 
-def test_asset_version_tracks_every_icon_file(tmp_path, monkeypatch):
+def test_asset_version_tracks_icon_content_even_older_than_js(tmp_path, monkeypatch):
     from app import main
 
     app_js = tmp_path / "app.js"
     app_js.write_text("")
-    os.utime(app_js, ns=(1, 1))
-    monkeypatch.setattr(main.config, "STATIC_DIR", tmp_path)
-    for index, icon in enumerate(
-        ("favicon.svg", "favicon-32.png", "icon-512.png", "apple-touch-icon-180.png"),
-        start=1,
-    ):
+    app_stamp = 2_000_000_000
+    os.utime(app_js, ns=(app_stamp, app_stamp))
+    icons = ("favicon.svg", "favicon-32.png", "icon-512.png", "apple-touch-icon-180.png")
+    for icon in icons:
         path = tmp_path / icon
-        path.write_bytes(b"icon")
-        stamp = 2_000_000_000 + index * 1_000_000_000
-        os.utime(path, ns=(stamp, stamp))
-        assert main._asset_version() == str(path.stat().st_mtime_ns), icon
+        path.write_bytes(b"before")
+        os.utime(path, ns=(1, 1))
+    monkeypatch.setattr(main.config, "STATIC_DIR", tmp_path)
+    assert main._asset_version().startswith(f"{app_stamp}-")
+    for index, icon in enumerate(icons):
+        before = main._asset_version()
+        path = tmp_path / icon
+        path.write_bytes(f"after-{index}".encode())
+        os.utime(path, ns=(1, 1))
+        after = main._asset_version()
+        assert after != before, icon
+        assert after.startswith(f"{app_stamp}-"), icon
 
 
 def test_kira_mark_is_one_faceted_partial_on_the_mark_ladder():
