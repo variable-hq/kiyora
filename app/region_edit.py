@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 PAD_RATIO = 0.15
 PAD_MIN_PX = 16
 TARGET_LONG_SIDE = (768, 1536)
 SNAP = 16
+LASSO_FEATHER_MAX = 4
 
 
 class RegionEditError(ValueError):
@@ -79,6 +80,41 @@ def prepare(source_path: str | Path, region: dict[str, Any]) -> Prepared:
     )
 
 
+def _polygon_mask(
+    plan: dict[str, Any],
+    box_size: tuple[int, int],
+    feather: float,
+    reach: int,
+) -> Image.Image:
+    """Mask a free-drawn outline, feathering inward only and clipping to it."""
+    source_w, source_h = plan["source_size"]
+    left, top = plan["box"][:2]
+    box_w, box_h = box_size
+    points = plan["region"]["points"]
+    local = [
+        (float(point[0]) * source_w - left, float(point[1]) * source_h - top)
+        for point in points
+    ]
+    hard = Image.new("L", box_size, 0)
+    ImageDraw.Draw(hard).polygon(local, fill=255)
+    extended = []
+    for point, (px, py) in zip(points, local):
+        x, y = float(point[0]), float(point[1])
+        if x <= 0.001:
+            px = -reach
+        elif x >= 0.999:
+            px = box_w + reach
+        if y <= 0.001:
+            py = -reach
+        elif y >= 0.999:
+            py = box_h + reach
+        extended.append((px, py))
+    edge = Image.new("L", box_size, 0)
+    ImageDraw.Draw(edge).polygon(extended, fill=255)
+    lasso_feather = min(feather, LASSO_FEATHER_MAX)
+    return ImageChops.darker(edge.filter(ImageFilter.GaussianBlur(lasso_feather)), hard)
+
+
 def composite(source_path: str | Path, plan: dict[str, Any], generated: bytes) -> bytes:
     """Paste the edited crop back so only the marked area changes.
 
@@ -104,17 +140,20 @@ def composite(source_path: str | Path, plan: dict[str, Any], generated: bytes) -
     feather = max(1.5, min(24, min(ix1 - ix0, iy1 - iy0) * 0.04, min(gaps, default=24) / 3))
     # A side that touches the image border must not fade out there.
     reach = round(feather * 4)
-    mask = Image.new("L", box_size, 0)
-    ImageDraw.Draw(mask).rectangle(
-        (
-            ix0 - left - (reach if ix0 == left else 0),
-            iy0 - top - (reach if iy0 == top else 0),
-            ix1 - left - 1 + (reach if ix1 == right else 0),
-            iy1 - top - 1 + (reach if iy1 == bottom else 0),
-        ),
-        fill=255,
-    )
-    mask = mask.filter(ImageFilter.GaussianBlur(feather))
+    if (plan.get("region") or {}).get("points"):
+        mask = _polygon_mask(plan, box_size, feather, reach)
+    else:
+        mask = Image.new("L", box_size, 0)
+        ImageDraw.Draw(mask).rectangle(
+            (
+                ix0 - left - (reach if ix0 == left else 0),
+                iy0 - top - (reach if iy0 == top else 0),
+                ix1 - left - 1 + (reach if ix1 == right else 0),
+                iy1 - top - 1 + (reach if iy1 == bottom else 0),
+            ),
+            fill=255,
+        )
+        mask = mask.filter(ImageFilter.GaussianBlur(feather))
 
     base = source.convert(edited.mode)
     region = base.crop((left, top, right, bottom))

@@ -2519,6 +2519,181 @@ def test_region_edit_crops_then_composites_only_inside_the_area(tmp_path):
     assert out.getpixel((395, 295)) == (20, 90, 160)
 
 
+RECT_COMPOSITE_SHA256 = "20af8e0336e62523a0ecd02a33cc38eb3e36621783474b0ac5340e64cff59d8e"
+
+
+def test_region_edit_rect_composite_bytes_are_unchanged(tmp_path):
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    from app import region_edit
+
+    source = tmp_path / "src.png"
+    gradient = Image.linear_gradient("L").transpose(Image.Transpose.ROTATE_90).resize((400, 300))
+    Image.merge("RGB", (gradient, gradient, gradient)).save(source)
+    prepared = region_edit.prepare(source, {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5})
+    generated = io.BytesIO()
+    Image.new("RGB", tuple(prepared.plan["crop_size"]), (250, 10, 10)).save(generated, "PNG")
+    out_bytes = region_edit.composite(source, prepared.plan, generated.getvalue())
+    decoded = Image.open(io.BytesIO(out_bytes)).tobytes()
+    assert hashlib.sha256(decoded).hexdigest() == RECT_COMPOSITE_SHA256
+
+
+def _lasso_plan(source_path, region, points):
+    from app import region_edit
+
+    prepared = region_edit.prepare(source_path, region)
+    plan = {
+        **prepared.plan,
+        "region": {**region, "shape": "lasso", "points": points},
+    }
+    return prepared, plan
+
+
+def _solid_png(size, color):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", tuple(size), color).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _decoded_edit(source_path, plan, generated):
+    import io
+
+    from PIL import Image
+
+    from app import region_edit
+
+    out = region_edit.composite(source_path, plan, generated)
+    return Image.open(io.BytesIO(out)).convert("RGB")
+
+
+def test_region_edit_lasso_composites_only_inside_polygon(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "src.png"
+    Image.new("RGB", (400, 300), (20, 90, 160)).save(source)
+    region = {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5}
+    points = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]
+    prepared, plan = _lasso_plan(source, region, points)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.size == (400, 300)
+    assert out.getpixel((130, 100)) == (250, 10, 10)
+    assert out.getpixel((280, 200)) == (20, 90, 160)
+    assert out.getpixel((5, 5)) == (20, 90, 160)
+
+
+def test_region_edit_lasso_touching_edge_reaches_border(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "src.png"
+    Image.new("RGB", (400, 300), (20, 90, 160)).save(source)
+    region = {"x": 0, "y": 0.2, "w": 0.5, "h": 0.6}
+    points = [[0, 0.2], [0.5, 0.5], [0, 0.8]]
+    prepared, plan = _lasso_plan(source, region, points)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.getpixel((0, 150)) == (250, 10, 10)
+
+
+def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "src.png"
+    Image.new("RGB", (400, 300), (20, 90, 160)).save(source)
+    region = {"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4}
+    points = [[0.1, 0.1], [0.5, 0.5], [0.1, 0.5], [0.5, 0.1]]
+    prepared, plan = _lasso_plan(source, region, points)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.size == (400, 300)
+    assert out.getpixel((120, 60)) == (250, 10, 10)
+    assert out.getpixel((120, 120)) == (250, 10, 10)
+    assert out.getpixel((120, 90)) != (20, 90, 160)
+    assert out.getpixel((60, 90)) == (20, 90, 160)
+    assert out.getpixel((180, 90)) == (20, 90, 160)
+
+
+def test_region_edit_lasso_feather_stays_inside_outline(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "src.png"
+    Image.new("RGB", (200, 200), (20, 90, 160)).save(source)
+    region = {"x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6}
+    pentagon = [
+        [0.3, 0.2], [0.7, 0.2], [0.8, 0.5], [0.5, 0.8], [0.2, 0.5],
+    ]
+    prepared, plan = _lasso_plan(source, region, pentagon)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.getpixel((100, 100)) == (250, 10, 10)
+    for point in ((100, 39), (152, 70), (131, 131), (68, 132), (48, 70)):
+        assert out.getpixel(point) == (20, 90, 160), point
+
+    bar_region = {"x": 0.2, "y": 0.46, "w": 0.6, "h": 0.08}
+    bar = [[0.2, 0.46], [0.8, 0.46], [0.8, 0.54], [0.2, 0.54]]
+    prepared, plan = _lasso_plan(source, bar_region, bar)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.getpixel((100, 100)) == (250, 10, 10)
+    for point in ((100, 91), (100, 109), (39, 100), (161, 100)):
+        assert out.getpixel(point) == (20, 90, 160), point
+
+    border_region = {"x": 0, "y": 0.25, "w": 0.4, "h": 0.5}
+    border_shape = [[0, 0.25], [0.4, 0.25], [0.4, 0.75], [0, 0.75]]
+    prepared, plan = _lasso_plan(source, border_region, border_shape)
+    generated = _solid_png(prepared.plan["crop_size"], (250, 10, 10))
+    out = _decoded_edit(source, plan, generated)
+    assert out.getpixel((0, 100)) == (250, 10, 10)
+
+
+def test_region_edit_lasso_border_vertex_does_not_move_sloping_edges(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "src.png"
+    Image.new("RGB", (160, 200), (20, 90, 160)).save(source)
+    generated = _solid_png((160, 200), (250, 10, 10))
+    plan = {
+        "source_size": [160, 200],
+        "box": [0, 0, 160, 200],
+        "inner": [0, 50, 100, 150],
+        "crop_size": [160, 200],
+        "region": {
+            "shape": "lasso",
+            "points": [[0, 0.5], [0.625, 0.25], [0.625, 0.75]],
+            "x": 0,
+            "y": 0.25,
+            "w": 0.625,
+            "h": 0.5,
+        },
+    }
+    out = _decoded_edit(source, plan, generated)
+    assert out.getpixel((10, 90)) == (20, 90, 160)
+    assert out.getpixel((80, 100)) == (250, 10, 10)
+
+    border_plan = {
+        **plan,
+        "inner": [0, 40, 60, 160],
+        "region": {
+            "shape": "lasso",
+            "points": [[0, 0.2], [0.375, 0.2], [0.375, 0.8], [0, 0.8]],
+            "x": 0,
+            "y": 0.2,
+            "w": 0.375,
+            "h": 0.6,
+        },
+    }
+    out = _decoded_edit(source, border_plan, generated)
+    for y in range(50, 151):
+        assert out.getpixel((0, y)) == (250, 10, 10), y
+
+
 def test_studio_job_with_area_sends_crop_and_full_image_and_needs_an_edit_profile(
     temp_db_for_api, monkeypatch,
 ):
@@ -2603,6 +2778,64 @@ async def test_save_outputs_pastes_area_edit_back_into_the_source(temp_db_for_ap
         assert out.size == (400, 300)
         assert out.getpixel((200, 150)) == (250, 10, 10)
         assert out.getpixel((2, 2)) == (20, 90, 160)
+
+
+@pytest.mark.asyncio
+async def test_save_outputs_area_edit_returns_source_dimensions(temp_db_for_api):
+    import io
+
+    from PIL import Image
+
+    import app.main as main
+    from app import region_edit
+    from app.jobs import JobManager
+
+    record = _real_png_upload("dims-src", size=(64, 48))
+    region = {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5}
+    base_plan = region_edit.prepare(record["path"], region).plan
+    plans = {
+        "rect-dims": {**base_plan},
+        "lasso-dims": {
+            **base_plan,
+            "region": {
+                **region,
+                "shape": "lasso",
+                "points": [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]],
+            },
+        },
+    }
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+
+    for suffix, plan in plans.items():
+        job_id = f"area-{suffix}"
+        db.create_job({
+            "id": job_id, "profile": "flux3_edit", "prompt": "x", "status": "running",
+            "policy_rating": "public", "policy_origin": "core", "backend": "local",
+            "mode": "local", "params": {"region_edit": {**plan, "source_upload_id": record["id"]}},
+        })
+        generated = io.BytesIO()
+        Image.new("RGB", tuple(plan["crop_size"]), (250, 10, 10)).save(generated, "PNG")
+        payload = generated.getvalue()
+
+        class Client:
+            async def view(self, filename, subfolder="", type_="output"):
+                return payload
+
+        class Backend:
+            id = "local"
+            is_local = True
+
+            def client(self):
+                return Client()
+
+        worker._owned_outputs[job_id] = set()
+        entry = {"outputs": {"9": {"images": [
+            {"filename": "gen.jpg", "subfolder": "", "type": "output"}
+        ]}}}
+        outputs = await worker._save_outputs(job_id, entry, Backend())
+        assert outputs[0].endswith(".png")
+        with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+            assert out.size == (64, 48)
 
 
 def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
