@@ -22,6 +22,9 @@ MAX_ITEMS = 200
 LASSO_MIN_POINTS = 3
 LASSO_MAX_POINTS = 256
 LASSO_MIN_AREA = 0.0001
+#: Points round to four decimals, so a straight stroke wanders a fraction of a
+#: step; allow that much deviation around the fitted line before rejecting it.
+LASSO_COLLINEAR_TOLERANCE = 0.0002
 LASSO_MIN_SIDE = 0.01
 
 VIDEO_SUFFIXES = {"mp4", "webm", "mov", "gif"}
@@ -514,6 +517,24 @@ def _polygon_area(points: list[list[float]]) -> float:
     return total
 
 
+def _polygon_is_collinear(points: list[list[float]]) -> bool:
+    """True when every point sits within rounding noise of one straight line."""
+    count = len(points)
+    if count < 3:
+        return True
+    cx = sum(point[0] for point in points) / count
+    cy = sum(point[1] for point in points) / count
+    sxx = sum((point[0] - cx) ** 2 for point in points)
+    syy = sum((point[1] - cy) ** 2 for point in points)
+    sxy = sum((point[0] - cx) * (point[1] - cy) for point in points)
+    angle = 0.5 * math.atan2(2 * sxy, sxx - syy)
+    nx, ny = -math.sin(angle), math.cos(angle)
+    return all(
+        abs((point[0] - cx) * nx + (point[1] - cy) * ny) <= LASSO_COLLINEAR_TOLERANCE
+        for point in points
+    )
+
+
 def normalize_region(raw: Any) -> dict[str, Any]:
     """Validate an area stored as fractions of the source image.
 
@@ -543,7 +564,7 @@ def normalize_region(raw: Any) -> dict[str, Any]:
     if shape != "lasso":
         raise StudioError("region must be a rectangle or a free-drawn shape")
     points = _lasso_points(raw.get("points"))
-    if _polygon_area(points) < LASSO_MIN_AREA:
+    if _polygon_area(points) < LASSO_MIN_AREA or _polygon_is_collinear(points):
         raise StudioError("region must enclose an area")
     xs = [point[0] for point in points]
     ys = [point[1] for point in points]

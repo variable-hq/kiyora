@@ -176,6 +176,8 @@ def test_studio_region_area_threshold_matches_server():
     py = (ROOT / "app/studio.py").read_text()
     assert "const LASSO_MIN_AREA = 0.0001;" in js
     assert "LASSO_MIN_AREA = 0.0001" in py
+    assert "const LASSO_COLLINEAR_TOLERANCE = 0.0002;" in js
+    assert "LASSO_COLLINEAR_TOLERANCE = 0.0002" in py
 
 
 def test_studio_region_preview_uses_shared_mark():

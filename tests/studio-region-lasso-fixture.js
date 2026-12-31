@@ -57,6 +57,24 @@ assert(
   "a three-point straight stroke should be null",
 );
 
+const roundedLine = Array.from({ length: 81 }, (_, i) => ({
+  x: (50 + 4 * i) / 600,
+  y: (50 + 2 * i) / 600,
+}));
+assert(
+  lassoResult(thinLassoPoints(roundedLine), "upload:a") === null,
+  "a rounded straight diagonal stroke should be null",
+);
+
+const figureEight = [
+  { x: 0.1, y: 0.1 },
+  { x: 0.5, y: 0.5 },
+  { x: 0.1, y: 0.5 },
+  { x: 0.5, y: 0.1 },
+];
+const crossed = lassoResult(figureEight, "job:a");
+assert(crossed && crossed.shape === "lasso", "a self-intersecting outline should still pass");
+
 // Bounding box passes MIN but the enclosed area is just under LASSO_MIN_AREA.
 const underArea = [
   { x: 0.1, y: 0.1 },

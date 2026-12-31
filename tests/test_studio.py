@@ -2575,6 +2575,16 @@ def test_normalize_region_rejects_unknown_shape():
         studio.normalize_region({"shape": "circle", "x": 0, "y": 0, "w": 0.5, "h": 0.5})
 
 
+def test_normalize_region_rejects_rounded_straight_stroke():
+    points = [
+        [round((50 + 4 * index) / 600, 4), round((50 + 2 * index) / 600, 4)]
+        for index in range(81)
+    ]
+    assert studio._polygon_area(points) >= studio.LASSO_MIN_AREA
+    with pytest.raises(studio.StudioError, match="enclose an area"):
+        studio.normalize_region({"shape": "lasso", "points": points})
+
+
 def test_item_region_is_validated_stored_and_kept_out_of_generation(temp_db_for_api):
     from app import main
 

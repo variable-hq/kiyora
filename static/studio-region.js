@@ -6,8 +6,10 @@
   "use strict";
 
   const MIN = 0.02;
-  // Mirrors LASSO_MIN_AREA in app/studio.py; the server still validates.
+  // Mirrors LASSO_MIN_AREA and LASSO_COLLINEAR_TOLERANCE in app/studio.py;
+  // the server still validates.
   const LASSO_MIN_AREA = 0.0001;
+  const LASSO_COLLINEAR_TOLERANCE = 0.0002;
   const NUDGE = 0.01;
   const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
   const HINTS = {
@@ -64,6 +66,33 @@
     return total;
   }
 
+  function polygonIsCollinear(points) {
+    if (!points || points.length < 3) return true;
+    const count = points.length;
+    let cx = 0;
+    let cy = 0;
+    for (const [x, y] of points) {
+      cx += x;
+      cy += y;
+    }
+    cx /= count;
+    cy /= count;
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    for (const [x, y] of points) {
+      sxx += (x - cx) ** 2;
+      syy += (y - cy) ** 2;
+      sxy += (x - cx) * (y - cy);
+    }
+    const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const nx = -Math.sin(angle);
+    const ny = Math.cos(angle);
+    return points.every(
+      ([x, y]) => Math.abs((x - cx) * nx + (y - cy) * ny) <= LASSO_COLLINEAR_TOLERANCE,
+    );
+  }
+
   function regionHint(mode) {
     return mode === "lasso" ? HINTS.lasso : HINTS.rect;
   }
@@ -73,7 +102,7 @@
     const bounds = lassoBounds(points);
     if (bounds.w < MIN || bounds.h < MIN) return null;
     const rounded = points.map(({ x, y }) => [round(x), round(y)]);
-    if (polygonArea(rounded) < LASSO_MIN_AREA) return null;
+    if (polygonArea(rounded) < LASSO_MIN_AREA || polygonIsCollinear(rounded)) return null;
     const snap = lassoBounds(rounded.map(([x, y]) => ({ x, y })));
     return {
       shape: "lasso",
