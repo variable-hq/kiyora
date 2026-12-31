@@ -299,6 +299,10 @@ def add_items(project_id: str, specs: list[dict[str, Any]]) -> list[dict[str, An
 
 def anchor_from_job(job: dict[str, Any], upload: dict[str, Any], continuation: str) -> dict[str, Any]:
     params = dict(job.get("params") or {})
+    style_parts = params.get("style")
+    prompt = job.get("prompt", "")
+    if isinstance(style_parts, dict) and "user_prompt" in style_parts:
+        prompt = str(style_parts.get("user_prompt") or "")
     presets = params.pop("presets", {}) or {}
     loras = params.pop("loras", []) or []
     params.pop("lora_mode", None)
@@ -312,7 +316,7 @@ def anchor_from_job(job: dict[str, Any], upload: dict[str, Any], continuation: s
         "upload_id": upload["id"],
         "output": output,
         "media": _locked_media(job, upload),
-        "prompt": job.get("prompt", ""),
+        "prompt": prompt,
         "negative": job.get("negative", ""),
         "seed": seed,
         "profile": job["profile"],
@@ -376,7 +380,7 @@ def recipe_look_params(item: dict[str, Any], recipe: dict[str, Any]) -> dict[str
     params = dict(recipe.get("params") or {})
     for key in (
         "presets", "loras", "lora_mode", "negative", "prompt_suffix",
-        "region", "region_edit",
+        "style", "style_negative", "region", "region_edit",
     ):
         params.pop(key, None)
     params["presets"] = {
@@ -390,7 +394,8 @@ def recipe_look_params(item: dict[str, Any], recipe: dict[str, Any]) -> dict[str
     ]
     params["lora_mode"] = str(recipe.get("lora_mode") or "off")
     params["negative"] = str(recipe.get("negative") or "")
-    params["prompt_suffix"] = str(recipe.get("prompt_suffix") or "")
+    params["style"] = str(recipe.get("style") or "")
+    params["style_negative"] = str(recipe.get("style_negative") or "")
     region = (item.get("params") or {}).get("region")
     if region:
         params["region"] = region
@@ -630,7 +635,15 @@ def resolve_generation(
     if negative is None:
         negative = settings.get("negative") or anchor.get("negative") or ""
     negative = str(negative)
-    item_suffix = item_params.pop("prompt_suffix", None)
+    has_item_style = "style" in item_params or "prompt_suffix" in item_params
+    if "style" in item_params:
+        item_style = item_params.pop("style")
+    else:
+        item_style = item_params.pop("prompt_suffix", None)
+    item_params.pop("prompt_suffix", None)
+    item_style_negative = item_params.pop("style_negative", None)
+    style = str(item_style or "").strip()
+    style_negative = str(item_style_negative or "").strip()
 
     assets = _selected_assets(project["id"], list(item.get("asset_ids") or []))
     for asset in assets:
@@ -661,12 +674,10 @@ def resolve_generation(
     item_prompt = str(item.get("prompt") or "").strip()
     if item_prompt:
         prompt = item_prompt
-        suffix_source = (
-            item_suffix if item_suffix is not None else settings.get("prompt_suffix")
-        )
-        suffix = str(suffix_source or "").strip()
-        if suffix and suffix.lower() not in prompt.lower():
-            prompt = f"{prompt.rstrip().rstrip(',')}, {suffix}"
+        if not has_item_style:
+            suffix = str(settings.get("prompt_suffix") or "").strip()
+            if suffix and suffix.lower() not in prompt.lower():
+                prompt = f"{prompt.rstrip().rstrip(',')}, {suffix}"
     else:
         prompt = anchor.get("prompt") or ""
     for asset in assets:
@@ -726,6 +737,8 @@ def resolve_generation(
         "profile": profile.id,
         "prompt": prompt.strip(),
         "negative": negative,
+        "style": style,
+        "style_negative": style_negative,
         "params": params,
         "presets": presets,
         "loras": loras,

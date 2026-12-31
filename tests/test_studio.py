@@ -3112,7 +3112,7 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
                 "loras": [],
                 "lora_mode": "off",
                 "negative": "blurry",
-                "prompt_suffix": "soft window light",
+                "style": "soft window light",
             },
         )
         assert recipe.status_code == 200, recipe.text
@@ -3163,7 +3163,8 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
         assert updated["recipe_id"] == recipe["id"]
         assert updated["recipe_name"] == "Portrait warm"
         assert updated["params"]["negative"] == "blurry"
-        assert updated["params"]["prompt_suffix"] == "soft window light"
+        assert updated["params"]["style"] == "soft window light"
+        assert "prompt_suffix" not in updated["params"]
         assert updated["params"]["steps"] == 22
         assert updated["params"]["seed"] == 7
         assert updated["params"]["presets"]["quality"] == "standard"
@@ -3223,6 +3224,127 @@ def test_studio_recipe_apply_copies_look_profile_and_generation_stamp(
         assert job["params"]["steps"] == 22
         assert job["params"]["seed"] == 7
         assert job["params"]["presets"]["quality"] == "standard"
+
+
+def test_resolve_generation_returns_item_style_separately(temp_db):
+    project = studio.create_project("Styled", "free")
+    item = studio.add_items(project["id"], [{
+        "kind": "panel",
+        "prompt": "a lantern",
+        "params": {"style": "anime {prompt}", "style_negative": "photo"},
+    }])[0]
+    resolved = studio.resolve_generation(project, item, FakeProfile(max_inputs=0))
+    assert resolved["prompt"] == "a lantern"
+    assert resolved["style"] == "anime {prompt}"
+    assert resolved["style_negative"] == "photo"
+
+
+def test_item_style_suppresses_project_suffix(temp_db):
+    project = studio.create_project("Styled", "free", {"prompt_suffix": "film grain"})
+    item = studio.add_items(project["id"], [{
+        "kind": "panel",
+        "prompt": "a lantern",
+        "params": {"style": "anime {prompt}"},
+    }])[0]
+    resolved = studio.resolve_generation(project, item, FakeProfile(max_inputs=0))
+    assert "film grain" not in resolved["prompt"]
+    assert resolved["style"] == "anime {prompt}"
+
+
+def test_legacy_item_prompt_suffix_still_applies(temp_db):
+    project = studio.create_project("Legacy", "free")
+    item = studio.add_items(project["id"], [{
+        "kind": "panel",
+        "prompt": "a lantern",
+        "params": {"prompt_suffix": "soft light"},
+    }])[0]
+    resolved = studio.resolve_generation(project, item, FakeProfile(max_inputs=0))
+    assert resolved["style"] == "soft light"
+    assert resolved["prompt"] == "a lantern"
+
+
+def test_anchor_from_styled_job_keeps_user_prompt():
+    upload = {"id": "u1", "kind": "image"}
+    job = {
+        "id": "j1",
+        "profile": "sdxl_fast",
+        "prompt": "anime a fox",
+        "negative": "blurry, photo",
+        "outputs": ["j1/image.png"],
+        "params": {
+            "seed": 3,
+            "style": {
+                "text": "anime {prompt}",
+                "negative": "photo",
+                "user_prompt": "a fox",
+                "user_negative": "blurry",
+            },
+        },
+    }
+    anchor = studio.anchor_from_job(job, upload, "edit")
+    assert anchor["prompt"] == "a fox"
+
+
+def test_studio_generate_sends_style_to_job(temp_db_for_api, monkeypatch):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Styled item", "template": "single",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/items", json={
+            "items": [{
+                "kind": "item",
+                "prompt": "a lantern",
+                "params": {
+                    "style": "anime {prompt}",
+                    "style_negative": "photo",
+                },
+            }],
+        }).json()["items"][0]
+        made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+
+    assert job["prompt"] == "anime a lantern"
+    assert job["negative"] == "photo"
+    assert job["params"]["style"]["text"] == "anime {prompt}"
+    assert job["params"]["style"]["user_prompt"] == "a lantern"
+
+
+def test_studio_style_only_item_generates(temp_db_for_api, monkeypatch):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Style only", "template": "single",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        good = client.post(f"{base}/items", json={
+            "items": [{
+                "kind": "item",
+                "prompt": "",
+                "params": {"style": "anime key visual"},
+            }],
+        }).json()["items"][0]
+        ok = client.post(f"{base}/items/{good['id']}/generate", json={})
+        bad = client.post(f"{base}/items", json={
+            "items": [{
+                "kind": "item",
+                "prompt": "",
+                "params": {"style": "{prompt}"},
+            }],
+        }).json()["items"][-1]
+        rejected = client.post(f"{base}/items/{bad['id']}/generate", json={})
+
+    assert ok.status_code == 200, ok.text
+    assert rejected.status_code == 400
+    assert "prompt" in rejected.json()["detail"].lower()
 
 
 def _anchor_output_job(job_id: str, project_id: str, item_id: str) -> None:

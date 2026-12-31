@@ -7273,7 +7273,8 @@ async def _studio_job(
         if len(revision) > 2000:
             raise HTTPException(400, "Revision is too long (max 2000 characters).")
         prompt = f"{prompt}\n\nAdditional direction: {revision}" if prompt else revision
-    if not prompt.strip() and not profile.prompt_optional:
+    composed_prompt = prompt_style.compose_prompt(prompt, resolved["style"])
+    if prompt_style.is_blank(composed_prompt) and not profile.prompt_optional:
         raise HTTPException(400, "Give this item a prompt or lock a direction first")
     if len(prompt) > 8000:
         raise HTTPException(400, "Prompt is too long (max 8000 characters).")
@@ -7293,6 +7294,8 @@ async def _studio_job(
     job = await _make_runtime_job(JobCreate(
         profile=profile.id,
         prompt=prompt,
+        style=resolved["style"],
+        style_negative=resolved["style_negative"],
         negative=resolved["negative"],
         params=params,
         presets=resolved["presets"],

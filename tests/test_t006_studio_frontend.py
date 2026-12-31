@@ -190,7 +190,10 @@ def test_studio_region_preview_uses_shared_mark():
 def test_studio_collect_params_preserves_recipe_look_keys():
     js = (ROOT / "static/studio.js").read_text()
 
-    for key in ("negative", "prompt_suffix", "loras", "lora_mode", "seed", "region"):
+    for key in (
+        "negative", "prompt_suffix", "style", "style_negative", "loras", "lora_mode",
+        "seed", "region",
+    ):
         assert f'"{key}"' in js.split("const preserved = new Set([", 1)[1].split("]);", 1)[0]
     assert "function studioItemProfileChoice(item)" in js
     assert "if (chosenProfile) body.profile = chosenProfile;" in js

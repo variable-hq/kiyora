@@ -1911,7 +1911,8 @@ function collectStudioParams(item, profile) {
   if (profile) {
     const allowed = new Set((profile.fields || []).map((field) => field.key));
     const preserved = new Set([
-      "seed", "region", "negative", "prompt_suffix", "loras", "lora_mode",
+      "seed", "region", "negative", "prompt_suffix", "style", "style_negative",
+      "loras", "lora_mode",
     ]);
     for (const key of Object.keys(base)) {
       if (!preserved.has(key) && !allowed.has(key)) delete base[key];
