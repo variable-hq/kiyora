@@ -25,5 +25,5 @@
   ],
   "lora_mode": "manual",
   "negative": "bad anatomy, extra limbs, extra fingers, fused fingers, deformed hands, distorted face, watermark, text",
-  "prompt_suffix": "photorealistic, natural skin texture, anatomically coherent, soft studio light, sharp focus"
+  "style": "photorealistic, natural skin texture, anatomically coherent, soft studio light, sharp focus"
 }

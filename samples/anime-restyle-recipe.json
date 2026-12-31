@@ -1,0 +1,13 @@
+{
+  "name": "Sample · Anime Restyle",
+  "description": "Restyle an uploaded image as a cel-shaded anime frame. Type what to change on top; the Style carries the look.",
+  "profile": "flux3_edit",
+  "presets": {},
+  "params": {},
+  "loras": [],
+  "lora_mode": "off",
+  "negative": "",
+  "prompt": "",
+  "style": "Restyle this image as a cel-shaded anime frame with clean line art and flat shading. {prompt}",
+  "style_negative": ""
+}

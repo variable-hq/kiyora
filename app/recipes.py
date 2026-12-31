@@ -1,8 +1,8 @@
 """Recipes: saved output configurations (the 'custom presets' feature).
 
 A recipe is the whole decision set: prompt, profile, preset picks, advanced
-params, LoRA selection and mode, negative prompt, and an optional prompt
-suffix. Storing the LoRA list is what lets a recipe carry your own trained
+params, LoRA selection and mode, negative prompt, style template and style
+negative. Storing the LoRA list is what lets a recipe carry your own trained
 adapters into a repeatable one-click configuration.
 
 References are stored as an ordered set of kinds, original names and, when
@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import config, db
+from . import config, db, prompt_style
 from .logging_setup import log
 
 MAX_RECIPES = 200
@@ -37,6 +37,16 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "recipe"
 
 
+def _normalize_style(entry: dict[str, Any]) -> dict[str, Any]:
+    item = dict(entry)
+    if item.get("style") is None and "prompt_suffix" in item:
+        item["style"] = item.get("prompt_suffix") or ""
+    item.pop("prompt_suffix", None)
+    item.setdefault("style", "")
+    item.setdefault("style_negative", "")
+    return item
+
+
 def load() -> list[dict[str, Any]]:
     path = _path()
     if not path.exists():
@@ -46,7 +56,8 @@ def load() -> list[dict[str, Any]]:
     except Exception as exc:
         log.exception("recipes_invalid path=%s error=%s", path, exc)
         return []
-    return data.get("recipes", [])
+    entries = data.get("recipes", [])
+    return [_normalize_style(entry) for entry in entries if isinstance(entry, dict)]
 
 
 def save(recipes: list[dict[str, Any]]) -> None:
@@ -63,13 +74,16 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
     references = payload.get("references") or []
     if not isinstance(references, list):
         references = []
+    style = payload.get("style")
+    if style is None:
+        style = payload.get("prompt_suffix")
     return {
         "name": str(payload.get("name") or "Untitled").strip()[:80],
         "description": str(payload.get("description") or "").strip()[:300],
         "profile": str(payload.get("profile") or "").strip(),
         "presets": {str(k): str(v) for k, v in presets.items()},
         "params": {k: v for k, v in params.items()
-                   if k not in {"loras", "lora_mode", "presets", "trigger_injected"}},
+                   if k not in {"loras", "lora_mode", "presets", "trigger_injected", "style"}},
         "loras": [
             {"id": str(item.get("id")), "weight": float(item.get("weight") or 0.8)}
             for item in loras if isinstance(item, dict) and item.get("id")
@@ -89,7 +103,8 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
         "lora_mode": str(payload.get("lora_mode") or "off"),
         "negative": str(payload.get("negative") or "")[:2000],
         "prompt": str(payload.get("prompt") or "")[:8000],
-        "prompt_suffix": str(payload.get("prompt_suffix") or "")[:500],
+        "style": str(style or "").strip()[:prompt_style.STYLE_MAX],
+        "style_negative": str(payload.get("style_negative") or "").strip()[:prompt_style.STYLE_NEGATIVE_MAX],
     }
 
 
@@ -136,6 +151,9 @@ def from_job(
     if recipe_id:
         existing = next((item for item in load() if item.get("id") == recipe_id), None)
     params = dict(job.get("params") or {})
+    style_parts = params.pop("style", None)
+    if not isinstance(style_parts, dict):
+        style_parts = None
     input_ids = list(job.get("inputs") or [])
     if not input_ids and job.get("input_id"):
         input_ids = [job["input_id"]]
@@ -147,6 +165,16 @@ def from_job(
             "name": record.get("original_name") or "",
             "upload_id": str(upload_id),
         })
+    if style_parts is not None:
+        saved_prompt = prompt if prompt is not None else style_parts.get("user_prompt", "")
+        saved_negative = style_parts.get("user_negative", "")
+        saved_style = style_parts.get("text", "")
+        saved_style_negative = style_parts.get("negative", "")
+    else:
+        saved_prompt = prompt if prompt is not None else job.get("prompt", "")
+        saved_negative = job.get("negative", "")
+        saved_style = (existing or {}).get("style", "")
+        saved_style_negative = (existing or {}).get("style_negative", "")
     payload: dict[str, Any] = {
         "name": name or (existing or {}).get("name") or f"Recipe {job['id'][:6]}",
         "profile": job["profile"],
@@ -154,11 +182,12 @@ def from_job(
         "params": params,
         "loras": params.pop("loras", []) or job.get("loras", []),
         "lora_mode": params.pop("lora_mode", job.get("lora_mode", "off")),
-        "negative": job.get("negative", ""),
+        "negative": saved_negative,
         "references": references,
         "description": (existing or {}).get("description") or f"Saved from job {job['id'][:8]}",
-        "prompt": prompt if prompt is not None else job.get("prompt", ""),
-        "prompt_suffix": (existing or {}).get("prompt_suffix", ""),
+        "prompt": saved_prompt,
+        "style": saved_style,
+        "style_negative": saved_style_negative,
     }
     if recipe_id:
         payload["id"] = recipe_id

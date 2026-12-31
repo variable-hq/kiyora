@@ -104,6 +104,64 @@ def test_prompt_is_capped():
     assert len(entry["prompt"]) == 8000
 
 
+def test_style_fields_are_cleaned_and_capped():
+    entry = recipes.upsert({
+        "name": "Long style",
+        "profile": "sdxl_fast",
+        "style": "x" * 2100,
+        "style_negative": "y" * 1100,
+    })
+    assert len(entry["style"]) == 2000
+    assert len(entry["style_negative"]) == 1000
+    assert "prompt_suffix" not in entry
+
+
+def test_prompt_suffix_alias_maps_to_style():
+    entry = recipes.upsert({"profile": "sdxl_fast", "prompt_suffix": "soft light"})
+    assert entry["style"] == "soft light"
+    assert "prompt_suffix" not in entry
+
+
+def test_style_wins_over_prompt_suffix_alias():
+    entry = recipes.upsert({
+        "profile": "sdxl_fast",
+        "style": "anime",
+        "prompt_suffix": "soft light",
+    })
+    assert entry["style"] == "anime"
+
+
+def test_legacy_prompt_suffix_reads_as_style():
+    config.RECIPES_FILE.write_text(json.dumps({"recipes": [{
+        "id": "a",
+        "profile": "sdxl_fast",
+        "prompt_suffix": "film grain",
+    }]}), encoding="utf-8")
+    entries = recipes.load()
+    assert entries[0]["style"] == "film grain"
+    assert "prompt_suffix" not in entries[0]
+
+
+def test_from_job_captures_style_and_user_prompt():
+    entry = recipes.from_job({
+        "id": "abcdef123456",
+        "profile": "flux3_klein",
+        "prompt": "a fox, anime",
+        "negative": "blurry, photo",
+        "params": {"style": {
+            "text": "anime",
+            "negative": "photo",
+            "user_prompt": "a fox",
+            "user_negative": "blurry",
+        }},
+    }, "Styled")
+    assert entry["prompt"] == "a fox"
+    assert entry["style"] == "anime"
+    assert entry["style_negative"] == "photo"
+    assert entry["negative"] == "blurry"
+    assert "style" not in entry["params"]
+
+
 def test_from_job_captures_lora_selection():
     job = {
         "id": "abcdef123456",
@@ -180,14 +238,16 @@ def test_from_job_updates_existing_recipe_and_keeps_labels():
     assert entry["name"] == "Portrait"
     assert entry["description"] == "Keep this description"
     assert entry["prompt"] == "new prompt from the job"
-    assert entry["prompt_suffix"] == "soft window light"
+    assert entry["style"] == "soft window light"
     assert entry["profile"] == "flux3_edit"
     assert entry["presets"] == {"aspect": "2:3"}
     assert entry["params"]["width"] == 832
     assert len(recipes.load()) == 1
 
 
-@pytest.mark.parametrize("sample", ["logo-recipe.json", "anatomy-recipe.json"])
+@pytest.mark.parametrize("sample", [
+    "logo-recipe.json", "anatomy-recipe.json", "anime-restyle-recipe.json",
+])
 def test_sample_recipes_match_the_post_schema(sample):
     payload = json.loads((config.BASE_DIR / "samples" / sample).read_text(encoding="utf-8"))
     entry = recipes.upsert(payload)
@@ -196,3 +256,4 @@ def test_sample_recipes_match_the_post_schema(sample):
     assert entry["profile"] == payload["profile"]
     assert entry["presets"] == payload.get("presets", {})
     assert entry["loras"] == payload.get("loras", [])
+    assert entry["style"] == payload.get("style", "")

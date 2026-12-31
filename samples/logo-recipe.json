@@ -21,5 +21,5 @@
   ],
   "lora_mode": "manual",
   "negative": "photo, 3d render, bevel, drop shadow, gradient, clutter, watermark, signature, extra text",
-  "prompt_suffix": "minimal flat vector logo, two-color ink, centered, generous negative space, crisp edges, white background, no gradients, no photorealism, no mockup"
+  "style": "minimal flat vector logo, two-color ink, centered, generous negative space, crisp edges, white background, no gradients, no photorealism, no mockup"
 }
