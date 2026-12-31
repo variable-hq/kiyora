@@ -57,7 +57,11 @@ async def test_read_only_mode_hides_every_write_tool(make_server):
     assert "kiyora_status" in names and "kiyora_get_output" in names
     assert "kiyora_models_status" in names
     assert "kiyora_reload_profiles" not in names
-    assert not names & {"kiyora_generate", "kiyora_cancel_job", "kiyora_studio_draft"}
+    assert "kiyora_list_recipes" in names
+    assert not names & {
+        "kiyora_generate", "kiyora_cancel_job", "kiyora_studio_draft",
+        "kiyora_save_recipe", "kiyora_studio_apply_recipe",
+    }
 
 
 async def test_model_status_tool_runs_through_mcp(make_server):

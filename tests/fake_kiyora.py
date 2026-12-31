@@ -105,6 +105,7 @@ class FakeKiyora:
         self.read_delay = 0.0
         self.inventory = INVENTORY
         self.reload_inventory = None
+        self.recipes: list[dict[str, Any]] = []
 
     @property
     def posts(self) -> list[Any]:
@@ -146,6 +147,35 @@ class FakeKiyora:
             return httpx.Response(200, json={"profiles": PROFILES})
         if path == "/api/jobs" and request.method == "POST":
             return httpx.Response(200, json=job())
+        if path == "/api/recipes" and request.method == "GET":
+            return httpx.Response(200, json={"recipes": self.recipes})
+        if path == "/api/recipes" and request.method == "POST":
+            entry = dict(body or {})
+            existing = next(
+                (r for r in self.recipes if r.get("id") == entry.get("id")),
+                None,
+            )
+            if existing is not None:
+                existing.update(entry)
+                entry = existing
+            else:
+                entry.setdefault("id", "recipe-1")
+                self.recipes.append(entry)
+            return httpx.Response(200, json=entry)
+        if (
+            path.startswith("/api/studio/projects/")
+            and path.endswith("/recipe")
+            and request.method == "POST"
+        ):
+            return httpx.Response(200, json={
+                "id": "p1", "name": "Styled project", "kind": "image",
+                "template": "single", "stage": "draft", "settings": {},
+                "anchor": {},
+                "items": [{
+                    "id": "i1", "label": "Scene", "kind": "item",
+                    "prompt": "a lantern", "state": "draft", "takes": [],
+                }],
+            })
         if path in {"/api/jobs/j1", "/api/jobs/j2"}:
             job_id = path.rsplit("/", 1)[1]
             if self.fail_reads:

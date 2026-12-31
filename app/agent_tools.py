@@ -124,6 +124,19 @@ def slim_profile(profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def slim_recipe(recipe: dict[str, Any]) -> dict[str, Any]:
+    """A saved recipe's style fields, with long text bounded for agent prompts."""
+    return {
+        "id": recipe.get("id"),
+        "name": recipe.get("name"),
+        "description": recipe.get("description") or "",
+        "profile": recipe.get("profile"),
+        "style": str(recipe.get("style") or "")[:400],
+        "style_negative": str(recipe.get("style_negative") or "")[:200],
+        "has_starter_prompt": bool(str(recipe.get("prompt") or "").strip()),
+    }
+
+
 def slim_project(project: dict[str, Any], base_url: str = "") -> dict[str, Any]:
     settings = project.get("settings") or {}
     items = []
@@ -1039,3 +1052,85 @@ async def kiyora_studio_accept(
         json={"job_id": job_id},
     )
     return slim_project(project, api.base)
+
+@_tool()
+async def kiyora_list_recipes(api: AgentAPI) -> dict[str, Any]:
+    """List saved recipes with profile, Style template, style negative and starter prompt flag."""
+    data = await api.call("GET", "/api/recipes")
+    recipes = data.get("recipes", []) if isinstance(data, dict) else data or []
+    return {
+        "recipes": [
+            slim_recipe(recipe)
+            for recipe in recipes
+            if isinstance(recipe, dict)
+        ]
+    }
+
+
+@_tool(writes=True)
+async def kiyora_save_recipe(
+    api: AgentAPI,
+    name: str | None = None,
+    profile: str | None = None,
+    style: str | None = None,
+    style_negative: str | None = None,
+    description: str | None = None,
+    recipe_id: str | None = None,
+) -> dict[str, Any]:
+    """Save a recipe with a Style template; use {prompt} where the user's text goes. Pass recipe_id to update one, keeping fields not passed; empty strings clear optional text fields."""
+    if recipe_id:
+        data = await api.call("GET", "/api/recipes")
+        recipes = data.get("recipes", []) if isinstance(data, dict) else data or []
+        existing = next(
+            (
+                recipe for recipe in recipes
+                if isinstance(recipe, dict) and recipe.get("id") == recipe_id
+            ),
+            None,
+        )
+        if existing is None:
+            raise AgentToolError("Recipe not found")
+        payload = {
+            key: value for key, value in existing.items()
+            if key not in {"created_at", "updated_at"}
+        }
+        updates = {
+            "name": name,
+            "profile": profile,
+            "style": style,
+            "style_negative": style_negative,
+            "description": description,
+        }
+        for key, value in updates.items():
+            if value is not None:
+                payload[key] = value
+    else:
+        if not (name and name.strip()) or not (profile and profile.strip()) or not (
+            style and style.strip()
+        ):
+            raise AgentToolError("name, profile and style are required to create a recipe")
+        payload = {
+            "name": name.strip(),
+            "profile": profile.strip(),
+            "style": style,
+        }
+        if style_negative is not None:
+            payload["style_negative"] = style_negative
+        if description is not None:
+            payload["description"] = description
+    entry = await api.call("POST", "/api/recipes", json=payload)
+    return slim_recipe(entry if isinstance(entry, dict) else payload)
+
+
+@_tool(writes=True)
+async def kiyora_studio_apply_recipe(
+    api: AgentAPI, project_id: str, item_id: str, recipe_id: str,
+) -> dict[str, Any]:
+    """Apply a saved recipe's profile, Style and look to one Studio item without queueing a job."""
+    project = await api.call(
+        "POST",
+        f"/api/studio/projects/{project_id}/items/{item_id}/recipe",
+        json={"recipe_id": recipe_id},
+    )
+    return slim_project(project, api.base)
+

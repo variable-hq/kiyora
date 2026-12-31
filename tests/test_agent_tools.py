@@ -36,8 +36,8 @@ async def make_api(fake):
         await http.aclose()
 
 
-async def run(api: AgentAPI, name: str, **arguments: Any) -> Any:
-    return await agent_tools.get_tool(name).invoke(api, arguments)
+async def run(api: AgentAPI, tool_name: str, **arguments: Any) -> Any:
+    return await agent_tools.get_tool(tool_name).invoke(api, arguments)
 
 
 async def test_status_reports_readiness_and_queue(fake, make_api):
@@ -60,8 +60,12 @@ def test_registry_leaves_out_destructive_actions_and_honours_read_only():
     assert "kiyora_models_status" in read_only
     assert "kiyora_model_requirements" in read_only
     assert "kiyora_find_model_file" in read_only
+    assert "kiyora_list_recipes" in read_only
     assert "kiyora_reload_profiles" not in read_only
+    assert not read_only & {"kiyora_save_recipe", "kiyora_studio_apply_recipe"}
     assert "kiyora_reload_profiles" in everything and "kiyora_reload_profiles" in kira
+    assert {"kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= everything
+    assert {"kiyora_list_recipes", "kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= kira
 
 
 async def test_invoke_validates_arguments_and_fills_defaults(make_api):
@@ -205,6 +209,118 @@ async def test_reload_profiles_reports_current_availability_without_a_prior_snap
         {"profile_id": "sdxl_fast", "name": "SDXL (Fast)"},
         {"profile_id": "sdxl_photo", "name": "SDXL (Juggernaut)"},
     ]
+
+
+async def test_list_recipes_tool_returns_slim_style_fields(fake, make_api):
+    fake.recipes = [{
+        "id": "r1",
+        "name": "Anime",
+        "description": "A look",
+        "profile": "flux3_edit",
+        "prompt": "",
+        "style": "x" * 900,
+        "style_negative": "y" * 300,
+        "presets": {"quality": "high"},
+        "params": {"steps": 8},
+        "loras": [],
+    }]
+    result = await run(make_api(), "kiyora_list_recipes")
+    recipe = result["recipes"][0]
+    assert recipe["id"] == "r1"
+    assert recipe["name"] == "Anime"
+    assert recipe["description"] == "A look"
+    assert recipe["profile"] == "flux3_edit"
+    assert len(recipe["style"]) == 400
+    assert len(recipe["style_negative"]) == 200
+    assert recipe["has_starter_prompt"] is False
+    assert "prompt" not in recipe
+
+
+async def test_save_recipe_tool_creates_with_style(fake, make_api):
+    fake.recipes = []
+    result = await run(
+        make_api(), "kiyora_save_recipe",
+        name="Anime", profile="flux3_edit",
+        style="anime {prompt}", style_negative="photo",
+    )
+    body = fake.posts[-1]
+    assert body["style"] == "anime {prompt}"
+    assert body["style_negative"] == "photo"
+    assert body["profile"] == "flux3_edit"
+    assert "prompt_suffix" not in body
+    assert result["style"] == "anime {prompt}"
+
+
+async def test_save_recipe_tool_update_keeps_unpassed_fields(fake, make_api):
+    fake.recipes = [{
+        "id": "r1",
+        "name": "Anime",
+        "description": "A look",
+        "profile": "flux3_edit",
+        "prompt": "a fox",
+        "style": "old style",
+        "style_negative": "photo",
+        "presets": {"quality": "high"},
+        "params": {"steps": 8},
+        "loras": [{"id": "anime-style", "weight": 0.8}],
+        "references": [{"kind": "image", "name": "pose.png"}],
+    }]
+    await run(
+        make_api(), "kiyora_save_recipe",
+        recipe_id="r1", style="new {prompt}",
+    )
+    body = fake.posts[-1]
+    assert body["style"] == "new {prompt}"
+    assert body["loras"] == [{"id": "anime-style", "weight": 0.8}]
+    assert body["presets"] == {"quality": "high"}
+    assert body["params"] == {"steps": 8}
+    assert body["prompt"] == "a fox"
+    assert body["description"] == "A look"
+    assert body["style_negative"] == "photo"
+    assert body["references"] == [{"kind": "image", "name": "pose.png"}]
+
+
+async def test_save_recipe_tool_empty_string_clears(fake, make_api):
+    fake.recipes = [{
+        "id": "r1",
+        "name": "Anime",
+        "description": "A look",
+        "profile": "flux3_edit",
+        "style": "old style",
+        "style_negative": "photo",
+    }]
+    await run(
+        make_api(), "kiyora_save_recipe",
+        recipe_id="r1", style_negative="",
+    )
+    body = fake.posts[-1]
+    assert body["style_negative"] == ""
+    assert body["description"] == "A look"
+
+
+async def test_save_recipe_tool_unknown_id_errors(fake, make_api):
+    fake.recipes = []
+    with pytest.raises(AgentToolError, match="Recipe not found"):
+        await run(
+            make_api(), "kiyora_save_recipe",
+            recipe_id="missing", style="anime",
+        )
+
+
+async def test_apply_recipe_tool_never_queues_a_job(fake, make_api):
+    result = await run(
+        make_api(), "kiyora_studio_apply_recipe",
+        project_id="p1", item_id="i1", recipe_id="r1",
+    )
+    assert not any(path == "/api/jobs" for _, path, _ in fake.calls)
+    recipe_calls = [
+        (path, body) for method, path, body in fake.calls
+        if method == "POST" and path.endswith("/items/i1/recipe")
+    ]
+    assert recipe_calls == [
+        ("/api/studio/projects/p1/items/i1/recipe", {"recipe_id": "r1"})
+    ]
+    assert result["id"] == "p1"
 
 
 async def test_generate_queues_a_job_tagged_with_its_source(fake, make_api):
