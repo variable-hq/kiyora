@@ -101,6 +101,12 @@ read-only mode hides it. Recipe tools are `kiyora_list_recipes`,
 optional text) and `kiyora_studio_apply_recipe` (sets one item's profile and look
 without queueing a job).
 
+`kiyora_studio_extract` cuts an object out of an image item's marked area into a
+Cast member. It uses the item's saved area (no whole-image fallback), waits up to
+120 s, and files the result itself when the job finishes; otherwise it returns the
+job id with `filing: "pending"` and a later call with `job_id` finishes the filing
+without generating again. Extract is Local only for every caller.
+
 `kiyora ask` uses the same Guide agent and is therefore UI-only; `kiyora ask --admin`
 is the terminal path that can read the repo.
 
@@ -151,8 +157,9 @@ the exact text, preserving spacing and newlines. The snapshot also carries a
 bounded `elements` list of visible controls (id, label, value, disabled, panel),
 the open panel/tab, and a `studio` block for the open project (stage, anchor,
 board items, selected item with its `area` as `{shape, w, h, stale}` and never
-its outline points, cast, last export), so Kira can answer sequence and
-continuity questions without reading the page. Each message carries a one-line
+its outline points, cast, the 5 newest `extractions` as `{target, name, status}`,
+last export), so Kira can answer sequence and continuity questions without
+reading the page. Each message carries a one-line
 `[mode: guide|admin · nsfw: … · sandbox: …]` banner, so the assistant never has
 to read the file to know its mode; the UI shows the mode the server applied, and
 the Admin and Workspace toggles are stored in settings (`chat_admin`,

@@ -56,7 +56,7 @@ set, send it as `X-API-Token`.
 | GET | `/api/studio/templates` | project templates |
 | GET | `/api/studio/projects` | list with item/job counts |
 | POST | `/api/studio/projects` | create `{name, template, settings?}` |
-| GET | `/api/studio/projects/{id}` | project, items, take snapshots |
+| GET | `/api/studio/projects/{id}` | project, items, take snapshots, cast and `extractions` |
 | PATCH | `/api/studio/projects/{id}` | rename, change stage/settings |
 | DELETE | `/api/studio/projects/{id}` | delete; jobs kept unless `?keep_jobs=false`; held queued takes are cancelled when a paused project is deleted |
 | POST | `/api/studio/projects/{id}/draft` | `{prompt, count, profile?}` creates one item with N takes |
@@ -75,10 +75,15 @@ set, send it as `X-API-Token`.
 | POST | `/api/studio/projects/{id}/items/{item_id}/accept` | `{job_id}` keep a take |
 | POST | `/api/studio/projects/{id}/items/{item_id}/retry` | re-queue |
 | POST | `/api/studio/projects/{id}/items/{item_id}/revise` | `{revision}` revise the accepted take |
-| POST | `/api/studio/projects/{id}/assets` | `{name, role, prompt?, job_id?\|upload_id?}` add cast |
+| POST | `/api/studio/projects/{id}/items/{item_id}/extract` | `{target, name?, profile?}` queue a Local-only cut-out job from the item's marked area; needs the `postprocess` extra |
+| POST | `/api/studio/projects/{id}/assets` | `{name, role, prompt?, job_id?\|upload_id?}` add cast; an extraction `job_id` defaults `role` to `prop`, `name` to the extraction name made unique and `prompt` to the target, and repeat filing is idempotent |
 | POST | `/api/studio/projects/{id}/assets/{asset_id}` | edit name/role/prompt/negative |
 | DELETE | `/api/studio/projects/{id}/assets/{asset_id}` | remove a cast member and detach it |
 | POST | `/api/studio/import-sessions` | turn legacy session tags into projects |
+
+`GET /api/studio/projects/{id}` returns `extractions`: the newest 20
+`studio-extract` jobs plus every older unfiled success, each
+`{job_id, item_id, target, name, status, error, output_url, filed, asset_id}`.
 
 ### Profiles and LoRAs
 
