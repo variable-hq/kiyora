@@ -86,6 +86,8 @@
   .status { font: 12px var(--mono); color: var(--faint); }
   .note { margin: 16px; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: var(--r-sm); color: var(--muted); font-size: 12px; }
   .note b { color: var(--text); }
+  kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
+  .ico { font-style:normal; margin-right:2px; }
 </style>
 </head>
 <body>
@@ -113,7 +115,7 @@
         <div class="palette" id="studio-palette">
           <div class="row" style="justify-content:space-between">
             <span class="subhead">Color palette</span>
-            <span class="tiny muted">Applies to every scene unless a scene overrides it</span>
+            <span class="tiny muted">Applies to all scenes unless overridden</span>
           </div>
           <div class="row" id="presets">
             <button class="chip on" data-p="nordic"><span class="dots"><i style="background:#F4F6F8"></i><i style="background:#A7C4D9"></i><i style="background:#2E3440"></i></span>Nordic</button>
@@ -121,19 +123,19 @@
             <button class="chip" data-p="neon"><span class="dots"><i style="background:#FF2E88"></i><i style="background:#00E5FF"></i><i style="background:#0B0B1A"></i></span>Neon</button>
             <button class="chip" data-p="pastel"><span class="dots"><i style="background:#F7C6D0"></i><i style="background:#BDE7D2"></i><i style="background:#D6C8F0"></i></span>Pastel</button>
             <button class="chip" data-p="custom">Custom</button>
-            <button class="chip" data-p="none">None</button>
+            <button class="chip" data-p="none">None (Default)</button>
           </div>
           <div class="row" style="padding-bottom:12px">
             <span class="lbl">Use</span>
             <span id="include" class="row"></span>
             <button class="add" id="add-include" title="Add color (max 5)">+</button>
-            <span class="tiny muted">up to 5 · first is the main color</span>
+            <span class="tiny muted">max 5 · first is main</span>
           </div>
           <div class="row">
             <span class="lbl">Avoid</span>
             <span id="avoid" class="row"></span>
             <button class="add" id="add-avoid" title="Add color to avoid (max 3)">+</button>
-            <span class="tiny muted">up to 3</span>
+            <span class="tiny muted">max 3</span>
           </div>
           <div class="row">
             <span class="lbl">Strength</span>
@@ -142,7 +144,7 @@
             <span class="lbl" style="margin-left:12px">Apply</span>
             <div class="seg"><button>Prompt</button><button>Grade</button><button class="on">Both</button></div>
           </div>
-          <p class="tiny muted" style="margin:0">Prompt steers the model; Grade recolors the finished image or clip. Originals are kept. Area edits use the prompt only.</p>
+          <p class="tiny muted" style="margin:0">Prompt guides the model. Grade recolors the result. Originals are kept.</p>
         </div>
       </div>
     </details>
@@ -150,11 +152,11 @@
     <div class="board">
       <div class="card"><div class="img scene-a"></div><div class="cap"><span>1 · Pier</span><span>✓</span></div></div>
       <div class="card sel"><div class="img scene-b"></div><div class="cap"><span>2 · Boats</span><span>take ready</span></div></div>
-      <div class="card"><div class="img scene-c"></div><div class="cap"><span>3 · Nets</span><span>Off</span></div></div>
+      <div class="card"><div class="img scene-c"></div><div class="cap"><span>3 · Nets</span><span>No palette</span></div></div>
       <div class="card"><div class="img" style="background:var(--inset)"></div><div class="cap"><span>4 · Market</span><span>empty</span></div></div>
     </div>
 
-    <div class="note"><b>Notes for the builder.</b> Brief summary shows the palette. Swatches are native <code>&lt;input type="color"&gt;</code> behind each tile (click to edit). The × removes a swatch (Use keeps at least one). + is disabled at the limit. Changes save to <code>settings.palette</code> with a 400 ms debounce.</div>
+    <div class="note"><b>Builder notes:</b> <i class="ico">🖱</i> click a swatch to edit · × removes · + adds up to the limit. Saves to <code>settings.palette</code>.</div>
   </section>
 
   <aside class="inspector">
@@ -166,9 +168,9 @@
         <summary>Color palette <span class="tiny muted">Project · Nordic</span></summary>
         <label class="field"><span>This scene</span>
           <select id="studio-item-palette-mode">
-            <option selected>Project palette (Nordic · 35%)</option>
-            <option>Off for this scene</option>
-            <option>Custom for this scene</option>
+            <option selected>Project (Nordic · 35%)</option>
+            <option>None</option>
+            <option>Custom</option>
           </select>
         </label>
         <div class="row tiny muted"><span class="dots" style="display:inline-flex;gap:3px">

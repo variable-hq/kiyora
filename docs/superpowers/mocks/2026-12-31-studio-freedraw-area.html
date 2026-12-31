@@ -96,6 +96,8 @@
     .rail, .board { display: none; }
     .scrim { position: static; background: none; padding: 12px; }
   }
+  kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
+  .ico { font-style:normal; margin-right:2px; }
 </style>
 </head>
 <body>
@@ -125,10 +127,7 @@
             </div>
             <span class="tiny muted">New: shape toggle</span>
           </div>
-          <p class="tiny muted" style="margin:0">
-            Drag a box, or switch to Free draw and trace around the part this prompt should change.
-            Arrow keys move and resize the box. The whole image still goes along as context.
-          </p>
+          <p class="tiny muted" style="margin:0"><i class="ico">🖱</i> Drag to trace the area to change.</p>
           <div class="region-frame" tabindex="0" aria-label="Image: drag to trace an area">
             <svg class="scene" viewBox="0 0 640 400" aria-hidden="true">
               <defs>
@@ -159,6 +158,7 @@
           </div>
         </div>
         <div class="modal-foot">
+          <span class="tiny muted" style="margin-right:auto"><kbd>Esc</kbd> to close</span>
           <button class="ghost" type="button">Cancel</button>
           <button class="primary" type="button">Use this area</button>
         </div>
@@ -177,8 +177,7 @@
       <details open>
         <summary>Area · Free-drawn · 19% × 50%</summary>
         <p class="tiny muted" style="margin:6px 0 0">
-          Mark a box or draw around the part the prompt should change. The crop goes to an
-          image-edit model with the whole image as context, then only the marked shape is pasted back.
+          Only the marked shape changes.
         </p>
         <div class="region-preview">
           <svg class="scene" viewBox="0 0 640 400" aria-hidden="true">
@@ -208,10 +207,11 @@
   <section class="notes tiny">
     <strong>Notes</strong>
     <ul style="margin:0; padding-left: 18px">
-      <li>Rectangle mode is unchanged: box, eight handles, arrow keys and Alt + arrows.</li>
-      <li>Free draw is pointer-only. Releasing closes the shape; a click or tiny scribble leaves no shape.</li>
-      <li>Switching mode clears the current shape. One shape per area.</li>
-      <li>A shape drawn on a different image shows the existing dashed amber "stale" outline and warning.</li>
+      <li>Rectangle (unchanged): <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Alt</kbd> + arrows resize · <kbd>Shift</kbd> bigger steps.</li>
+      <li>Free draw: <i class="ico">🖱</i> release to close the shape. A click draws nothing.</li>
+      <li>Switching mode clears the shape.</li>
+      <li>Closes like Settings: <kbd>Esc</kbd>, ✕, Cancel or a click outside.</li>
+      <li>A shape from an older image shows the stale warning.</li>
     </ul>
   </section>
 </main>

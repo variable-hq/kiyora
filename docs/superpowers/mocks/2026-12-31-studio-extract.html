@@ -132,14 +132,15 @@
   @media (max-width: 860px) {
     .layout, .states { grid-template-columns: 1fr; }
   }
+  kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
+  .ico { font-style:normal; margin-right:2px; }
 </style>
 </head>
 <body>
 <div class="banner">Planning mock — remove before merge</div>
 <div class="wrap">
   <h1>Studio · Extract to cast</h1>
-  <p class="lede">Image project, Batch Edit template. A scene with an Area marked around the chair. The inspector's
-    Area section gains an <b>Extract</b> row. Finished extractions land in <b>Cast</b> as transparent props.</p>
+  <p class="lede">Mark an area, name the object, <b>Extract</b>. The cut-out lands in <b>Cast</b>.</p>
 
   <div class="layout">
     <section class="panel" aria-label="Board">
@@ -165,8 +166,7 @@
           <div class="cap"><span>03 · Porch</span><span class="badge">Pending</span></div>
         </div>
       </div>
-      <div class="note"><b>Board is unchanged.</b> An extraction is a project job, not a take on the item, so scene 01 keeps its
-        accepted take, state and area. The job still appears in History.</div>
+      <div class="note"><b>Board unchanged.</b> Extraction runs as a separate job (listed in History).</div>
     </section>
 
     <aside class="panel" aria-label="Inspector">
@@ -174,7 +174,7 @@
 
       <details class="studio-params" open>
         <summary>Area · 22% × 34% at 31%, 36%</summary>
-        <p class="tiny muted">Mark a rectangle so the prompt changes that part only. The crop goes to an image-edit model with the whole image as context, then is pasted back so everything outside the box stays untouched.</p>
+        <p class="tiny muted">Only the marked area changes.</p>
         <div class="region-preview">
           <svg viewBox="0 0 320 220" aria-hidden="true">
             <rect width="320" height="220" fill="#d9cbb5"/><rect y="150" width="320" height="70" fill="#8a6a4a"/>
@@ -194,11 +194,11 @@
             <input id="x1" class="studio-extract-target" value="the red chair" maxlength="200" placeholder="the red chair">
             <button class="primary small" data-studio-extract>Extract to cast</button>
           </div>
-          <p class="tiny muted" style="margin:6px 0 0">Isolates it from the marked area as a transparent PNG and saves it as a cast prop. Works best on solid objects. Hair, glass and overlaps are rough.</p>
+          <p class="tiny muted" style="margin:6px 0 0">Saves a transparent cut-out to Cast. Best on solid objects.</p>
           <ul class="studio-extract-status">
             <li class="run"><span class="spin" aria-hidden="true"></span>Extracting the red chair…</li>
             <li class="ok">In cast · Floor lamp</li>
-            <li class="bad">Extract failed · Nothing was isolated. Draw a tighter area or name the target more precisely.</li>
+            <li class="bad">Nothing found · draw tighter or be more specific.</li>
           </ul>
         </div>
       </details>
@@ -227,7 +227,7 @@
           <button class="icon-btn" aria-label="Remove from cast">✕</button>
         </div>
         <button class="ghost small" style="margin-top:4px">+ Cast member</button>
-        <p class="tiny muted" style="margin:6px 0 0">Named prompts and references any item can cast.</p>
+        <p class="tiny muted" style="margin:6px 0 0">Reusable references for any scene.</p>
       </details>
     </aside>
   </div>
@@ -238,18 +238,17 @@
       <div class="studio-extract" style="border-top:0;margin-top:0;padding-top:0">
         <label class="lbl" for="x2">Extract to cast</label>
         <div class="row"><input id="x2" class="studio-extract-target" placeholder="the red chair"><button class="primary small" disabled>Extract to cast</button></div>
-        <p class="tiny" style="margin:6px 0 0;color:var(--warn)">This profile cannot take an image. Choose an image-edit profile to extract.</p>
+        <p class="tiny" style="margin:6px 0 0;color:var(--warn)">Needs an image-edit profile.</p>
       </div>
     </section>
     <section class="panel">
       <p class="state-label">State · background removal missing (toast / 400)</p>
-      <p class="tiny" style="margin:0;color:var(--danger)">Extract needs background removal. Install the optional postprocess extra (rembg), then restart Kiyora.</p>
-      <p class="tiny muted" style="margin:6px 0 0">Checked before queueing, so no GPU time is spent.</p>
+      <p class="tiny" style="margin:0;color:var(--danger)">Background removal not installed. Add the <code>postprocess</code> extra, then restart.</p>
+      <p class="tiny muted" style="margin:6px 0 0">Checked before queueing; no GPU time used.</p>
     </section>
   </div>
 
-  <div class="note"><b>Using a piece:</b> attach <i>Red chair</i> to another scene from its Cast slot, then prompt
-    "place the chair from the second image by the window". flux3_edit takes two references, so combine pieces one step at a time.</div>
+  <div class="note"><b>Use a cut-out:</b> attach it to a scene, then prompt "place the chair by the window". Up to 2 references per edit.</div>
 </div>
 </body>
 </html>

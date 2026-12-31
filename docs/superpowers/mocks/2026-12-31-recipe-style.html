@@ -79,6 +79,8 @@ details.studio-params[open] summary { margin-bottom: 10px; }
 .inspector { max-width: 360px; }
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 12px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
+  .ico { font-style:normal; margin-right:2px; }
 </style>
 </head>
 <body>
@@ -86,7 +88,7 @@ details.studio-params[open] summary { margin-bottom: 10px; }
 <main>
   <header>
     <h1>Recipe Style</h1>
-    <p class="muted">Static mock of the surfaces changed by recipe Style. Values are examples. Colours and tokens come from <span class="mono">static/app.css</span>.</p>
+    <p class="muted">Example values. Styling from <span class="mono">static/app.css</span>.</p>
   </header>
 
   <section>
@@ -121,11 +123,11 @@ details.studio-params[open] summary { margin-bottom: 10px; }
       </div>
       <div>
         <div class="runs-as">
-          <div class="tiny muted" style="margin-bottom:6px">Result panel prompt (what ran: <span class="s">style</span> + <span class="u">your text</span>)</div>
+          <div class="tiny muted" style="margin-bottom:6px">What ran: <span class="s">style</span> + <span class="u">your text</span></div>
           <code><span class="s">Restyle this image as a cel-shaded anime frame with clean line art and flat shading.</span> <span class="u">make the lights look more neon</span></code>
         </div>
-        <p class="note-callout">The prompt box keeps only your text. The Style is applied on the server, so deselecting the recipe never edits the box. Enhance rewrites only your text. Retry, recall and <b>Update recipe</b> pick up your text and the style separately.</p>
-        <p class="note-callout">With a style active, an empty prompt is allowed. The job runs on the style alone, e.g. "Anime-mize this upload".</p>
+        <p class="note-callout">The box holds only your text. The Style is added when you generate.</p>
+        <p class="note-callout">Prompt can be empty when a Style is set.</p>
       </div>
     </div>
   </section>
@@ -140,17 +142,17 @@ details.studio-params[open] summary { margin-bottom: 10px; }
       <div class="modal-body">
         <label class="field"><span>Name</span><input value="Anime-mize"></label>
         <label class="field">
-          <span>Style <em>applied to every prompt</em></span>
+          <span>Style <em>added to every prompt</em></span>
           <textarea id="recipe-style" rows="3" maxlength="2000">Restyle this image as a cel-shaded anime frame with clean line art and flat shading. {prompt}</textarea>
-          <span class="hint">Put <code>{prompt}</code> where your text goes. Without it, your text comes first and the style is appended.</span>
+          <span class="hint"><code>{prompt}</code> marks where your text goes. Without it, the Style follows your text.</span>
         </label>
         <label class="field">
-          <span>Style negative <em>always added to the negative prompt</em></span>
+          <span>Style negative <em>always added</em></span>
           <textarea id="recipe-style-negative" rows="2" maxlength="1000">photo, 3d render, realistic skin texture</textarea>
         </label>
         <label class="field">
-          <span>Starter prompt <em>optional, fills the prompt box on apply</em></span>
-          <textarea id="recipe-prompt" rows="2" maxlength="8000" placeholder="Leave empty to start from a blank prompt"></textarea>
+          <span>Starter prompt <em>optional, fills the box</em></span>
+          <textarea id="recipe-prompt" rows="2" maxlength="8000" placeholder="Optional"></textarea>
         </label>
         <label class="field"><span>Description</span><textarea rows="2">Turns a photo into an anime frame. Type what to change on top.</textarea></label>
       </div>
@@ -159,7 +161,7 @@ details.studio-params[open] summary { margin-bottom: 10px; }
         <button class="primary" type="submit">Save recipe</button>
       </div>
     </form>
-    <p class="note-callout">"Prompt suffix" is gone from the form. Old recipes show their suffix as the Style.</p>
+    <p class="note-callout">Prompt suffix is now Style.</p>
   </section>
 
   <section>
@@ -176,7 +178,7 @@ details.studio-params[open] summary { margin-bottom: 10px; }
           <dt>Style</dt><dd>Restyle this image as a cel-shaded anime frame… <span class="mono faint">{prompt}</span></dd>
           <dt>Style negative</dt><dd>photo, 3d render, realistic skin texture</dd>
         </dl>
-        <p class="tiny muted" style="margin:8px 0 0">The scene prompt stays yours. The style wraps it when the take is generated and replaces the project's prompt suffix for this scene.</p>
+        <p class="tiny muted" style="margin:8px 0 0">The Style is added to the scene prompt when generating.</p>
       </details>
     </div>
   </section>
