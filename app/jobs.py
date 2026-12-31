@@ -2366,7 +2366,15 @@ class JobManager:
             try:
                 for index, source_path in enumerate(files):
                     payload = await asyncio.to_thread(source_path.read_bytes)
-                    destination = target_dir / source_path.name
+                    filename, payload = await asyncio.to_thread(
+                        self._composite_region_edit, job, source_path.name, payload
+                    )
+                    if self._job_cancelled(job_id):
+                        cleanup_error = self._cleanup_outputs(created)
+                        if cleanup_error:
+                            raise cleanup_error
+                        return []
+                    destination = target_dir / filename
                     if destination.exists():
                         destination = target_dir / (
                             f"{destination.stem}_{index}{destination.suffix}"
@@ -3138,6 +3146,21 @@ class JobManager:
                 if cleanup_error:
                     raise cleanup_error
 
+    def _composite_region_edit(
+        self, job: dict[str, Any], filename: str, payload: bytes
+    ) -> tuple[str, bytes]:
+        plan = (job.get("params") or {}).get("region_edit")
+        if not plan:
+            return filename, payload
+        source = db.get_upload(str(plan.get("source_upload_id") or ""))
+        if source is None:
+            raise ComfyError("Area edit source upload disappeared during execution")
+        try:
+            payload = region_edit.composite(source["path"], plan, payload)
+        except region_edit.RegionEditError as exc:
+            raise ComfyError(f"Area edit could not be composited: {exc}") from exc
+        return f"{Path(filename).stem}.png", payload
+
     async def _save_outputs(
         self, job_id: str, entry: dict, backend: Backend
     ) -> list[str]:
@@ -3216,26 +3239,14 @@ class JobManager:
                     if cleanup_error:
                         raise cleanup_error
                     return []
-            plan = (job.get("params") or {}).get("region_edit")
-            if plan:
-                source = db.get_upload(str(plan.get("source_upload_id") or ""))
-                if source is None:
-                    raise ComfyError("Area edit source upload disappeared during execution")
-                try:
-                    payload = await asyncio.to_thread(
-                        region_edit.composite,
-                        source["path"],
-                        plan,
-                        payload,
-                    )
-                except region_edit.RegionEditError as exc:
-                    raise ComfyError(f"Area edit could not be composited: {exc}") from exc
-                filename = f"{Path(filename).stem}.png"
-                if self._job_cancelled(job_id):
-                    cleanup_error = self._cleanup_outputs(created)
-                    if cleanup_error:
-                        raise cleanup_error
-                    return []
+            filename, payload = await asyncio.to_thread(
+                self._composite_region_edit, job, filename, payload
+            )
+            if self._job_cancelled(job_id):
+                cleanup_error = self._cleanup_outputs(created)
+                if cleanup_error:
+                    raise cleanup_error
+                return []
             destination = target_dir / filename
             if destination.exists():
                 stem, suffix = destination.stem, destination.suffix

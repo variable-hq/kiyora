@@ -698,6 +698,127 @@ async def test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media(
     assert saved["metrics"]["engine_model"] == "checkpoints/sdxl_lightning_4step.q4_0.gguf"
 
 
+def _sdcpp_area_source(temp_db_for_api, upload_id, size=(64, 48)):
+    from PIL import Image
+
+    path = config.INPUT_DIR / f"{upload_id}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, (20, 90, 160)).save(path)
+    return temp_db_for_api.create_upload({
+        "id": upload_id,
+        "original_name": "source.png",
+        "stored_name": path.name,
+        "path": str(path),
+        "mime": "image/png",
+        "size": path.stat().st_size,
+        "kind": "image",
+        "created_at": temp_db_for_api.now_iso(),
+    })
+
+
+async def _sdcpp_write_area(
+    temp_db_for_api,
+    monkeypatch,
+    job_id,
+    record,
+    region,
+    points=None,
+):
+    import io
+
+    from PIL import Image
+
+    from app import region_edit
+    from app.jobs import JobManager
+
+    prepared = region_edit.prepare(record["path"], region)
+    plan = {"source_upload_id": record["id"], **prepared.plan}
+    if points is not None:
+        plan["region"] = {**region, "shape": "lasso", "points": points}
+    temp_db_for_api.create_job({
+        "id": job_id,
+        "profile": "flux3_edit",
+        "prompt": "x",
+        "status": "running",
+        "policy_rating": "public",
+        "policy_origin": "core",
+        "backend": "local",
+        "mode": "local",
+        "params": {"region_edit": plan},
+    })
+    generated = io.BytesIO()
+    Image.new("RGB", tuple(plan["crop_size"]), (250, 10, 10)).save(generated, "PNG")
+    payload = generated.getvalue()
+
+    def fake_decode(completed_job, directory):
+        path = Path(directory) / "gen.png"
+        path.write_bytes(payload)
+        return [path], {}
+
+    monkeypatch.setattr("app.jobs.decode_media_result", fake_decode)
+    worker = JobManager(None, None, None)
+    return await worker._write_sdcpp_outputs(job_id, {"status": "completed"})
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_writer_composites_area_edit(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    record = _sdcpp_area_source(temp_db_for_api, "sdcpp-area-src")
+    outputs = await _sdcpp_write_area(
+        temp_db_for_api,
+        monkeypatch,
+        "sdcpp-area-write",
+        record,
+        {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5},
+    )
+    assert outputs[0].endswith(".png")
+    with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+        assert out.size == (64, 48)
+        assert out.getpixel((2, 2)) == (20, 90, 160)
+        assert out.getpixel((32, 24)) == (250, 10, 10)
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_writer_composites_lasso_area_edit(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    record = _sdcpp_area_source(temp_db_for_api, "sdcpp-lasso-src")
+    outputs = await _sdcpp_write_area(
+        temp_db_for_api,
+        monkeypatch,
+        "sdcpp-lasso-write",
+        record,
+        {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5},
+        points=[[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]],
+    )
+    assert outputs[0].endswith(".png")
+    with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+        assert out.size == (64, 48)
+        assert out.getpixel((40, 30)) == (20, 90, 160)
+        assert out.getpixel((22, 18)) == (250, 10, 10)
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_writer_area_edit_missing_source_fails_job(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from app.comfy import ComfyError
+
+    record = _sdcpp_area_source(temp_db_for_api, "sdcpp-area-gone")
+    with temp_db_for_api.connect() as conn:
+        conn.execute("DELETE FROM uploads WHERE id = ?", (record["id"],))
+    with pytest.raises(ComfyError, match="Area edit source upload disappeared"):
+        await _sdcpp_write_area(
+            temp_db_for_api,
+            monkeypatch,
+            "sdcpp-area-missing",
+            record,
+            {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5},
+        )
+
+
 def test_sdcpp_starter_gguf_variant_enables_profile_and_request(tmp_path, monkeypatch):
     catalog = load_catalog()
     found = catalog.variant("starter-image-sdxl-4step-sdcpp")
