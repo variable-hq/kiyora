@@ -134,6 +134,14 @@
   }
   kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
   .ico { font-style:normal; margin-right:2px; }
+  .kira { max-width: 420px; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); box-shadow: var(--hi); font-size: 13px; }
+  .kira-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .kira-head .spark { color: var(--studio); }
+  .msg { padding: 8px 10px; border-radius: var(--r-sm); line-height: 1.5; }
+  .msg.user { justify-self: end; background: var(--raised); border: 1px solid var(--line-2); }
+  .msg.kira-msg { background: var(--inset); }
+  .msg ol { margin: 4px 0 0; padding-left: 18px; }
+  .msg .tool { display: block; margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -247,6 +255,15 @@
       <p class="tiny muted" style="margin:6px 0 0">Checked before queueing; no GPU time used.</p>
     </section>
   </div>
+
+  <section class="kira" style="margin-top:16px" aria-label="Kira drawer">
+    <div class="kira-head"><span class="spark">✦</span> Kira</div>
+    <div class="msg user">Cut out the red chair from scene 1</div>
+    <div class="msg kira-msg">Extracting the red chair from scene 01's area…
+      <span class="tool">kiyora_studio_extract · scene 01 · "the red chair"</span>
+    </div>
+    <div class="msg kira-msg">In Cast · <b>Red chair</b></div>
+  </section>
 
   <div class="note"><b>Use a cut-out:</b> attach it to a scene, then prompt "place the chair by the window". Up to 2 references per edit.</div>
 </div>

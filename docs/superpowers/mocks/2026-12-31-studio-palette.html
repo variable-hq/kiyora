@@ -54,7 +54,27 @@
   .lbl { width: 56px; font-size: 12px; color: var(--muted); }
   .swatch { position: relative; width: 36px; height: 36px; border-radius: var(--r-sm); border: 1px solid var(--line-2); box-shadow: var(--hi); }
   .swatch .x { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--ctl); background: var(--raised); color: var(--muted); font: 600 10px/14px var(--font); text-align: center; cursor: pointer; }
-  .swatch.dom::after { content: "main"; position: absolute; bottom: -15px; left: 0; right: 0; text-align: center; font: 500 9px var(--mono); color: var(--faint); }
+  .swatch.dom { outline: 2px solid var(--studio); outline-offset: 1px; }
+  .cell { display: grid; gap: 4px; justify-items: center; }
+  .hex { width: 76px; min-height: 22px; padding: 2px 4px; font: 11px var(--mono); text-align: center; color: var(--text); background: var(--inset); border: 1px solid var(--ctl); border-radius: var(--r-sm); }
+  .hex.bad { border-color: var(--warn); }
+  .hex-err { font: 10px var(--mono); color: var(--warn); min-height: 12px; }
+  .paste { flex: 1 1 220px; max-width: 360px; font-family: var(--mono) !important; font-size: 12px !important; }
+  .btn { height: 26px; padding: 0 10px; border: 1px solid var(--ctl); border-radius: var(--r-sm); background: var(--raised); color: var(--text); font: 500 12px var(--font); cursor: pointer; }
+  .btn.primary { background: var(--grad-primary); color: var(--cta-ink); border: 0; font-weight: 600; }
+  .kira { margin: 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); max-width: 560px; }
+  .kira-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .kira-head .spark { color: var(--studio); }
+  .msgs { display: grid; gap: 10px; padding: 12px; }
+  .msg { padding: 8px 10px; border-radius: var(--r); max-width: 92%; }
+  .msg.user { justify-self: end; background: var(--studio-tint); border: 1px solid var(--line-2); display: flex; gap: 8px; align-items: center; }
+  .msg.user .att { width: 44px; height: 33px; border-radius: 3px; }
+  .msg.kira-r { background: var(--inset); border: 1px solid var(--line); display: grid; gap: 8px; }
+  .measured { display: flex; gap: 8px; flex-wrap: wrap; }
+  .measured .m { display: grid; gap: 2px; justify-items: center; font: 10px var(--mono); color: var(--muted); }
+  .measured .m i { width: 30px; height: 30px; border-radius: var(--r-sm); border: 1px solid var(--line-2); }
+  .code { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-sm); font: 12px var(--mono); }
+  .code span { flex: 1; overflow-x: auto; white-space: nowrap; }
   .swatch.avoid { background-image: linear-gradient(135deg, transparent 46%, rgba(0,0,0,.55) 47%, rgba(0,0,0,.55) 53%, transparent 54%); }
   .add { width: 36px; height: 36px; border: 1px dashed var(--ctl); border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
   .add:disabled { opacity: .35; cursor: not-allowed; }
@@ -132,10 +152,22 @@
             <span class="tiny muted">max 5 · first is main</span>
           </div>
           <div class="row">
+            <span class="lbl"></span>
+            <input type="text" class="paste" id="paste-include" placeholder="Paste #F4F6F8, #C9D1D9, …" aria-label="Paste colors to use">
+            <button class="btn" id="apply-include">Paste</button>
+            <span class="tiny muted" id="note-include"></span>
+          </div>
+          <div class="row">
             <span class="lbl">Avoid</span>
             <span id="avoid" class="row"></span>
             <button class="add" id="add-avoid" title="Add color to avoid (max 3)">+</button>
             <span class="tiny muted">max 3</span>
+          </div>
+          <div class="row">
+            <span class="lbl"></span>
+            <input type="text" class="paste" id="paste-avoid" placeholder="Paste #E8772E, rgb(215,38,61)" aria-label="Paste colors to avoid">
+            <button class="btn" id="apply-avoid">Paste</button>
+            <span class="tiny muted" id="note-avoid"></span>
           </div>
           <div class="row">
             <span class="lbl">Strength</span>
@@ -156,7 +188,28 @@
       <div class="card"><div class="img" style="background:var(--inset)"></div><div class="cap"><span>4 · Market</span><span>empty</span></div></div>
     </div>
 
-    <div class="note"><b>Builder notes:</b> <i class="ico">🖱</i> click a swatch to edit · × removes · + adds up to the limit. Saves to <code>settings.palette</code>.</div>
+    <div class="note"><b>Builder notes:</b> <i class="ico">🖱</i> click a swatch to pick, or type <code>#A7C4D9</code> / <code>rgb(167,196,217)</code> below it · × removes · + adds up to the limit. Saves to <code>settings.palette</code>.</div>
+    <section class="kira" aria-label="Kira">
+      <div class="kira-head"><span class="spark">✦</span> Kira</div>
+      <div class="msgs">
+        <div class="msg user"><span class="att scene-a" aria-label="Image 1"></span><span>Suggest a palette to replicate this</span></div>
+        <div class="msg kira-r">
+          <span>Measured from your image:</span>
+          <div class="measured">
+            <span class="m"><i style="background:#2E3440"></i>#2E3440<br>34%</span>
+            <span class="m"><i style="background:#5B7083"></i>#5B7083<br>24%</span>
+            <span class="m"><i style="background:#A7C4D9"></i>#A7C4D9<br>19%</span>
+            <span class="m"><i style="background:#C9D1D9"></i>#C9D1D9<br>14%</span>
+            <span class="m"><i style="background:#F4F6F8"></i>#F4F6F8<br>9%</span>
+          </div>
+          <span>Closest preset: <b>Nordic</b>.</span>
+          <div class="code"><span id="kira-hex">#F4F6F8, #C9D1D9, #A7C4D9, #5B7083, #2E3440</span><button class="btn" id="kira-copy">Copy</button></div>
+          <div class="row"><button class="btn primary">Apply to project</button><button class="btn">Apply to scene 2</button></div>
+          <span class="tiny muted">Or: Project brief → Color palette → Paste.</span>
+        </div>
+      </div>
+    </section>
+
   </section>
 
   <aside class="inspector">
@@ -210,19 +263,51 @@
     const mk = (list, cls, el, min) => {
       el.innerHTML = "";
       list.forEach((hex, i) => {
+        const cell = document.createElement("span"); cell.className = "cell";
         const s = document.createElement("span");
         s.className = "swatch " + cls + (cls === "" && i === 0 ? " dom" : "");
-        s.style.background = hex; s.title = hex;
-        if (cls === "avoid") s.style.backgroundColor = hex;
+        s.style.backgroundColor = hex; s.title = hex;
         const x = document.createElement("span"); x.className = "x"; x.textContent = "×";
         x.onclick = () => { if (list.length > min) { list.splice(i, 1); draw(); } };
-        s.appendChild(x); el.appendChild(s);
+        s.appendChild(x);
+        const field = document.createElement("input");
+        field.className = "hex"; field.value = hex; field.setAttribute("aria-label", "Color " + (i + 1));
+        const err = document.createElement("span"); err.className = "hex-err";
+        field.onchange = () => {
+          const c = parseColor(field.value);
+          if (c) { list[i] = c; draw(); } else { field.classList.add("bad"); err.textContent = "Not a color"; }
+        };
+        cell.append(s, field, err); el.appendChild(cell);
       });
     };
     mk(inc, "", document.getElementById("include"), 1);
     mk(av, "avoid", document.getElementById("avoid"), 0);
     document.getElementById("add-include").disabled = inc.length >= 5;
     document.getElementById("add-avoid").disabled = av.length >= 3;
+  };
+  function parseColor(v) {
+    v = String(v).trim();
+    let m = v.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i);
+    if (m) { const n = m.slice(1).map(Number); if (n.some((x) => x > 255)) return null;
+      return "#" + n.map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase(); }
+    m = v.replace(/^#/, "");
+    if (/^[0-9a-f]{3}$/i.test(m)) m = m.split("").map((c) => c + c).join("");
+    return /^[0-9a-f]{6}$/i.test(m) ? "#" + m.toUpperCase() : null;
+  }
+  function pasteInto(kind, limit) {
+    const text = document.getElementById("paste-" + kind).value;
+    const tokens = text.match(/rgb\([^)]*\)|[^,\s]+/gi) || [];
+    const colors = [], skipped = [];
+    for (const t of tokens) { const c = parseColor(t);
+      if (c && !colors.includes(c) && colors.length < limit) colors.push(c); else if (!c || colors.length >= limit) skipped.push(t); }
+    if (colors.length) { if (kind === "include") inc = colors; else av = colors; draw(); }
+    document.getElementById("note-" + kind).textContent = skipped.length ? "Skipped: " + skipped.join(", ") : "";
+  }
+  document.getElementById("apply-include").onclick = () => pasteInto("include", 5);
+  document.getElementById("apply-avoid").onclick = () => pasteInto("avoid", 3);
+  document.getElementById("kira-copy").onclick = (e) => {
+    try { navigator.clipboard.writeText(document.getElementById("kira-hex").textContent); } catch (_) {}
+    e.target.textContent = "Copied";
   };
   document.getElementById("add-include").onclick = () => { inc.push("#888888"); draw(); };
   document.getElementById("add-avoid").onclick = () => { av.push("#444444"); draw(); };

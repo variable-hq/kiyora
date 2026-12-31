@@ -4,9 +4,9 @@
 
 > Planning asset. Removed in the final task, right before merge.
 
-**Goal:** Let a Studio project or scene set up to 5 colours to follow and 3 to avoid. The palette steers the prompt and deterministically grades image and video takes.
+**Goal:** Let a Studio project or scene set up to 5 colours to follow and 3 to avoid. The palette steers the prompt and deterministically grades image and video takes. Colours can be typed or pasted, and Kira can measure an image's colours and set a palette.
 
-**Architecture:** A new `app/color_palette.py` holds presets, validation, the prompt and negative fragments, the 3D LUT builder and the image/video graders. `studio.resolve_generation()` resolves the effective palette (item over project). `_studio_job()` applies the prompt layer and stamps `params["palette_grade"]`. `JobManager` grades the saved outputs before marking the job succeeded, keeps the originals and records them in `metrics["palette_grade"]`. The Studio UI adds a palette editor in the Project brief, an inspector override and a Graded/Original toggle on takes.
+**Architecture:** A new `app/color_palette.py` holds presets, validation, the prompt and negative fragments, the 3D LUT builder and the image/video graders. `studio.resolve_generation()` resolves the effective palette (item over project). `_studio_job()` applies the prompt layer and stamps `params["palette_grade"]`. `JobManager` grades the saved outputs before marking the job succeeded, keeps the originals and records them in `metrics["palette_grade"]`. The Studio UI adds a palette editor in the Project brief, an inspector override and a Graded/Original toggle on takes. Two agent tools (`kiyora_image_palette`, `kiyora_studio_set_palette`) in `app/agent_tools.py` serve Kira and MCP.
 
 **Tech Stack:** Python 3.12, FastAPI, Pillow (`ImageFilter.Color3DLUT`), ffmpeg (`lut3d`), vanilla JS, pytest, node fixtures.
 
@@ -25,6 +25,8 @@
 - US spelling everywhere: prompts say "color" and UI copy says **"Color palette"**, matching `templates/index.html` (which uses "Color" today).
 - Commit messages: impersonal imperative, `feat(studio): …`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - No planning or process references in code, comments or the PR body (AGENTS.md).
+- Colour input forms: `#A7C4D9`, `A7C4D9`, `#abc`, `rgb(167,196,217)`; case-insensitive, whitespace-tolerant; stored as `#RRGGBB`. One parser on the server (`color_palette.parse_color`), mirrored in `static/studio-color-palette.js`.
+- Agent tools: `kiyora_image_palette` (read) and `kiyora_studio_set_palette` (write). Both names go in `.opencode/agents/kira-guide.md` permissions (`test_guide_permissions_and_plugin_cover_every_studio_tool` enforces it). `chat:latest` works only inside Kira chat; MCP gets a clear error.
 - Checks: `.venv/bin/ruff check .`, `.venv/bin/pytest -q -n auto -m critical`, plus the touched test files.
 
 ## Review Focus
@@ -32,8 +34,8 @@
 1. **Inspector save drops the palette:** `collectStudioParams` deletes keys outside the profile's fields unless they are in `preserved` (`static/studio.js` ~1928). Saving any scene field must keep `params.palette`. Covered in Task 7's fixture.
 2. **Area edits:** pixels outside the marked area must stay identical, so a job with `region_edit` gets no grade even when the palette says `grade`/`both`. Covered in Tasks 5 and 6.
 3. **ffmpeg missing or failing on a video take:** the job still succeeds with the ungraded file, and the take shows "Grade skipped". Covered in Task 6.
-4. **Transparent and greyscale outputs** (Remove background PNGs, `L`/`LA`/`P` modes): the grade keeps the alpha channel and never crashes on mode. Covered in Task 2.
-5. **Retry of a graded take:** retrying copies `params`, including `palette_grade`, so the retry grades the same way. A Create-side "rerun with these settings" carrying `palette_grade` must not break job validation. Covered in Task 6.
+4. **Transparent, greyscale and tiny images** (Remove background PNGs, `L`/`LA`/`P` modes, 1×1): the grade keeps alpha and never crashes on mode; `dominant_colors` ignores transparent pixels and returns fewer colours rather than failing. Covered in Tasks 2 and 9.
+5. **Pasted lists with junk or too many entries** (`#fff, banana, rgb(300,0,0), #000, …`): valid entries fill in order up to the limit, invalid ones are listed in a short note, and nothing already set is lost. Covered in Task 8. (Retry of a graded take stays covered in Task 6.)
 
 ---
 
@@ -369,7 +371,7 @@ return srgb(clamp(L', ab'))
   - `addSwatch(list: string[], hex: string, max: number) -> string[]` (no-op at max or on duplicate)
   - `removeSwatch(list: string[], index: number) -> string[]` (keeps at least one when it is the include list: `removeSwatch(list, i, {min: 1})`)
   - `fromPreset(presets, id) -> palette`
-  - `summary(palette | null | false) -> string` (`"Nordic · 35%"`, `"Custom · 5 colors"`, `"Off"`)
+  - `summary(palette | null | false) -> string` (`"Nordic · 35%"`, `"Custom · 5 colors"`, `"None"`)
   - `render(container: HTMLElement, {value, presets, scope: "project" | "item", inherited, onChange}) -> void`
 
 DOM ids (pinned for tests): `#studio-palette` (brief block), `#studio-item-palette` (inspector `details.studio-params`), `#studio-item-palette-mode` (select: `inherit` / `off` / `custom`), `.studio-take-grade` (take toggle seg).
@@ -381,28 +383,157 @@ Behaviour:
 - Docs: `docs/guides/studio.md` (new "Color palette" bullet next to Area selection: precedence, layers, area-edit exception, originals kept), `docs/assistant-map.md` (new ids and file), `docs/reference/api.md` (`GET /api/studio/palettes`, `settings.palette`, `params.palette`).
 
 - [ ] **Step 1: Failing tests**
-  - Fixture `tests/studio-color-palette-fixture.js` loads `static/studio-color-palette.js` in a `vm` context with a stub `window`. It asserts: `addSwatch` stops at 5 and ignores duplicates; `removeSwatch(include, 0, {min: 1})` on one colour keeps it; `summary(false) === "Off"`; `summary(fromPreset(presets, "nordic")) === "Nordic · 35%"`. It prints `Studio color palette fixture: PASS`.
+  - Fixture `tests/studio-color-palette-fixture.js` loads `static/studio-color-palette.js` in a `vm` context with a stub `window`. It asserts: `addSwatch` stops at 5 and ignores duplicates; `removeSwatch(include, 0, {min: 1})` on one colour keeps it; `summary(false) === "None"`; `summary(fromPreset(presets, "nordic")) === "Nordic · 35%"`. It prints `Studio color palette fixture: PASS`.
   - Extend `tests/studio-recipes-profile-fixture.js` so an item with `params.palette = {preset: "neon", …}` keeps `palette` after `collectStudioParams`.
   - In `tests/test_t006_studio_frontend.py`: `test_studio_palette_controls_are_wired` asserts `id="studio-palette"` is in the HTML, `studio-color-palette.js` is in the HTML, `"studio-item-palette"`, `"studio-item-palette-mode"`, `"studio-take-grade"` and `"/api/studio/palettes"` are in `studio.js`, and `"studio-color-palette.js"` is in `app/main.py`. A second test runs the new fixture through `node`, like `test_studio_recipe_params_and_profile_choice_fixture`.
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_t006_studio_frontend.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement to match the mock.
 - [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Manual check: `KIYORA_NO_BROWSER=1 kiyora start`, then open a Studio project. Set Nordic, generate one image and one clip take, toggle Graded/Original, and set one scene to Off and regenerate. Report what was run; Live ComfyUI is not CI.
+- [ ] **Step 5:** Manual check: `KIYORA_NO_BROWSER=1 kiyora start`, then open a Studio project. Set Nordic, generate one image and one clip take, toggle Graded/Original, and set one scene to None and regenerate. Report what was run; Live ComfyUI is not CI.
 - [ ] **Step 6:** Commit: `feat(studio): add colour palette controls to Studio`
 
 ---
 
-### Task 8: Full verification
+### Task 8: Typed colour input and Paste
+
+**Files:**
+- Modify: `app/color_palette.py` (parser; `normalize` uses it)
+- Modify: `static/studio-color-palette.js`, `static/app.css`
+- Test: `tests/test_color_palette.py`, `tests/studio-color-palette-fixture.js`
+
+**Interfaces:**
+- Produces:
+  - `parse_color(value: str) -> str`: returns `#RRGGBB` for `#A7C4D9`, `a7c4d9`, `#abc`, ` rgb( 167 , 196 , 217 ) `. Raises `PaletteError(f"Not a color: {value!r}")` otherwise, including channels > 255.
+  - `parse_color_list(text: str, limit: int) -> tuple[list[str], list[str]]`: splits on commas, whitespace and newlines (but keeps `rgb(...)` whole), returns `(colors, rejected)`. `colors` is de-duplicated and capped at `limit`. `rejected` holds the invalid tokens plus any valid ones dropped for the limit. Duplicates are dropped silently.
+  - `normalize()` parses every hex through `parse_color` (so `rgb()` is accepted by the API too).
+  - JS mirror on `window.KiyoraColorPalette`: `parseColor(value) -> string | null` and `parseColorList(text, limit) -> {colors, rejected}`, with the same rules.
+
+- [ ] **Step 1: Failing tests**
+
+```python
+@pytest.mark.parametrize("raw", ["#A7C4D9", "a7c4d9", " #a7c4d9 ", "rgb(167,196,217)", "RGB( 167, 196, 217 )"])
+def test_parse_color_forms(raw):
+    assert cp.parse_color(raw) == "#A7C4D9"
+
+def test_parse_color_short_hex():
+    assert cp.parse_color("#abc") == "#AABBCC"
+
+@pytest.mark.parametrize("raw", ["", "banana", "#12345", "rgb(300,0,0)", "rgb(1,2)"])
+def test_parse_color_rejects(raw):
+    with pytest.raises(cp.PaletteError):
+        cp.parse_color(raw)
+
+def test_parse_color_list_fills_in_order_and_reports_rest():
+    colors, rejected = cp.parse_color_list("#fff, banana\nrgb(0, 0, 0) #fff #111 #222 #333 #444", 5)
+    assert colors == ["#FFFFFF", "#000000", "#111111", "#222222", "#333333"]
+    assert rejected == ["banana", "#444"]
+```
+
+  Fixture `tests/studio-color-palette-fixture.js` gains the same cases for `parseColor` / `parseColorList`.
+- [ ] **Step 2:** `.venv/bin/pytest -q tests/test_color_palette.py -k parse` and the fixture test. Expected: FAIL.
+- [ ] **Step 3: Implement.** Then in `render()`, give each swatch a text field (`.palette-hex`, `maxlength="24"`, value `#RRGGBB`) beside the colour tile; the tile and field stay in sync. Invalid input shows an inline error (`.palette-hex-error`, "Not a color") and keeps the old value. Each list (Use / Avoid) gets a **Paste** text field (`.palette-paste`, placeholder `#F4F6F8, #C9D1D9, …`). Applying it replaces the list with `colors`, and if anything was rejected shows "Skipped: banana, #444".
+- [ ] **Step 4:** Run. Expected: PASS.
+- [ ] **Step 5:** Commit: `feat(studio): type or paste palette colors`
+
+> ⚠️ RECHECK: typing a value into the native colour picker varies by browser. Chrome and Edge have hex/RGB fields; Safari opens the macOS picker; Firefox is unverified. The text field exists so input never depends on the picker. Check the three browsers once in the manual run.
+
+---
+
+### Task 9: Measure an image's colours (`kiyora_image_palette`)
+
+**Files:**
+- Modify: `app/color_palette.py`
+- Modify: `app/main.py` (new `GET /api/studio/palettes/measure`; `chat_action` handles `chat:latest`)
+- Modify: `app/actions.py` (`ActionContext.attachments`), `app/chat.py` (pass attachments to `actions.issue`)
+- Modify: `app/agent_tools.py`, `.opencode/agents/kira-guide.md`
+- Test: `tests/test_color_palette.py`, `tests/test_agent_tools.py`, `tests/test_chat_actions.py`
+
+**Interfaces:**
+- Produces:
+  - `dominant_colors(image: Image.Image, count: int = 5) -> list[dict]`: `[{"hex": "#RRGGBB", "share": float, "name": str}]` sorted by share (descending), share rounded to 3 dp over visible pixels. Method: `ImageOps.exif_transpose`, `thumbnail((256, 256))`, keep alpha if present, `convert("RGB").quantize(colors=count, method=Image.Quantize.MEDIANCUT)`, then count palette indices only where alpha ≥ 128. Merge entries that map to the same hex. `count` is clamped to 1–8. Raises `PaletteError("Image has no visible pixels")` when nothing is opaque.
+  - `nearest_preset(colors: list[dict]) -> str | None`: for each preset, a share-weighted mean of each measured colour's OKLab distance to the preset's nearest include colour. Returns the lowest preset id when that score is below `NEAREST_MAX = 0.12`, else `None`.
+  - `measure(path: str | Path, count: int = 5) -> dict`: `{"colors": dominant_colors(...), "suggested_preset": nearest_preset(...)}`.
+  - `GET /api/studio/palettes/measure?source=job:<id>|upload:<id>&count=5` → `measure(...)` on the job's first image output or the upload's file. 404 for an unknown id, 400 for non-image media or a bad `source`.
+  - `@_tool() async def kiyora_image_palette(api, source: str, count: int = 5) -> dict`: calls the endpoint. For `source == "chat:latest"` it raises `AgentToolError("chat:latest is only available in Kira chat")`, because MCP has no chat.
+  - `ActionContext.attachments: tuple[str, ...] = ()`. `actions.issue(..., attachments=...)` is called from `chat.py` with the turn's decoded image paths (`_decode_image`, `app/chat.py:443`, which runs before `actions.issue` at ~969).
+  - In `chat_action`, when `op == "kiyora_image_palette"` and `args.get("source") == "chat:latest"`: return `color_palette.measure(context.attachments[-1], count)` directly (no public API, no path in the request). With no attachment, respond 400 "No image in this message".
+- Docstring (the model reads it): "Measure an image's main colors. source: 'chat:latest' (image in this message), 'job:<id>' or 'upload:<id>'. Returns hex codes, how much of the image each covers, a color name and the closest preset."
+
+- [ ] **Step 1: Failing tests**
+  - `test_dominant_colors_two_block_image`: a 100×100 image, left 70 px `#2E3440`, right 30 px `#F4F6F8`. Expect two entries; the first is `#2E3440` with share 0.7 (±0.02).
+  - `test_dominant_colors_ignores_transparent_and_handles_modes`: RGBA with a transparent half reports only the opaque colour; `L`, `P` and a 1×1 image return at least one entry and do not raise; a fully transparent image raises `PaletteError`.
+  - `test_nearest_preset_finds_nordic_and_none_for_far`: the Nordic include colours at equal share → `"nordic"`; pure `#00FF00` → `None`.
+  - `test_measure_endpoint_job_and_upload`: a fake succeeded job with a PNG output and an upload → 200 with `colors`; `source=video` job → 400; `source=bad` → 400.
+  - `test_image_palette_tool_rejects_chat_latest_outside_chat` in `tests/test_agent_tools.py`.
+  - `test_chat_action_image_palette_reads_turn_attachment` in `tests/test_chat_actions.py`: issue a token with `attachments=(str(png),)`, POST `{op: "kiyora_image_palette", args: {source: "chat:latest"}}` → 200 with `colors`; a token without attachments → 400.
+- [ ] **Step 2:** Run those tests. Expected: FAIL.
+- [ ] **Step 3:** Implement. Add `- action: kiyora_image_palette` to `kira-guide.md` permissions.
+- [ ] **Step 4:** Run, plus `tests/test_chat_actions.py::test_guide_permissions_and_plugin_cover_every_studio_tool`. Expected: PASS.
+- [ ] **Step 5:** Commit: `feat(kira): measure image colors for palettes`
+
+> ⚠️ RECHECK: `chat:latest` relies on the action token carrying the turn's attachment paths. Confirm that the attachment is still on disk when the tool runs (`_prune_screens` deletes old screens), and that the sandboxed Guide agent never needs the path itself (the server resolves it). If either fails, drop `chat:latest`; Kira then estimates colours by eye and says so.
+>
+> ⚠️ RECHECK: `NEAREST_MAX = 0.12` and the 256 px downscale are estimates. Tune them on 5–10 real images per preset.
+
+---
+
+### Task 10: Set a palette from Kira (`kiyora_studio_set_palette`) and show it in Kira's snapshot
+
+**Files:**
+- Modify: `app/agent_tools.py`, `.opencode/agents/kira-guide.md`
+- Modify: `app/main.py` (`_studio_ui_snapshot`, ~3690)
+- Test: `tests/test_agent_tools.py`, `tests/test_agent_policy.py`, `tests/test_studio.py`
+
+**Interfaces:**
+- Consumes: `PATCH /api/studio/projects/{id}` and `POST /api/studio/projects/{id}/items/{item_id}` (Task 4 validation), `color_palette.normalize` / `normalize_override`.
+- Produces:
+  - `@_tool(writes=True) async def kiyora_studio_set_palette(api, project_id: str, palette: dict | bool | None, item_id: str | None = None) -> dict`.
+    - No `item_id`: PATCH `settings.palette` (`None` or `False` clears it).
+    - With `item_id`: read the project, take the item's current `params`, set `params["palette"]` (`None` removes the key = follow project; `False` = None; dict = custom), then POST the full `params`. The item route replaces `params`, so never send a partial dict.
+    - Returns `slim_project(...)`.
+  - Docstring: "Set the color palette for a Studio project, or for one scene with item_id. palette: {preset, include, avoid, strength, apply}, or null to follow the project, or false for no palette. Colors accept #RRGGBB or rgb(r,g,b)."
+  - `_studio_ui_snapshot` gains `"palette": summary-sized dict | None` (preset, include, avoid, strength, apply) for the project, and `selected_item["palette"]`: `"project"`, `"none"` or the custom dict.
+
+- [ ] **Step 1: Failing tests**
+  - `test_set_palette_tool_project_and_item`: with the in-process API, set Rustic on the project → project settings hold it; set `False` on an item → the item's params keep their other keys and hold `palette: false`; set `None` → the key is gone.
+  - `test_set_palette_tool_is_a_write`: hidden when `Settings.read_only` is true (follow the read-only tests in `tests/test_agent_policy.py`).
+  - `test_studio_snapshot_includes_palette` beside the existing `selected_item` snapshot test (`tests/test_studio.py` ~1686).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement. Add `- action: kiyora_studio_set_palette` to `kira-guide.md`.
+- [ ] **Step 4:** Run, plus the guide permissions test. Expected: PASS.
+- [ ] **Step 5:** Commit: `feat(kira): set Studio palettes from Kira`
+
+---
+
+### Task 11: Kira guidance and docs
+
+**Files:**
+- Modify or create: `.opencode/skills/style-and-palette/SKILL.md` (PR 1 creates it; create it here if this PR lands first, with the same front matter style as `.opencode/skills/prompt-craft/SKILL.md`)
+- Modify: `docs/guides/studio.md`, `docs/guides/kira.md`, `docs/guides/mcp.md`, `docs/reference/api.md`
+
+- [ ] **Step 1:** Add a "Palette" section to the skill, five short rules:
+  1. With an image, call `kiyora_image_palette` (`chat:latest` for an image in the message). If it is unavailable, estimate by eye and say so.
+  2. Name the closest preset, or Custom.
+  3. Give the colours as one comma-separated line in a fenced block (ready for **Paste**), e.g. `#F4F6F8, #C9D1D9, #A7C4D9, #5B7083, #2E3440`.
+  4. Offer to apply with `kiyora_studio_set_palette` (project, or the selected scene).
+  5. If the user declines: "Project brief → Color palette → Paste → Apply".
+- [ ] **Step 2:** Docs: `studio.md` (typed and pasted colours), `kira.md` (the two tools and `chat:latest`), `mcp.md` (both tools; `chat:latest` unsupported), `api.md` (`GET /api/studio/palettes/measure`).
+- [ ] **Step 3:** `.venv/bin/pytest -q tests/test_docs_panel.py tests/test_chat_actions.py`. Expected: PASS.
+- [ ] **Step 4:** Commit: `docs(kira): describe palette tools and guidance`
+
+---
+
+### Task 12: Full verification
 
 - [ ] **Step 1:** `.venv/bin/ruff check .`. Expected: no errors.
 - [ ] **Step 2:** `.venv/bin/pytest -q -n auto -m critical`. Expected: all pass.
-- [ ] **Step 3:** `.venv/bin/pytest -q tests/test_color_palette.py tests/test_studio.py tests/test_job_runtime.py tests/test_t006_studio_frontend.py tests/test_workflows.py`. Expected: all pass.
+- [ ] **Step 3:** `.venv/bin/pytest -q tests/test_color_palette.py tests/test_studio.py tests/test_job_runtime.py tests/test_t006_studio_frontend.py tests/test_workflows.py tests/test_agent_tools.py tests/test_agent_policy.py tests/test_chat_actions.py`. Expected: all pass.
 - [ ] **Step 4:** Resolve every ⚠️ RECHECK above or list the unresolved ones in the PR body, in impersonal voice with no planning references.
 - [ ] **Step 5:** Open the PR: `gh pr create --base develop --title "feat(studio): add colour palette tool"`, with a body ending `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 
 ---
 
-### Task 9: Remove planning assets (run only after review passes, immediately before merge)
+### Task 13: Remove planning assets (run only after review passes, immediately before merge)
 
 - [ ] **Step 1:** `git rm docs/superpowers/specs/2026-12-31-studio-palette-design.md docs/superpowers/plans/2026-12-31-studio-palette.md docs/superpowers/mocks/2026-12-31-studio-palette.html`
 - [ ] **Step 2:** `git commit -m "docs: remove colour palette planning notes"` (with the Co-Authored-By line), then push.

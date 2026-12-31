@@ -46,6 +46,7 @@
 3. **Source item stays untouched.** After extracting, the item's takes, `status`, `chosen_job_id` and `params.region` are unchanged (Task 4 `test_extract_job_leaves_the_item_untouched`).
 4. **Filing twice / duplicate names.** A second `POST …/assets {job_id}` for the same extraction creates nothing. A second extraction of "the red chair" files as `Red chair 2` (Task 5 tests).
 5. **Project deleted while extracting.** Filing a finished extraction whose project is gone returns 404, and the job record is intact (Task 5 `test_filing_extraction_of_deleted_project_is_404`).
+6. **Kira or MCP caller without Studio open.** A finished extraction is still filed into Cast by the tool itself (Task 7 `test_studio_extract_tool_files_finished_extraction`).
 
 ---
 
@@ -333,12 +334,48 @@ def test_studio_extract_controls_are_wired():
 
 ---
 
-### Task 7: Docs
+### Task 7: Kira and MCP tool, snapshot
+
+The UI files finished extractions into Cast on refresh. A Kira or MCP caller may not have Studio open, so the tool files the result itself when the job finishes within its wait.
+
+**Files:**
+- Modify: `app/agent_tools.py` (new tool after `kiyora_studio_accept` ~1033)
+- Modify: `.opencode/agents/kira-guide.md` (permissions list ~130 and the Studio tools line ~243)
+- Modify: `app/main.py` (`_studio_ui_snapshot` ~3690)
+- Test: `tests/test_agent_tools.py`, `tests/test_chat_actions.py`, `tests/test_studio.py`
+
+**Interfaces:**
+- Consumes: the Task 4 route, Task 4 `db.project_jobs_by_source`, and Task 5 idempotent filing.
+- Produces:
+  - `@_tool(writes=True) async def kiyora_studio_extract(api: AgentAPI, project_id: str, item_id: str, target: str, name: str = "", wait_seconds: int = 0) -> dict[str, Any]`. Docstring: "Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback." It POSTs `…/items/{item_id}/extract` with `{target, name?}`, then calls `api.finish(job, wait_seconds)`. If the job succeeded, it POSTs `…/assets {job_id}` and returns `{**job, "asset": {"id", "name"}}`. Otherwise it returns the job, and the UI files it later.
+  - `snapshot["extractions"]`: up to 5 newest `{target, name, status}` from `project_jobs_by_source(project_id, "studio-extract")`.
+- No `profile` argument; the item's own profile is used. Paid is refused by the server: `_studio_job` runs under the agent scope header (`X-Kiyora-Agent-Scope: local`) set by `AgentAPI._policy_headers`.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `test_studio_extract_tool_files_finished_extraction` (`tests/test_agent_tools.py`, using the existing fake API pattern): the extract POST returns a succeeded job. Assert the assets POST was called with `{"job_id": …}` and the result carries `asset.name == "Red chair"`.
+  - `test_studio_extract_tool_returns_queued_job_without_filing`: with `wait_seconds=0` and a queued job, assert there is no assets POST.
+  - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_studio_extract` is in the Kira set and absent from the read-only set.
+  - `test_extract_refuses_paid_profile_under_agent_scope` (`tests/test_studio.py`): with the header `X-Kiyora-Agent-Scope: local` and the item on a Paid edit profile, assert status 4xx and that no job is created.
+  - `test_studio_ui_snapshot_lists_recent_extractions`: assert `extractions[0] == {"target": "the red chair", "name": "Red chair", "status": "queued"}`.
+  - `test_guide_permissions_and_plugin_cover_every_studio_tool` (`tests/test_chat_actions.py`) then fails until the guide lists the tool.
+- [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_agent_tools.py tests/test_chat_actions.py tests/test_studio.py -k "extract or registry or guide_permissions"`. Expected: FAIL.
+- [ ] **Step 3: Implement** the tool, the snapshot field and the guide entries: `- action: kiyora_studio_extract` with `resource: "*"` and `effect: allow`, plus the name in the Studio tools line. Add one guidance line: "Extract needs an area. If `selected_item.area` is null, give the user the area steps first."
+- [ ] **Step 4:** Rerun the Step 2 command. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(studio): let the assistant extract to cast`.
+
+> ⚠️ RECHECK: confirm the Paid refusal reaches the extract route. `_agent_admission()` and the scope header must apply to `/extract` the same way they apply to `/generate`. Pin this with the test above rather than assuming it.
+>
+> ⚠️ RECHECK: Kira's waits are capped at 120 s. A cold run (rembg's first model download) may exceed that, so the tool returns the queued job and filing falls to the UI. Confirm the snapshot's `extractions` status lets Kira report it as pending rather than lost.
+
+---
+
+### Task 8: Docs
 
 **Files:**
 - Modify: `docs/guides/studio.md` (Area section and Cast section)
 - Modify: `docs/reference/api.md` (new route, `extractions` field, asset filing defaults)
 - Modify: `docs/assistant-map.md` (new module `app/studio_extract.py`, new DOM hooks)
+- Modify: `docs/guides/kira.md` and `docs/guides/mcp.md` (add `kiyora_studio_extract` to the Studio tool lists, and `extractions` to the `studio` block)
 
 - [ ] **Step 1:** Document:
   - what Extract does and needs (image-edit profile, the `postprocess` extra);
@@ -349,16 +386,16 @@ def test_studio_extract_controls_are_wired():
 
 ---
 
-### Task 8: Verify
+### Task 9: Verify
 
 - [ ] **Step 1:** `.venv/bin/ruff check .`. Expected: no errors.
 - [ ] **Step 2:** `.venv/bin/pytest -q -n auto -m critical`. Expected: all pass.
-- [ ] **Step 3:** Clear the RECHECK items in Tasks 1–6 (manual flux3_edit trials, Paid path, RGBA as a reference). Put the results in the PR description under "Manual checks". Mark anything not run as **not run**.
+- [ ] **Step 3:** Clear the RECHECK items in Tasks 1–7 (manual flux3_edit trials, Paid path, RGBA as a reference). Put the results in the PR description under "Manual checks". Mark anything not run as **not run**.
 - [ ] **Step 4:** Open the PR to `develop`. The body ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Request independent review (the authoring session does not review its own work).
 
 ---
 
-### Task 9: Remove planning assets (only after review passes, immediately before merge)
+### Task 10: Remove planning assets (only after review passes, immediately before merge)
 
 - [ ] **Step 1:**
 

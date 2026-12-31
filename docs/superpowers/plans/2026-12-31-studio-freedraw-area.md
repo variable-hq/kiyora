@@ -290,7 +290,7 @@ def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_t006_studio_frontend.py -k preview`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - Replace the inline `region-mark` span with `preview.appendChild(StudioRegion.mark(region, stale))`.
-  - Note copy: "Mark a box or draw around the part the prompt should change. The crop goes to an image-edit model with the whole image as context, then only the marked shape is pasted back."
+  - Note copy: "Only the marked shape changes."
   - Update the docs:
     - Area selection in `docs/guides/studio.md` gains the `lasso` shape, the bbox derivation, the polygon mask and the Task 2 fill-rule outcome.
     - The assistant-map row reads "Studio area selector, rectangle or free-drawn (`#studio-region-modal`)".
@@ -300,7 +300,39 @@ def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
 
 ---
 
-### Task 7: Remove planning assets — run only after review passes, immediately before merge
+### Task 7: Kira sees the area and gives drawing steps
+
+Kira can't draw, so drawing stays with the user. Kira needs to know whether the selected scene has an area, and to give short steps when it doesn't.
+
+`slim_project` (`app/agent_tools.py` ~127) does not expose item params, so Kira and MCP tools never receive lasso points. No trimming is needed there. Task 1's 256-point cap already bounds `params.region` passed through `kiyora_studio_generate_item(params=…)`.
+
+**Files:**
+- Modify: `app/main.py` (`_studio_ui_snapshot` ~3690, the `selected_item` block)
+- Modify: `.opencode/agents/kira-guide.md` (the **Studio** bullet under "What you know about the UI", ~line 262)
+- Modify: `docs/guides/kira.md` (the `studio` block description, ~line 145)
+- Test: `tests/test_studio.py` (next to `test_studio_ui_snapshot_describes_the_open_project`, ~line 1663)
+
+**Interfaces:**
+- Consumes: the Task 1 region (`shape`, `w`, `h`, `source`).
+- Produces: `snapshot["selected_item"]["area"]` is `{"shape": "rect" | "lasso", "w": float, "h": float, "stale": bool}` when the item has `params.region`, or `None` when it doesn't. Points are never included.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `test_studio_ui_snapshot_reports_selected_area_without_points`: a selected item with a lasso region. Assert `area == {"shape": "lasso", "w": …, "h": …, "stale": False}` and that `"points"` appears nowhere in `json.dumps(snapshot)`.
+  - `test_studio_ui_snapshot_area_is_none_without_region`: assert `selected_item["area"] is None`.
+  - `test_studio_ui_snapshot_flags_stale_area`: the region's `source` names an upload that is no longer the item's source. Assert `stale is True`.
+- [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_studio.py -k ui_snapshot`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement.** Add `area` in `_studio_ui_snapshot`. Compute `stale` by comparing `region["source"]` with the item's current source, using the same resolution the generate path uses for its "select it again" 400.
+- [ ] **Step 4: Kira guidance.** Append one line to the **Studio** bullet in `kira-guide.md`: "Area: you can't draw. Tell the user: open **Area** → **Free draw** → trace the target → **Use this area**. `studio.selected_item.area` shows whether one is set." Add the `area` field to the `studio` block description in `docs/guides/kira.md`.
+- [ ] **Step 5:** Run `.venv/bin/pytest -q tests/test_studio.py -k ui_snapshot tests/test_chat_phase1.py`. Expected: PASS.
+- [ ] **Step 6: Commit** `feat(studio): show the selected area to the assistant`.
+
+> ⚠️ RECHECK: the item-source resolution used for `stale`. Find the helper behind the "select it again" check in `_studio_region_inputs` (`app/main.py` ~7056) and reuse it. If it needs a profile or does I/O, report `stale` only when `region["source"]` names an upload that no longer exists.
+>
+> ⚠️ RECHECK: this guidance line lives in `kira-guide.md` because PR 3 may merge before the PR that adds `.opencode/skills/style-and-palette/SKILL.md`. Move it into that skill if it has merged by then. Check `tests/test_chat_phase1.py` (~566, ~614) for guide-text assertions before editing.
+
+---
+
+### Task 8: Remove planning assets — run only after review passes, immediately before merge
 
 - [ ] **Step 1:** Confirm review has passed and CI is green on the current head.
 - [ ] **Step 2:** Remove the assets:

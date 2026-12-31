@@ -107,6 +107,12 @@ example when the current profile takes an image input, and one SFW sample recipe
 > stable-diffusion.cpp engine and by paid backends' payload serialization. The fallback is
 > new `jobs` columns.
 
+## Kira
+
+- Typed tools, shared with `kiyora mcp`: `kiyora_list_recipes` (read), `kiyora_save_recipe` (write a Style recipe; an update keeps fields not passed), `kiyora_studio_apply_recipe` (write; never queues a job).
+- Kira's snapshot shows the active Create recipe (`browser.recipe = {id, name, style}`) and the selected Studio scene's style.
+- A `style-and-palette` skill tells Kira to turn an image into a `{prompt}` template, then offer to save or apply it. If the user declines, Kira gives the template in a copyable block with short steps.
+
 ## Constraints
 
 - No new dependencies. Vanilla JS. `from __future__ import annotations`.

@@ -81,6 +81,15 @@ details.studio-params[open] summary { margin-bottom: 10px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; }
   kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
   .ico { font-style:normal; margin-right:2px; }
+  .kira { max-width: 460px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: grid; gap: 10px; }
+  .kira .msg { font-size: 13px; padding: 8px 10px; border-radius: var(--r); }
+  .kira .user { background: var(--raised); justify-self: end; max-width: 85%; }
+  .kira .user .thumb { display: inline-block; width: 34px; height: 24px; border-radius: 3px; vertical-align: middle; margin-right: 6px; background: linear-gradient(135deg,#f7a1c4,#7b6cf6 55%,#1d2a52); }
+  .kira .bot { background: var(--inset); border: 1px solid var(--line); }
+  .kira pre { position: relative; margin: 6px 0; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r-sm); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+  .kira .copy { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); }
+  .kira .offer { display: flex; gap: 8px; flex-wrap: wrap; }
+  .kira .offer span { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--studio); color: var(--studio); background: var(--studio-tint); }
 </style>
 </head>
 <body>
@@ -181,6 +190,20 @@ details.studio-params[open] summary { margin-bottom: 10px; }
         <p class="tiny muted" style="margin:8px 0 0">The Style is added to the scene prompt when generating.</p>
       </details>
     </div>
+  </section>
+  <section>
+    <h2 class="view">Kira drawer · suggesting a Style</h2>
+    <div class="kira" aria-label="Kira drawer">
+      <div class="msg user"><span class="thumb" aria-hidden="true"></span>Suggest a style to replicate this</div>
+      <div class="msg bot">
+        Soft anime look, pastel neon lighting. Style:
+        <pre>cel-shaded anime frame, clean line art, pastel neon glow, soft bloom, {prompt}<span class="copy">Copy</span></pre>
+        Style negative: <code>photo, 3d render</code>
+        <div class="offer" style="margin-top:8px"><span>Save as recipe</span><span>Apply to scene</span></div>
+        <p class="tiny muted" style="margin:8px 0 0">Or: Create → Recipes → New → paste into <b>Style</b> → Save.</p>
+      </div>
+    </div>
+    <p class="note-callout">The two offers are Kira tool calls (<code>kiyora_save_recipe</code>, <code>kiyora_studio_apply_recipe</code>). Kira asks before writing.</p>
   </section>
 </main>
 </body>

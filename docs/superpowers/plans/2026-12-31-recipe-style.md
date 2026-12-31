@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> Planning asset. Remove this file, the spec and the mock before merge (Task 7).
+> Planning asset. Remove this file, the spec and the mock before merge (Task 9).
 
 **Goal:** Recipes carry a reusable Style (template plus style negative) that the server composes with the user's own prompt for every job.
 
-**Architecture:** A new pure module `app/prompt_style.py` composes prompt and negative. `_make_job()` calls it from two new `JobCreate` fields (`style`, `style_negative`) and records the parts in `job.params.style`. Recipes store `style`/`style_negative` (legacy `prompt_suffix` mapped on read). Create sends the active recipe's style instead of pasting text into the box, and Studio items carry the recipe's style through `resolve_generation`.
+**Architecture:** A new pure module `app/prompt_style.py` composes prompt and negative. `_make_job()` calls it from two new `JobCreate` fields (`style`, `style_negative`) and records the parts in `job.params.style`. Recipes store `style`/`style_negative` (legacy `prompt_suffix` mapped on read). Create sends the active recipe's style instead of pasting text into the box, and Studio items carry the recipe's style through `resolve_generation`. Kira and MCP get typed recipe tools and see the active style in the assistant snapshot.
 
 **Tech Stack:** Python 3.12, FastAPI, pydantic, pytest (+ xdist), vanilla JS with node-run fixtures.
 
@@ -22,7 +22,8 @@
 - `job.prompt` / `job.negative` remain the composed values that ran.
 - No new dependencies; no frameworks; every Studio take still goes through `_make_job()`.
 - Code comments describe current behaviour only; no process or planning references in code or PR text.
-- Checks before done: `.venv/bin/ruff check .`, `.venv/bin/pytest -q -n auto -m critical`, plus the touched modules in full (`.venv/bin/pytest -q tests/test_prompt_style.py tests/test_recipes.py tests/test_api.py tests/test_studio.py tests/test_t004_frontend.py tests/test_t006_studio_frontend.py`).
+- Checks before done: `.venv/bin/ruff check .`, `.venv/bin/pytest -q -n auto -m critical`, plus the touched modules in full (`.venv/bin/pytest -q tests/test_prompt_style.py tests/test_recipes.py tests/test_api.py tests/test_studio.py tests/test_t004_frontend.py tests/test_t006_studio_frontend.py tests/test_agent_tools.py tests/test_chat_actions.py`).
+- New agent tools are defined once in `app/agent_tools.py` (shared by Kira and `kiyora mcp`), and every Kira tool name is listed in `.opencode/agents/kira-guide.md` permissions (`test_guide_permissions_and_plugin_cover_every_studio_tool`).
 
 ## Review Focus
 
@@ -31,6 +32,8 @@
 3. **Recall-to-composer of an old pre-style job whose prompt already contains the suffix, then generating with the same recipe** must not duplicate the suffix (Task 1 dedupe test `test_compose_skips_style_already_present`).
 4. **Edit profile with a style and no user text** (e.g. "Anime-mize" an upload) must queue, not 422 or fall back to the profile name (Task 3 `test_empty_prompt_allowed_with_style`, Task 5 fixture assertion).
 5. **Legacy `recipes.json` with only `prompt_suffix`** must apply identically after upgrade, in both Create and Studio (Task 2 `test_legacy_prompt_suffix_reads_as_style`, Task 4 `test_legacy_item_prompt_suffix_still_applies`).
+6. **Kira updating an existing recipe** must keep its LoRAs, presets, params, references and starter prompt. `recipes.upsert` replaces every cleaned field, so a partial payload would wipe them (Task 7 `test_save_recipe_tool_update_keeps_unpassed_fields`).
+7. **Kira applying a recipe whose profile is Paid** may set the item's profile but must not queue anything (Task 7 `test_apply_recipe_tool_never_queues_a_job`).
 
 ---
 
@@ -268,7 +271,88 @@ follows that rule. Adjust the assertion only if the rule changes.
 
 ---
 
-### Task 7: Remove planning assets (run only after review passes, immediately before merge)
+### Task 7: Kira and MCP recipe tools
+
+**Files:**
+- Modify: `app/agent_tools.py` (after the Studio tools, ~line 1040)
+- Modify: `.opencode/agents/kira-guide.md` (permission entries after `kiyora_studio_accept` ~line 133; the "Studio" tool line ~243)
+- Test: `tests/test_agent_tools.py`, `tests/test_chat_actions.py` (existing permission test covers the names)
+
+**Interfaces:**
+- Consumes: `GET /api/recipes` (already filtered by `_allowed_recipes()`), `POST /api/recipes`, `POST /api/studio/projects/{project_id}/items/{item_id}/recipe`; recipe fields from Task 2.
+- Produces:
+  - `@_tool()` `async def kiyora_list_recipes(api: AgentAPI) -> dict[str, Any]` returning `{"recipes": [{"id", "name", "description", "profile", "style", "style_negative", "has_starter_prompt": bool}]}`. `style` is cut to 400 chars, `style_negative` to 200.
+  - `@_tool(writes=True)` `async def kiyora_save_recipe(api: AgentAPI, name: str, profile: str, style: str, style_negative: str = "", description: str = "", recipe_id: str | None = None) -> dict[str, Any]`. On update it first reads the recipe from `GET /api/recipes`, merges only the passed fields onto it, then posts the whole record. It returns the same slim shape. An unknown `recipe_id` raises `AgentToolError("Recipe not found")`.
+  - `@_tool(writes=True)` `async def kiyora_studio_apply_recipe(api: AgentAPI, project_id: str, item_id: str, recipe_id: str) -> dict[str, Any]` returning `slim_project(...)` of the updated project.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_agent_tools.py`, using the file's existing fake-API pattern:
+  - `test_list_recipes_tool_returns_slim_style_fields`: one recipe with a 900-char style gives `len(result["recipes"][0]["style"]) == 400` and `has_starter_prompt is False` when `prompt == ""`.
+  - `test_save_recipe_tool_creates_with_style`: the posted body has `style`, `style_negative` and `profile`, and has no `prompt_suffix`.
+  - `test_save_recipe_tool_update_keeps_unpassed_fields`: an existing recipe with `loras`, `presets`, `prompt="a fox"`. Saving with a new `style` posts a body with the same `loras`, `presets` and `prompt`.
+  - `test_save_recipe_tool_unknown_id_errors`: raises `AgentToolError` matching "Recipe not found".
+  - `test_apply_recipe_tool_never_queues_a_job`: the only calls made are the recipe POST and no `/api/jobs` call.
+  - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_list_recipes` is in the read-only set; `kiyora_save_recipe` and `kiyora_studio_apply_recipe` are not.
+- [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_agent_tools.py -k recipe`. Expected: FAIL (unknown tools).
+- [ ] **Step 3:** Implement the three tools with one-line docstrings Kira reads as the tool description, e.g. "Save a recipe with a Style template; use {prompt} where the user's text goes." Add the three `- action:` permission entries to `kira-guide.md`, and add the names to its "Studio" tool line.
+- [ ] **Step 4:** Run `.venv/bin/pytest -q tests/test_agent_tools.py tests/test_chat_actions.py tests/test_agent_policy.py`. Expected: PASS, including `test_guide_permissions_and_plugin_cover_every_studio_tool`.
+- [ ] **Step 5:** Commit `feat(kira): add recipe tools`.
+
+> ⚠️ RECHECK: `tests/test_agent_policy.py` may assert a fixed tool list or per-tool limits (queue cap, waits). Confirm the new writes need no extra policy entry. Grep `AGENT_OPS` and `KIRA_TOOL_SETTINGS` usages.
+>
+> ⚠️ RECHECK: the MCP server registers tools from the same registry (`app/mcp_server.py` ~108). Confirm there is no separate allow-list to update, and that the SDK-gated MCP tests still pass (`.venv/bin/pytest -q tests -k mcp`).
+
+---
+
+### Task 8: Style in Kira's snapshot, guidance skill and docs
+
+**Files:**
+- Modify: `static/app.js` `chatUiSnapshot()` ~11105: add `recipe_id: state.activeRecipeId || null`.
+- Modify: `app/main.py` `_assistant_browser_state` ~3784: resolve `recipe_id` against `_allowed_recipes()` into `state["recipe"] = {"id", "name", "style": style[:300]}`; drop it when unknown or not allowed. In `_studio_ui_snapshot` ~3770, add `"style": (params.get("style") or "")[:300]` to `selected_item` when the item has one.
+- Create: `.opencode/skills/style-and-palette/SKILL.md` (Style part; PR 2 adds the palette part).
+- Modify: `docs/guides/kira.md` (tool list ~82 and snapshot paragraph ~138), `docs/guides/mcp.md` (tool list ~67).
+- Test: `tests/test_studio.py`, `tests/test_api.py` (or wherever `_assistant_browser_state` is already tested), `tests/test_chat_phase1.py` if it lists skills.
+
+**Interfaces:**
+- Consumes: the Task 7 tools; item params `style` from Task 4.
+- Produces: snapshot keys `browser.recipe = {id, name, style}` and `studio.selected_item.style`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_browser_state_resolves_active_recipe_style`: with a saved recipe `{id: "r1", name: "Anime-mize", style: "anime {prompt}"}`, `main._assistant_browser_state({"recipe_id": "r1"})["recipe"] == {"id": "r1", "name": "Anime-mize", "style": "anime {prompt}"}`.
+  - `test_browser_state_drops_unknown_recipe`: `{"recipe_id": "nope"}` gives no `recipe` key.
+  - `test_studio_ui_snapshot_includes_selected_item_style`, modelled on `test_studio_ui_snapshot_describes_the_open_project` (~1663): item params `{"style": "anime {prompt}"}` give `snapshot["selected_item"]["style"] == "anime {prompt}"`.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement the snapshot changes. Write the skill with this content (exact copy, keep it short):
+
+```markdown
+---
+name: style-and-palette
+description: Suggest a recipe Style (and later a colour palette) from an image or description, then save or apply it.
+---
+
+## Style from an image
+
+1. Describe the look in one line: medium, rendering, lighting, mood. Skip the subject.
+2. Write it as a template with `{prompt}` where the user's text goes, e.g.
+   `cel-shaded anime frame, clean line art, flat shading, {prompt}`.
+   For edit profiles, phrase it as an instruction: `Restyle this image as … {prompt}`.
+3. Add a short style negative only for things the look must avoid.
+4. Offer: save as a recipe (`kiyora_save_recipe`) or apply to the selected scene
+   (`kiyora_studio_apply_recipe`). Ask before writing.
+5. If the user declines, give the template in a code block and the steps:
+   Create → Recipes → New → paste into **Style** → Save.
+```
+
+  Update the docs tool lists and add one sentence on the snapshot keys.
+- [ ] **Step 4:** Run the Step 1 tests, `.venv/bin/pytest -q tests/test_chat_phase1.py tests/test_chat_actions.py`, ruff and the critical tier. Expected: PASS.
+- [ ] **Step 5:** Commit `feat(kira): show recipe style in the assistant snapshot`.
+
+> ⚠️ RECHECK: confirm skills under `.opencode/skills/` are picked up without registration (compare `prompt-craft`), and whether the Guide sandbox stages skills by name or by directory (`docs/guides/kira.md`, sandbox section).
+>
+> ⚠️ RECHECK: Kira's vision depends on the selected chat model (`KIYORA_CHAT_VISION_MODEL` fallback). Check that a turn with an attached image and these tools works on the default model, or say in the skill that Kira asks for a description when no vision model is set.
+
+---
+
+### Task 9: Remove planning assets (run only after review passes, immediately before merge)
 
 **Files:**
 - Delete: `docs/superpowers/specs/2026-12-31-recipe-style-design.md`, `docs/superpowers/plans/2026-12-31-recipe-style.md`, `docs/superpowers/mocks/2026-12-31-recipe-style.html`

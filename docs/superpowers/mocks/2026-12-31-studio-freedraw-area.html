@@ -98,6 +98,14 @@
   }
   kbd { display:inline-block; min-width:1.5em; padding:0 5px; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:inherit; font-size:.85em; line-height:1.45; text-align:center; opacity:.85; }
   .ico { font-style:normal; margin-right:2px; }
+  .kira { max-width: 420px; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); box-shadow: var(--hi); font-size: 13px; }
+  .kira-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .kira-head .spark { color: var(--studio); }
+  .msg { padding: 8px 10px; border-radius: var(--r-sm); line-height: 1.5; }
+  .msg.user { justify-self: end; background: var(--raised); border: 1px solid var(--line-2); }
+  .msg.kira-msg { background: var(--inset); }
+  .msg ol { margin: 4px 0 0; padding-left: 18px; }
+  .msg .tool { display: block; margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -202,6 +210,20 @@
         <button class="primary" type="button">Generate</button>
       </div>
     </aside>
+  </section>
+
+  <h1 class="caption">3 · Kira drawer: Kira can't draw, so it gives the steps</h1>
+  <section class="kira" aria-label="Kira drawer">
+    <div class="kira-head"><span class="spark">✦</span> Kira</div>
+    <div class="msg user">Remove the tree in scene 2</div>
+    <div class="msg kira-msg">Scene 2 has no area yet. Mark the tree first:
+      <ol>
+        <li>Open <b>Area</b> → <b>Free draw</b></li>
+        <li><i class="ico">🖱</i> Trace around the tree</li>
+        <li><b>Use this area</b> (<kbd>Esc</kbd> cancels)</li>
+      </ol>
+      Then I'll run "remove the tree in the background".
+    </div>
   </section>
 
   <section class="notes tiny">

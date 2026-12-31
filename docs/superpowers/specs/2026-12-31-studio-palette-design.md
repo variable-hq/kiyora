@@ -14,7 +14,7 @@ backends.
 ## Goals
 
 - Project-level palette in the Project brief, per-scene override in the
-  inspector (inherit / off / custom), same precedence as `prompt_suffix`:
+  inspector (Project / None / Custom), same precedence as `prompt_suffix`:
   item params win over project settings.
 - Four starter presets plus Custom; swatch order is dominance (first = main).
 - Prompt layer: colour names into the positive prompt (with hex codes for
@@ -24,6 +24,8 @@ backends.
   videos via the same LUT written as `.cube` and ffmpeg `lut3d`. Strength
   0–100, default 35. The ungraded original is kept and viewable.
 - Palette travels with the project look (copy/import and bundles).
+- Colours can be typed or pasted, not only picked.
+- Kira can measure an image's colours and set a palette.
 
 ## Non-goals
 
@@ -81,13 +83,33 @@ inherit, `false` = off for this scene, object = custom for this scene.
 > controls; web search was blocked during planning. Verify against those
 > products' current docs before finalising copy.
 
+## Colour input
+
+- Each swatch: colour tile (native picker) plus a text field.
+- Accepted forms: `#A7C4D9`, `A7C4D9`, `#abc`, `rgb(167,196,217)`. Stored as `#RRGGBB`.
+- Invalid input shows "Not a color" and keeps the old value.
+- **Paste** field per list (Use / Avoid): a comma, space or newline separated list fills swatches in order up to 5 / 3. Skipped entries are listed.
+- One parser on the server (`parse_color`, `parse_color_list`), mirrored in the frontend.
+- Why: typing into the native picker differs by browser (Safari opens the macOS picker). ⚠️ RECHECK on Chrome, Safari and Firefox.
+
+## Kira
+
+- `kiyora_image_palette(source, count=5)`, read. Pillow median-cut on a downscaled copy; returns `[{hex, share, name}]` and `suggested_preset`. Exact values rather than visual guesses.
+  - `source`: `job:<id>`, `upload:<id>`, or `chat:latest` (the image in the current Kira message).
+  - Chat images are saved as plain files, not uploads (`_decode_image`, `app/chat.py:443`). The server resolves `chat:latest` from the action token's turn; no path travels in the request. MCP has no chat, so it gets a clear error.
+  - ⚠️ RECHECK: token-to-attachment binding and file lifetime. If not workable, drop `chat:latest` and Kira estimates by eye.
+- `kiyora_studio_set_palette(project_id, palette, item_id=None)`, write. Project, or one scene (`null` = follow project, `false` = None).
+- Kira's Studio snapshot gains the project palette and the selected scene's palette setting.
+- Guidance (`.opencode/skills/style-and-palette/SKILL.md`): measure, name the closest preset, give hexes as one line in a code block ready for Paste, offer to apply, else give the Paste steps.
+
 ## Constraints
 
 - Python 3.12, FastAPI, vanilla JS, no build step, no new dependencies.
 - One GPU job at a time; the grade is CPU work inside the job's save phase.
 - `static/palette.js` already exists (command palette), so the new frontend
   file is `static/studio-color-palette.js` and the module `app/color_palette.py`.
-- Update `docs/guides/studio.md` and `docs/assistant-map.md`.
+- Update `docs/guides/studio.md`, `docs/assistant-map.md`, `docs/guides/kira.md`, `docs/guides/mcp.md`.
+- New tool names must be listed in `.opencode/agents/kira-guide.md` permissions (enforced by a test).
 
 ## Left to the builder
 

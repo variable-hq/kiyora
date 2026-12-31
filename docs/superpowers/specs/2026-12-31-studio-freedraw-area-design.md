@@ -24,6 +24,12 @@ the shape the operator drew, so only the tree changes.
 
 - Area edits rendered by stable-diffusion.cpp currently skip the paste-back and save the bare crop (`_write_sdcpp_outputs` in `app/jobs.py` never calls `region_edit.composite`). This PR moves the paste-back into one method shared by both output writers, so rectangle and lasso edits behave the same on either engine (user decision: fix in this PR).
 
+## Kira
+
+- Kira can't draw. It gives steps instead: open **Area** → **Free draw** → trace the target → **Use this area**.
+- Kira's Studio snapshot reports the selected scene's area as `{shape, w, h, stale}`, never the points, so Kira knows whether one is set.
+- Agent tools don't expose item params today (`slim_project`), so lasso points never reach Kira or MCP callers.
+
 ## Non-goals
 
 - Brush / paint masks, erasing, multiple shapes, holes.

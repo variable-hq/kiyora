@@ -20,7 +20,7 @@ Driven by a prompt, with no layer editor.
 
 - A "Remove object" action. That is an ordinary area edit with a removal prompt.
 - A layer editor, a compose stack or a flatten step. Pieces are combined through existing references plus a prompt. flux3_edit takes at most 2 references, so three or more pieces are combined step by step.
-- Extract in the Create panel, on video, or through Kira/MCP typed tools (they can call the HTTP route directly).
+- Extract in the Create panel or on video.
 - Segmentation models (SAM, GroundingDINO) or native transparent-layer models.
 
 ## Anti-goals
@@ -77,6 +77,14 @@ Option A was chosen because it keeps the source item untouched, keeps the one jo
   - The Area section gets an Extract row: target input and **Extract to cast** button, with a per-item status line.
   - The Cast row shows a 32 px thumbnail on a checkerboard when the asset has a reference.
   - On refresh, succeeded unfiled extractions are filed once.
+
+## Kira
+
+- New write tool `kiyora_studio_extract(project_id, item_id, target, name?, wait_seconds?)`, shared with MCP and hidden in read-only mode.
+- It uses the item's saved area (rectangle or lasso). With no area it gets the same 400 as the UI, and Kira gives the user the area steps.
+- If the job finishes within the wait, the tool files it into Cast itself. Otherwise the UI files it on the next refresh.
+- Paid profiles are refused under Kira's agent scope.
+- Kira's Studio snapshot lists the 5 newest extractions as `{target, name, status}`.
 
 ## Dependency on PR 3
 
