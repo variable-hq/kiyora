@@ -75,6 +75,7 @@ from . import (
     stack,
     stitch,
     studio,
+    studio_extract,
     studio_transfer,
     sysmon,
     titles,
@@ -2167,12 +2168,16 @@ def _resolve_job_engine(profile, backend, explicit: str | None) -> str:
 
 def _make_job(data: JobCreate) -> dict:
     profile = registry.get(data.profile, check_models=False)
-    _require_agent_scope(profile)
     backend = _resolve_job_backend(profile, data.backend)
     if profile.utility:
         backend = next(
             (item for item in backends.backends.values() if item.is_local), backend
         )
+    if (data.params or {}).get("extract") and not (
+        backend.is_local and backend.tier != "paid" and profile.tier != "paid"
+    ):
+        raise WorkflowError(studio_extract.LOCAL_ONLY)
+    _require_agent_scope(profile)
     _require_agent_scope(profile, backend)
     engine_id = _resolve_job_engine(profile, backend, data.engine)
     if profile.tier == "paid" and backend.is_local:
@@ -7106,16 +7111,55 @@ def _studio_detail(project_id: str) -> dict:
             "kind": upload.get("kind") or "image",
             "url": f"/media/inputs/{upload['id']}",
         })
+    assets = db.list_project_assets(project_id)
     return {
         **project,
         "items": items,
-        "assets": db.list_project_assets(project_id),
+        "assets": assets,
+        "extractions": _studio_extraction_entries(project_id, assets),
         "pins": pins,
         "template_meta": template,
         "active": active,
         "output_media": studio.output_media(project),
         "stitch_ready": clips,
     }
+
+
+def _studio_extraction_entries(
+    project_id: str, assets: list[dict],
+) -> list[dict]:
+    jobs = db.project_jobs_by_source(project_id, "studio-extract", limit=20)
+    seen = {job["id"] for job in jobs}
+    for job in db.unfiled_extractions(project_id):
+        if job["id"] not in seen:
+            jobs.append(job)
+            seen.add(job["id"])
+    asset_by_job = {
+        asset["source_job_id"]: asset
+        for asset in assets
+        if asset.get("source_job_id")
+    }
+    entries: list[dict] = []
+    for job in jobs:
+        params = job.get("params") or {}
+        extract = params.get("extract") if isinstance(params, dict) else None
+        if not isinstance(extract, dict):
+            extract = {}
+        asset = asset_by_job.get(job["id"])
+        snap = _job_snapshot(job)
+        outputs = snap.get("outputs") or []
+        entries.append({
+            "job_id": job["id"],
+            "item_id": extract.get("item_id"),
+            "target": extract.get("target") or "",
+            "name": extract.get("name") or "",
+            "status": job.get("status"),
+            "error": job.get("error"),
+            "output_url": outputs[0].get("url") if outputs else None,
+            "filed": bool(extract.get("filed_asset_id")),
+            "asset_id": asset["id"] if asset else None,
+        })
+    return entries
 
 
 def _studio_require_item(project_id: str, item_id: str) -> dict:
@@ -7177,10 +7221,7 @@ def _register_derived_upload(data: bytes, name: str, like: dict) -> dict:
     })
 
 
-async def _studio_region_inputs(
-    profile, region: dict, prompt: str, refs: list[str]
-) -> tuple[list[str], str, dict]:
-    """Turn a marked area into a crop reference plus the full image as context."""
+def _require_region_profile(profile) -> None:
     if (
         profile.id == editor_inpaint.CANDIDATE_PROFILE
         or not profile.max_inputs()
@@ -7191,6 +7232,24 @@ async def _studio_region_inputs(
             "An area can only be applied with an image-edit profile "
             "(for example Flux 3 Klein (Ref)). Pick one, or clear the area.",
         )
+
+
+def _studio_profile_request_id(
+    project: dict, item: dict, payload: dict, *, produce: bool,
+) -> str:
+    requested = payload.get("profile")
+    if requested is not None and not isinstance(requested, str):
+        raise HTTPException(400, "profile must be a string")
+    if (requested is None or not requested.strip()) and item.get("profile"):
+        requested = str(item["profile"])
+    return _studio_profile_id(project, requested, produce=produce)
+
+
+async def _studio_region_inputs(
+    profile, region: dict, prompt: str, refs: list[str], *, extract: bool = False
+) -> tuple[list[str], str, dict]:
+    """Turn a marked area into a crop reference plus the full image as context."""
+    _require_region_profile(profile)
     source = _studio_region_source(region)
     if source is None:
         raise HTTPException(400, "The image this area was drawn on is gone; select it again")
@@ -7207,7 +7266,13 @@ async def _studio_region_inputs(
     ordered = [crop["id"], full["id"]]
     ordered += [ref for ref in refs if ref not in ordered]
     ordered = ordered[:limit]
-    if len(ordered) > 1:
+    if extract:
+        hint = (
+            studio_extract.EXTRACT_AREA_HINT
+            if len(ordered) > 1
+            else studio_extract.EXTRACT_SINGLE_HINT
+        )
+    elif len(ordered) > 1:
         hint = (
             "Edit only the first image, which is a crop of the whole picture shown in "
             "the second image. Use the second image for context and keep lighting, "
@@ -7248,16 +7313,13 @@ async def _studio_job(
     payload: dict,
     *,
     produce: bool,
+    extract: dict | None = None,
+    backend_id: str | None = None,
 ) -> dict:
-    requested_profile = payload.get("profile")
-    if requested_profile is not None and not isinstance(requested_profile, str):
-        raise HTTPException(400, "profile must be a string")
-    if (requested_profile is None or not requested_profile.strip()) and item.get("profile"):
-        requested_profile = str(item["profile"])
-    profile_id = _studio_profile_id(project, requested_profile, produce=produce)
+    profile_id = _studio_profile_request_id(project, item, payload, produce=produce)
     preliminary = registry.get(profile_id, check_models=False)
     _require_agent_scope(preliminary)
-    backend = _resolve_job_backend(preliminary, None)
+    backend = _resolve_job_backend(preliminary, backend_id)
     _require_agent_scope(preliminary, backend)
     studio_engine = _resolve_job_engine(preliminary, backend, None)
     evidence = (
@@ -7277,29 +7339,51 @@ async def _studio_job(
     }
     if payload.get("seed") is not None:
         merged_item["params"]["seed"] = payload["seed"]
+    region = (merged_item.get("params") or {}).get("region")
+    target = ""
+    extract_name = ""
+    if extract is not None:
+        try:
+            target = studio_extract.clean_target(extract.get("target"))
+        except studio_extract.ExtractError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        extract_name = str(extract.get("name") or "").strip() or target
+        if not region:
+            raise HTTPException(400, studio_extract.NO_AREA)
     references = payload.get("reference_ids")
     if references is not None and not isinstance(references, list):
         raise HTTPException(400, "reference_ids must be a list")
     if not references:
         # An empty selection means "follow the project order", not "no refs".
         references = item.get("reference_ids") or None
+    resolve_item = {**merged_item, "asset_ids": []} if extract is not None else merged_item
     try:
-        resolved = studio.resolve_generation(project, merged_item, profile, references)
+        resolved = studio.resolve_generation(project, resolve_item, profile, references)
     except studio.StudioError as exc:
         raise HTTPException(400, str(exc)) from exc
-    revision = str(payload.get("revision") or "").strip()
-    prompt = resolved["prompt"]
-    if revision:
-        if len(revision) > 2000:
-            raise HTTPException(400, "Revision is too long (max 2000 characters).")
-        prompt = f"{prompt}\n\nAdditional direction: {revision}" if prompt else revision
-    composed_prompt = prompt_style.compose_prompt(prompt, resolved["style"])
-    if prompt_style.is_blank(composed_prompt) and not profile.prompt_optional:
+    if extract is not None:
+        prompt = studio_extract.instruction(target)
+    else:
+        revision = str(payload.get("revision") or "").strip()
+        prompt = resolved["prompt"]
+        if revision:
+            if len(revision) > 2000:
+                raise HTTPException(400, "Revision is too long (max 2000 characters).")
+            prompt = f"{prompt}\n\nAdditional direction: {revision}" if prompt else revision
+        composed_prompt = prompt_style.compose_prompt(prompt, resolved["style"])
+        if prompt_style.is_blank(composed_prompt) and not profile.prompt_optional:
+            raise HTTPException(400, "Give this item a prompt or lock a direction first")
+    if len(prompt) > 8000:
+        raise HTTPException(400, "Prompt is too long (max 8000 characters).")
         raise HTTPException(400, "Give this item a prompt or lock a direction first")
     if len(prompt) > 8000:
         raise HTTPException(400, "Prompt is too long (max 8000 characters).")
     params = resolved["params"]
-    if not produce and payload.get("seed") is None:
+    if extract is not None:
+        for key in ("style", "style_negative", "palette", "palette_grade"):
+            params.pop(key, None)
+        params["seed"] = random.randint(0, 2**63 - 1)
+    elif not produce and payload.get("seed") is None:
         # A draft take needs a real seed in its job params so locking it can
         # reproduce the look later; -1 is resolved inside build_workflow only.
         params["seed"] = random.randint(0, 2**63 - 1)
@@ -7307,34 +7391,62 @@ async def _studio_job(
         # Pin produced takes too: every studio job carries the seed it used.
         params["seed"] = random.randint(0, 2**63 - 1)
     refs = resolved["reference_ids"]
-    region = (merged_item.get("params") or {}).get("region")
-    if region:
+    if extract is not None:
+        refs, prompt, plan = await _studio_region_inputs(
+            profile, region, prompt, [], extract=True
+        )
+        params["region_edit"] = plan
+        params["extract"] = {
+            "target": target,
+            "name": extract_name,
+            "item_id": item["id"],
+        }
+    elif region:
         refs, prompt, plan = await _studio_region_inputs(profile, region, prompt, refs)
         params["region_edit"] = plan
+    style_fields = (
+        {}
+        if extract is not None
+        else {
+            "style": resolved["style"],
+            "style_negative": resolved["style_negative"],
+        }
+    )
     job = await _make_runtime_job(JobCreate(
         profile=profile.id,
         prompt=prompt,
-        style=resolved["style"],
-        style_negative=resolved["style_negative"],
+        **style_fields,
         negative=resolved["negative"],
         params=params,
         presets=resolved["presets"],
-        loras=resolved["loras"],
-        lora_mode=resolved["lora_mode"],
+        loras=[] if extract is not None else resolved["loras"],
+        lora_mode="off" if extract is not None else resolved["lora_mode"],
         input_id=refs[0] if refs else None,
         inputs=refs,
         parent_id=item.get("chosen_job_id"),
         project_id=project["id"],
-        item_id=item["id"],
-        recipe_id=item.get("recipe_id"),
-        recipe_name=item.get("recipe_name"),
+        item_id=None if extract is not None else item["id"],
+        recipe_id=None if extract is not None else item.get("recipe_id"),
+        recipe_name=None if extract is not None else item.get("recipe_name"),
+        backend=backend_id,
         engine=studio_engine,
-        source="studio-draft" if not produce else "studio",
+        source=(
+            "studio-extract"
+            if extract is not None
+            else "studio-draft" if not produce else "studio"
+        ),
     ))
-    db.update_project_item(item["id"], status="queued")
+    if extract is None:
+        db.update_project_item(item["id"], status="queued")
     db.touch_project(project["id"])
-    event("studio_job", project=project["id"], item=item["id"],
-          job_id=job["id"], profile=profile.id, produce=produce)
+    event(
+        "studio_job",
+        project=project["id"],
+        item=None if extract is not None else item["id"],
+        job_id=job["id"],
+        profile=profile.id,
+        produce=produce,
+    )
     return job
 
 
@@ -8029,6 +8141,75 @@ async def studio_generate_item(project_id: str, item_id: str, payload: dict | No
     item = _studio_require_item(project_id, item_id)
     async with _agent_admission():
         return await _studio_job(project, item, payload or {}, produce=True)
+
+
+@app.post("/api/studio/projects/{project_id}/items/{item_id}/extract")
+async def studio_extract_item(
+    project_id: str, item_id: str, payload: dict | None = None,
+):
+    project = _require_studio_project(project_id)
+    item = _studio_require_item(project_id, item_id)
+    data = payload or {}
+    try:
+        target = studio_extract.clean_target(data.get("target"))
+    except studio_extract.ExtractError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    region = (item.get("params") or {}).get("region")
+    if not region:
+        raise HTTPException(400, studio_extract.NO_AREA)
+    profile_id = _studio_profile_request_id(project, item, data, produce=True)
+    try:
+        preliminary = registry.get(profile_id, check_models=False)
+    except WorkflowError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _studio_check_profile(project, preliminary)
+    try:
+        backend = _resolve_job_backend(preliminary, None)
+    except WorkflowError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (
+        backend.is_local
+        and backend.tier != "paid"
+        and preliminary.tier != "paid"
+    ):
+        raise HTTPException(400, studio_extract.LOCAL_ONLY)
+    _require_region_profile(preliminary)
+    try:
+        await asyncio.to_thread(postprocess.ensure_background_removal)
+    except postprocess.PostprocessError as exc:
+        reason = str(exc)
+        missing = isinstance(exc, postprocess.BackgroundRemovalMissing) or any(
+            token in reason.lower()
+            for token in ("rembg", "onnxruntime", "no module named")
+        )
+        if missing:
+            raise HTTPException(400, studio_extract.REMBG_MISSING) from exc
+        raise HTTPException(
+            400, studio_extract.NOT_READY.format(reason=reason)
+        ) from exc
+    raw_name = str(data.get("name") or "").strip()
+    existing = [asset["name"] for asset in db.list_project_assets(project_id)]
+    name = studio_extract.cast_name(raw_name or target, existing)
+    async with _agent_admission():
+        job = await _studio_job(
+            project,
+            item,
+            {"profile": data.get("profile")},
+            produce=True,
+            extract={"target": target, "name": name},
+            backend_id=backend.id,
+        )
+    event(
+        "studio_extract_queued",
+        project=project_id,
+        item=item_id,
+        job_id=job["id"],
+        target=target,
+        asset_name=name,
+        profile=job.get("profile"),
+        backend=job.get("backend"),
+    )
+    return job
 
 
 @app.post("/api/studio/projects/{project_id}/items/{item_id}/accept")

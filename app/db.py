@@ -1230,6 +1230,31 @@ def project_job_ids(project_id: str) -> list[str]:
     return [row["id"] for row in rows]
 
 
+def project_jobs_by_source(
+    project_id: str, source: str, limit: int = 20,
+) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE project_id = ? AND source = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (project_id, source, max(1, min(int(limit), 200))),
+        ).fetchall()
+    return [_decode(row) for row in rows]  # type: ignore[misc]
+
+
+def unfiled_extractions(project_id: str) -> list[dict[str, Any]]:
+    """Every succeeded extraction of a project that is not recorded as filed."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE project_id = ? AND source = 'studio-extract' "
+            "AND status = 'succeeded' "
+            "AND json_extract(params, '$.extract.filed_asset_id') IS NULL "
+            "ORDER BY created_at DESC, rowid DESC",
+            (project_id,),
+        ).fetchall()
+    return [_decode(row) for row in rows]  # type: ignore[misc]
+
+
 def next_item_position(project_id: str) -> int:
     with connect() as conn:
         row = conn.execute(

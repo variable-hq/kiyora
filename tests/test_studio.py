@@ -3846,3 +3846,363 @@ async def test_extract_output_requires_area_plan(temp_db_for_api):
     worker = JobManager(main.registry, main.backends, main.lora_registry)
     with pytest.raises(studio_extract.ExtractError, match="lost its area plan"):
         await worker._extract_output({"params": {"extract": {"target": "x"}}}, b"")
+
+
+def _extract_case(client, monkeypatch, *, profile="flux3_edit", region=True,
+                  name="area-src", params=None):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    monkeypatch.setattr(main.postprocess, "ensure_background_removal", lambda: None)
+    _real_png_upload(name)
+    project = client.post("/api/studio/projects", json={
+        "name": "Extract", "template": "edit",
+    }).json()
+    base = f"/api/studio/projects/{project['id']}"
+    item_payload = {
+        "upload_ids": [name],
+        "prompt": "a red chair on a rug",
+        "profile": profile,
+        "params": params or {},
+    }
+    item = client.post(f"{base}/batch-edit", json=item_payload).json()["items"][0]
+    if region:
+        current = db.get_project_item(item["id"])["params"]
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {
+            **current,
+            "region": {
+                "shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4,
+                "source": f"upload:{name}",
+            },
+        }})
+        assert saved.status_code == 200, saved.text
+    return project, item, base
+
+
+def test_extract_queues_project_job_with_extract_params(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["source"] == "studio-extract"
+        assert job["item_id"] is None
+        assert job["project_id"] == project["id"]
+        assert job["params"]["extract"]["name"] == "Red chair"
+        assert job["params"]["extract"]["target"] == "the red chair"
+        assert job["params"]["extract"]["item_id"] == item["id"]
+        assert job["params"]["region_edit"]
+        assert job["params"]["loras"] == []
+        assert job["params"]["lora_mode"] == "off"
+        assert "Isolate the red chair" in job["prompt"]
+        assert "a red chair on a rug" not in job["prompt"]
+        assert "Work only from the first image" in job["prompt"]
+
+        detail = client.get(base).json()
+        assert detail["extractions"][0]["job_id"] == job["id"]
+        assert detail["extractions"][0]["status"] == "queued"
+        assert detail["extractions"][0]["target"] == "the red chair"
+        assert detail["extractions"][0]["name"] == "Red chair"
+        assert detail["extractions"][0]["item_id"] == item["id"]
+        assert detail["extractions"][0]["asset_id"] is None
+        assert detail["extractions"][0]["filed"] is False
+
+
+def test_extract_job_leaves_the_item_untouched(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.get_project_item(item["id"])
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        after = db.get_project_item(item["id"])
+        for key in ("status", "chosen_job_id", "chosen_upload_id"):
+            assert after[key] == before[key]
+        assert after["params"] == before["params"]
+        assert db.jobs_for_item(item["id"]) == []
+
+
+def test_extract_refuses_without_background_removal(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.count_jobs()
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal",
+            lambda: (_ for _ in ()).throw(main.postprocess.BackgroundRemovalMissing("missing")),
+        )
+        missing = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert missing.status_code == 400
+        assert "Install the optional postprocess extra" in missing.text
+        assert db.count_jobs() == before
+
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal",
+            lambda: (_ for _ in ()).throw(
+                main.postprocess.PostprocessError("download failed")
+            ),
+        )
+        unready = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert unready.status_code == 400
+        assert "Background removal could not start: download failed" in unready.text
+        assert db.count_jobs() == before
+
+
+def test_extract_job_ignores_item_style_seed_and_palette(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    params = {
+        "seed": 7,
+        "negative": "blurry",
+        "style": "noir",
+        "style_negative": "soft focus",
+        "palette": "warm",
+        "palette_grade": {"lut": "warm"},
+        "loras": [{"id": "style-a", "weight": 0.7}],
+        "lora_mode": "manual",
+    }
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch, params=params)
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["prompt"].startswith("Isolate the red chair")
+        assert "a red chair on a rug" not in job["prompt"]
+        assert job["negative"] == "blurry"
+        assert job["params"]["seed"] != 7
+        assert "style" not in job["params"]
+        assert "style_negative" not in job["params"]
+        assert "palette" not in job["params"]
+        assert "palette_grade" not in job["params"]
+        assert job["params"]["loras"] == []
+        assert job["params"]["lora_mode"] == "off"
+        assert db.get_project_item(item["id"])["params"]["seed"] == 7
+
+
+LOCAL_ONLY = {"X-Kiyora-Agent-Scope": "local"}
+
+
+@pytest.mark.parametrize("headers", [None, LOCAL_ONLY], ids=["ui", "agent"])
+def test_extract_refuses_non_local_targets(temp_db_for_api, monkeypatch, headers):
+    import copy
+
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.count_jobs()
+        path = f"{base}/items/{item['id']}/extract"
+
+        paid_profile = copy.copy(main.registry.profiles["flux3_edit"])
+        paid_profile.id = "flux3_edit_paid_test"
+        paid_profile.tier = "paid"
+        paid_profile.default_backend = None
+        monkeypatch.setitem(main.registry.profiles, paid_profile.id, paid_profile)
+        refused = client.post(path, json={
+            "target": "the red chair", "profile": paid_profile.id,
+        }, headers=headers)
+        assert refused.status_code == 400
+        assert "Extract runs on local backends only." in refused.text
+        assert db.count_jobs() == before
+        assert db.paid_recent(10) == []
+
+        for backend_id, tier in (("remote-paid", "paid"), ("remote-std", "standard")):
+            remote = Backend(
+                id=backend_id, label=backend_id, url="http://127.0.0.1:9999",
+                kind="remote", tier=tier, enabled=True, check_models=False,
+                rating="public", origin="core",
+            )
+            monkeypatch.setitem(main.backends.backends, backend_id, remote)
+            monkeypatch.setattr(main.backends, "default_id", backend_id)
+            refused = client.post(path, json={"target": "the red chair"}, headers=headers)
+            assert refused.status_code == 400
+            assert "Extract runs on local backends only." in refused.text
+            assert db.count_jobs() == before
+            assert db.paid_recent(10) == []
+
+        monkeypatch.setattr(main.backends, "default_id", "local")
+        allowed = client.post(path, json={"target": "the red chair"}, headers=headers)
+        assert allowed.status_code == 200, allowed.text
+        job = db.get_job(allowed.json()["id"])
+        assert job["backend"] == "local" and job["mode"] == "local"
+        assert db.count_jobs() == before + 1
+
+
+def test_extract_backend_is_pinned_after_readiness_wait(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+    from app.schemas import JobCreate
+    from app.workflows import WorkflowError
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        remote = Backend(
+            id="remote-std", label="remote", url="http://127.0.0.1:9999",
+            kind="remote", tier="standard", enabled=True, check_models=False,
+            rating="public", origin="core",
+        )
+        monkeypatch.setitem(main.backends.backends, "remote-std", remote)
+
+        def switch_default():
+            main.backends.default_id = "remote-std"
+
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal", switch_default,
+        )
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["backend"] == "local"
+        assert main.backends.default_id == "remote-std"
+
+        before = db.count_jobs()
+        with pytest.raises(WorkflowError, match="Extract runs on local backends only"):
+            main._make_job(JobCreate(
+                profile="flux3_edit",
+                prompt="Isolate x",
+                params={"extract": {"target": "x", "name": "X", "item_id": "i"}},
+                backend="remote-std",
+            ))
+        assert db.count_jobs() == before
+
+
+def test_extraction_follows_batch_pause_and_cancel(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        first = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert first.status_code == 200, first.text
+        first_id = first.json()["id"]
+        assert db.count_active_project_jobs(project["id"]) == 1
+        assert db.claim_next_job() is None
+        assert db.get_job(first_id)["status"] == "queued"
+
+        studio.set_batch_paused(project["id"], False)
+        claimed = db.claim_next_job()
+        assert claimed and claimed["id"] == first_id
+        assert claimed["status"] == "running"
+
+        studio.set_batch_paused(project["id"], True)
+        second = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        second_id = second.json()["id"]
+        assert db.count_active_project_jobs(project["id"]) == 2
+        cancelled = db.cancel_queued_project_jobs(project["id"])
+        assert cancelled == [second_id]
+        assert db.get_job(second_id)["status"] == "cancelled"
+        assert db.get_job(first_id)["status"] == "running"
+        assert db.count_active_project_jobs(project["id"]) == 1
+
+
+def test_project_detail_lists_every_unfiled_extraction(temp_db_for_api):
+    from app import main
+
+    project = studio.create_project("Extraction archive", "edit")
+    base_time = "2026-01-01T00:"
+    for index in range(25):
+        job_id = f"new{index:02d}" + "0" * 27
+        db.create_job({
+            "id": job_id,
+            "profile": "flux3_edit",
+            "prompt": "Isolate x",
+            "status": "succeeded",
+            "source": "studio-extract",
+            "project_id": project["id"],
+            "params": {"extract": {
+                "target": f"new {index}", "name": f"New {index}", "item_id": "item",
+                "filed_asset_id": f"asset-{index}",
+            }},
+            "created_at": f"{base_time}{index:02d}:00.000+00:00",
+        })
+    older_id = "older-unfiled" + "0" * 19
+    db.create_job({
+        "id": older_id,
+        "profile": "flux3_edit",
+        "prompt": "Isolate x",
+        "status": "succeeded",
+        "source": "studio-extract",
+        "project_id": project["id"],
+        "params": {"extract": {
+            "target": "older", "name": "Older", "item_id": "item",
+        }},
+        "created_at": "2025-01-01T00:00:00.000+00:00",
+    })
+    db.update_job(older_id, outputs=[f"{older_id}/cut.png"])
+    filed_id = "older-filed" + "0" * 21
+    db.create_job({
+        "id": filed_id,
+        "profile": "flux3_edit",
+        "prompt": "Isolate x",
+        "status": "succeeded",
+        "source": "studio-extract",
+        "project_id": project["id"],
+        "params": {"extract": {
+            "target": "filed", "name": "Filed", "item_id": "item",
+            "filed_asset_id": "asset-1",
+        }},
+        "created_at": "2024-01-01T00:00:00.000+00:00",
+    })
+
+    entries = main._studio_detail(project["id"])["extractions"]
+    by_id = {entry["job_id"]: entry for entry in entries}
+    assert len(entries) == 21
+    assert by_id[older_id]["filed"] is False
+    assert by_id[older_id]["output_url"] == f"/media/outputs/{older_id}/cut.png"
+    assert filed_id not in by_id
+    assert [job["id"] for job in db.unfiled_extractions(project["id"])] == [older_id]
+
+
+def test_extract_needs_target_area_and_edit_profile(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch, region=False)
+        path = f"{base}/items/{item['id']}/extract"
+        blank = client.post(path, json={"target": "   "})
+        assert blank.status_code == 400
+        assert blank.json()["detail"] == (
+            'Name what to extract, for example "the red chair".'
+        )
+        no_area = client.post(path, json={"target": "the red chair"})
+        assert no_area.status_code == 400
+        assert "Mark an area around what to extract first." in no_area.text
+
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {
+            "region": {
+                "shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4,
+                "source": "upload:area-src",
+            },
+        }})
+        assert saved.status_code == 200
+        wrong_profile = client.post(path, json={
+            "target": "the red chair", "profile": "sdxl_fast",
+        })
+        assert wrong_profile.status_code == 400
+        assert "image-edit profile" in wrong_profile.text
+        assert db.count_jobs() == 0
