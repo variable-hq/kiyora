@@ -783,7 +783,7 @@
             <button type="button" id="btn-region-mode-lasso" aria-pressed="false">Free draw</button>
           </div>
         </div>
-        <p class="tiny muted">Drag a box, or switch to Free draw and trace around the part this prompt should change. Arrow keys move and resize the box. The whole image still goes along as context.</p>
+        <p class="tiny muted" id="region-hint">Drag a box. ← → ↑ ↓ move, Alt + arrows resize.</p>
         <div class="region-frame" id="region-frame" tabindex="0"
              aria-label="Image: drag to select an area">
           <img id="region-image" alt="Source image for area selection" draggable="false">
@@ -796,7 +796,10 @@
         </div>
         <div class="row wrap region-readout-row">
           <span class="mono tiny" id="region-readout" aria-live="polite">Whole image</span>
-          <button class="ghost small" id="btn-region-clear" type="button">Clear</button>
+          <span class="region-readout-actions">
+            <span class="tiny muted"><kbd class="kbd">Esc</kbd> to close</span>
+            <button class="ghost small" id="btn-region-clear" type="button">Clear</button>
+          </span>
         </div>
       </div>
       <div class="modal-foot">

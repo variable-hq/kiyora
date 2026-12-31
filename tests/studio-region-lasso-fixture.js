@@ -13,8 +13,8 @@ function assert(condition, message) {
 const start = source.indexOf("const MIN = 0.02;");
 const end = source.indexOf("let dialog = null;", start);
 assert(start > 0 && end > start, "plain helper slice missing");
-const { thinLassoPoints, lassoResult, describe } = new Function(
-  `${source.slice(start, end)}; return { thinLassoPoints, lassoResult, describe };`,
+const { thinLassoPoints, lassoResult, describe, regionHint } = new Function(
+  `${source.slice(start, end)}; return { thinLassoPoints, lassoResult, describe, regionHint };`,
 )();
 
 const dense = [];
@@ -47,6 +47,31 @@ const scribble = [
 ];
 assert(lassoResult(scribble, "job:a") === null, "a 0.01-wide scribble should be null");
 
+const collinear = [];
+for (let i = 0; i <= 40; i += 1) {
+  collinear.push({ x: 0.1 + i * 0.01, y: 0.1 + i * 0.01 });
+}
+assert(lassoResult(collinear, "job:a") === null, "a collinear stroke should be null");
+assert(
+  lassoResult([{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.3 }, { x: 0.5, y: 0.5 }], "job:a") === null,
+  "a three-point straight stroke should be null",
+);
+
+// Bounding box passes MIN but the enclosed area is just under LASSO_MIN_AREA.
+const underArea = [
+  { x: 0.1, y: 0.1 },
+  { x: 0.2, y: 0.2 },
+  { x: 0.3, y: 0.3018 },
+];
+assert(lassoResult(underArea, "job:a") === null, "a shape under the minimum area should be null");
+
+const justOverArea = [
+  { x: 0.1, y: 0.1 },
+  { x: 0.2, y: 0.2 },
+  { x: 0.3, y: 0.3022 },
+];
+assert(lassoResult(justOverArea, "job:a") !== null, "a shape over the minimum area should pass");
+
 const triangle = [
   { x: 0.2, y: 0.3 },
   { x: 0.6, y: 0.3 },
@@ -65,5 +90,15 @@ assert(
 
 const label = describe(region, { width: 1000, height: 500 });
 assert(label.startsWith("Free-drawn · "), `lasso description was wrong: ${label}`);
+
+assert(
+  regionHint("rect") === "Drag a box. ← → ↑ ↓ move, Alt + arrows resize.",
+  `rectangle hint was wrong: ${regionHint("rect")}`,
+);
+assert(
+  regionHint("lasso") === "Drag to trace the area to change. Pointer only; use Rectangle for keyboard.",
+  `free-draw hint was wrong: ${regionHint("lasso")}`,
+);
+assert(regionHint("rect") !== regionHint("lasso"), "switching mode did not change the hint");
 
 console.log("Studio area lasso fixture: PASS");

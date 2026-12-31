@@ -1772,6 +1772,64 @@ def test_studio_ui_snapshot_flags_stale_area(temp_db):
     assert snapshot["selected_item"]["area"]["stale"] is True
 
 
+def test_studio_detail_area_source_follows_chosen_take(temp_db):
+    from app import main
+
+    _file_upload("drawn-source", "drawn.png")
+    project = studio.create_project("Area source", "edit")
+    item = studio.add_items(project["id"], [{
+        "kind": "edit",
+        "label": "Scene",
+        "reference_ids": ["drawn-source"],
+    }])[0]
+    region = {
+        "shape": "rect",
+        "x": 0.1,
+        "y": 0.1,
+        "w": 0.4,
+        "h": 0.4,
+        "source": "upload:drawn-source",
+    }
+    db.update_project_item(item["id"], params={"region": region})
+
+    detail = main._studio_detail(project["id"])
+    assert detail["items"][0]["area_source"] == {
+        "key": "upload:drawn-source",
+        "url": "/media/inputs/drawn-source",
+    }
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["area"]["stale"] is False
+
+    take_id = "e" * 32
+    db.create_job({
+        "id": take_id,
+        "profile": "sdxl_edit",
+        "prompt": "take",
+        "status": "succeeded",
+        "backend": "local",
+        "project_id": project["id"],
+        "item_id": item["id"],
+        "created_at": db.now_iso(),
+    })
+    db.update_job(take_id, outputs=[f"{take_id}/out.png"])
+    db.update_project_item(item["id"], chosen_job_id=take_id)
+
+    detail = main._studio_detail(project["id"])
+    assert detail["items"][0]["area_source"] == {
+        "key": f"job:{take_id}",
+        "url": f"/media/outputs/{take_id}/out.png",
+    }
+    assert detail["items"][0]["area_source"]["key"] != region["source"]
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["area"]["stale"] is True
+
+
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):
     from app import main
 
@@ -2875,6 +2933,38 @@ def test_studio_job_with_stale_lasso_source_is_rejected(temp_db_for_api, monkeyp
         assert saved.status_code == 200, saved.text
 
         made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 400
+        assert "select it again" in made.text
+
+
+def test_studio_job_with_deleted_area_source_is_rejected(temp_db_for_api, monkeypatch):
+    from app import main
+
+    original_get = main.registry.get
+    monkeypatch.setattr(
+        main.registry, "get",
+        lambda profile_id, check_models=True: original_get(profile_id, check_models=False),
+    )
+    _real_png_upload("kept-src")
+    _real_png_upload("deleted-src")
+    project = studio.create_project("Deleted source", "edit")
+    item = studio.add_items(project["id"], [{
+        "kind": "edit",
+        "label": "Scene",
+        "prompt": "make the sky violet",
+        "profile": "flux3_edit",
+        "reference_ids": ["kept-src"],
+    }])[0]
+    region = {"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.3, "source": "upload:deleted-src"}
+    db.update_project_item(item["id"], params={"region": region})
+    with db.connect() as conn:
+        conn.execute("DELETE FROM uploads WHERE id = ?", ("deleted-src",))
+
+    with TestClient(main.app) as client:
+        made = client.post(
+            f"/api/studio/projects/{project['id']}/items/{item['id']}/generate",
+            json={},
+        )
         assert made.status_code == 400
         assert "select it again" in made.text
 

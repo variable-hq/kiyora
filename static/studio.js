@@ -1697,19 +1697,7 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
 }
 
 function studioRegionSource(item) {
-  const project = STUDIO.project;
-  const succeeded = (item.jobs || []).filter(
-    (job) => job.status === "succeeded" && job.outputs?.[0]?.kind === "image",
-  );
-  const chosen = succeeded.find((job) => job.id === item.chosen_job_id);
-  if (chosen) return { key: "job:" + chosen.id, url: chosen.outputs[0].url };
-  const own = item.kind === "edit" ? (item.reference_ids || [])[0] : null;
-  if (own) return { key: "upload:" + own, url: "/media/inputs/" + own };
-  if (project?.anchor?.upload_id && studioAnchorMedia(project) === "image") {
-    return { key: "upload:" + project.anchor.upload_id, url: "/media/inputs/" + project.anchor.upload_id };
-  }
-  if (succeeded[0]) return { key: "job:" + succeeded[0].id, url: succeeded[0].outputs[0].url };
-  return null;
+  return item?.area_source || null;
 }
 
 async function saveStudioRegion(item, region) {

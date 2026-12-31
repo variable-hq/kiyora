@@ -156,10 +156,26 @@ def test_studio_region_lasso_fixture():
 
 def test_studio_region_modal_has_mode_toggle():
     html = (ROOT / "templates/index.html").read_text()
+    js = (ROOT / "static/studio-region.js").read_text()
 
     assert 'id="btn-region-mode-rect"' in html
     assert 'id="btn-region-mode-lasso"' in html
     assert 'id="region-lasso"' in html
+    assert 'id="region-hint"' in html
+    assert '<kbd class="kbd">Esc</kbd>' in html
+    assert '"Drag a box. ← → ↑ ↓ move, Alt + arrows resize."' in js
+    assert (
+        '"Drag to trace the area to change. Pointer only; use Rectangle for keyboard."'
+        in js
+    )
+    assert "hint.textContent = regionHint(mode);" in js
+
+
+def test_studio_region_area_threshold_matches_server():
+    js = (ROOT / "static/studio-region.js").read_text()
+    py = (ROOT / "app/studio.py").read_text()
+    assert "const LASSO_MIN_AREA = 0.0001;" in js
+    assert "LASSO_MIN_AREA = 0.0001" in py
 
 
 def test_studio_region_preview_uses_shared_mark():

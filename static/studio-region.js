@@ -6,8 +6,14 @@
   "use strict";
 
   const MIN = 0.02;
+  // Mirrors LASSO_MIN_AREA in app/studio.py; the server still validates.
+  const LASSO_MIN_AREA = 0.0001;
   const NUDGE = 0.01;
   const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  const HINTS = {
+    rect: "Drag a box. ← → ↑ ↓ move, Alt + arrows resize.",
+    lasso: "Drag to trace the area to change. Pointer only; use Rectangle for keyboard.",
+  };
 
   const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
   const round = (value) => Math.round(value * 10000) / 10000;
@@ -46,11 +52,28 @@
     return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
   }
 
+  function polygonArea(points) {
+    if (!points || points.length < 3) return 0;
+    const [x0, y0] = points[0];
+    let total = 0;
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const [x1, y1] = points[i];
+      const [x2, y2] = points[i + 1];
+      total += Math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) / 2;
+    }
+    return total;
+  }
+
+  function regionHint(mode) {
+    return mode === "lasso" ? HINTS.lasso : HINTS.rect;
+  }
+
   function lassoResult(points, source) {
     if (!Array.isArray(points) || points.length < 3) return null;
     const bounds = lassoBounds(points);
     if (bounds.w < MIN || bounds.h < MIN) return null;
     const rounded = points.map(({ x, y }) => [round(x), round(y)]);
+    if (polygonArea(rounded) < LASSO_MIN_AREA) return null;
     const snap = lassoBounds(rounded.map(([x, y]) => ({ x, y })));
     return {
       shape: "lasso",
@@ -88,6 +111,7 @@
   let modeRectButton = null;
   let modeLassoButton = null;
   let readout = null;
+  let hint = null;
   let applyButton = null;
   let clearButton = null;
   let rect = null;
@@ -137,6 +161,7 @@
       box.classList.toggle("hidden", !rect);
       if (rect) place(box, rect);
     }
+    hint.textContent = regionHint(mode);
     const region = currentRegion();
     readout.textContent = describe(region, {
       width: image.naturalWidth,
@@ -300,6 +325,7 @@
     modeRectButton = $("#btn-region-mode-rect");
     modeLassoButton = $("#btn-region-mode-lasso");
     readout = $("#region-readout");
+    hint = $("#region-hint");
     applyButton = $("#btn-region-apply");
     clearButton = $("#btn-region-clear");
     for (const name of HANDLES) {
