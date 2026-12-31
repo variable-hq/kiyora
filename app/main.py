@@ -5269,7 +5269,7 @@ async def retry_job(job_id: str, payload: dict | None = None):
         if len(revision) > 2000:
             raise HTTPException(400, "Revision is too long (max 2000 characters).")
         prompt = f"{prompt}\n\nAdditional direction: {revision}"
-        if style_parts is None and len(prompt) > 8000:
+        if len(prompt) > 8000:
             raise HTTPException(400, "Revised prompt is too long.")
     parent_id = job.get("parent_id")
     if parent_id and not db.get_job(parent_id):

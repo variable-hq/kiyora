@@ -88,4 +88,45 @@ const texts = descendants.map((node) => node.textContent).filter(Boolean).join("
 assert(!/suffix/i.test(texts), "recipe help still says suffix");
 assert(texts.includes("The Style is added to the scene prompt when generating."), "Style help missing");
 
+function collect(node) {
+  const nodes = [node];
+  for (const child of node.children || []) nodes.push(...collect(child));
+  return nodes;
+}
+
+function lookCells(box) {
+  const lists = collect(box).filter((node) => node.tagName === "DL");
+  assert(lists.length === 1, "expected one Style rows list");
+  return lists[0].children;
+}
+
+STUDIO.recipes = [];
+const emptyBox = renderStudioRecipe(item);
+const emptyCells = lookCells(emptyBox);
+const emptyStyleIndex = emptyCells.findIndex(
+  (node) => node.tagName === "DT" && node.textContent === "Style",
+);
+assert(emptyStyleIndex >= 0, "empty catalog hid the Style row");
+const emptyStyleValue = emptyCells[emptyStyleIndex + 1];
+assert(emptyStyleValue.title === item.params.style, "empty catalog lost the full Style title");
+assert(emptyStyleValue.textContent.endsWith("…"), "empty catalog lost the Style truncation");
+const emptyNegativeIndex = emptyCells.findIndex(
+  (node) => node.tagName === "DT" && node.textContent === "Style negative",
+);
+assert(emptyNegativeIndex >= 0, "empty catalog hid the Style negative row");
+const emptyNegativeValue = emptyCells[emptyNegativeIndex + 1];
+assert(
+  emptyNegativeValue.title === item.params.style_negative,
+  "empty catalog lost the full Style negative title",
+);
+
+const unstyledBox = renderStudioRecipe({
+  ...item,
+  recipe_id: null,
+  recipe_name: "",
+  params: {},
+});
+const unstyledLists = collect(unstyledBox).filter((node) => node.tagName === "DL");
+assert(unstyledLists.length === 0, "unstyled item should have no Style rows");
+
 console.log("Studio recipe style fixture: PASS");

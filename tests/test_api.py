@@ -1691,6 +1691,31 @@ def test_retry_revision_appends_to_user_prompt(temp_db_for_api, monkeypatch):
     assert revision.json()["prompt"] == "anime a fox\n\nAdditional direction: more neon"
 
 
+def test_styled_revision_over_user_prompt_limit_returns_400(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app import db
+    from app.main import app
+
+    with TestClient(app) as client:
+        created = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a" * 7990,
+            style="{prompt}",
+        )
+        assert created.status_code == 200, created.text
+        before = db.count_jobs()
+        revised = client.post(
+            f"/api/jobs/{created.json()['id']}/retry",
+            json={"revision": "more neon"},
+        )
+        after = db.count_jobs()
+
+    assert revised.status_code == 400
+    assert "too long" in revised.json()["detail"]
+    assert after == before
+
+
 def test_modes_and_pages_offer_paid_when_a_remote_backend_exists(
     temp_db_for_api, tmp_path, monkeypatch
 ):
