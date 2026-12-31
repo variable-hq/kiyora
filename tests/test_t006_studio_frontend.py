@@ -142,6 +142,26 @@ def test_studio_recipe_params_and_profile_choice_fixture():
     assert "Studio recipe params and profile choice fixture: PASS" in result.stdout
 
 
+def test_studio_region_lasso_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-region-lasso-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio area lasso fixture: PASS" in result.stdout
+
+
+def test_studio_region_modal_has_mode_toggle():
+    html = (ROOT / "templates/index.html").read_text()
+
+    assert 'id="btn-region-mode-rect"' in html
+    assert 'id="btn-region-mode-lasso"' in html
+    assert 'id="region-lasso"' in html
+
+
 def test_studio_collect_params_preserves_recipe_look_keys():
     js = (ROOT / "static/studio.js").read_text()
 

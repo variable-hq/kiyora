@@ -777,14 +777,22 @@
         </button>
       </div>
       <div class="modal-body">
-        <p class="tiny muted">
-          Drag on the image to mark the part this prompt should change. Arrow keys move the box,
-          Alt + arrows resize it. The whole image still goes along as context.
-        </p>
+        <div class="row wrap">
+          <div class="seg" role="group" aria-label="Area shape">
+            <button type="button" id="btn-region-mode-rect" aria-pressed="true">Rectangle</button>
+            <button type="button" id="btn-region-mode-lasso" aria-pressed="false">Free draw</button>
+          </div>
+        </div>
+        <p class="tiny muted">Drag a box, or switch to Free draw and trace around the part this prompt should change. Arrow keys move and resize the box. The whole image still goes along as context.</p>
         <div class="region-frame" id="region-frame" tabindex="0"
-             aria-label="Image: drag to select a rectangular area">
+             aria-label="Image: drag to select an area">
           <img id="region-image" alt="Source image for area selection" draggable="false">
           <div class="region-box hidden" id="region-box"></div>
+          <svg id="region-lasso" class="region-lasso hidden" viewBox="0 0 1 1"
+               preserveAspectRatio="none" aria-hidden="true">
+            <path class="dim" d=""></path>
+            <polygon class="outline" points=""></polygon>
+          </svg>
         </div>
         <div class="row wrap region-readout-row">
           <span class="mono tiny" id="region-readout" aria-live="polite">Whole image</span>

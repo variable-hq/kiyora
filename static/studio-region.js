@@ -1,6 +1,7 @@
-/* Studio area selection: a rectangular region drawn on an item's source image.
- * The region is stored as fractions of the image (x, y, w, h in 0..1) so it
- * survives resizing and different output resolutions. */
+/* Studio area selection: a rectangle or free-drawn outline on an item's source
+ * image. The region is stored as fractions of the image (x, y, w, h in 0..1,
+ * plus polygon points for a lasso) so it survives resizing and different
+ * output resolutions. */
 (() => {
   "use strict";
 
@@ -11,22 +12,55 @@
   const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
   const round = (value) => Math.round(value * 10000) / 10000;
 
-  let dialog = null;
-  let frame = null;
-  let image = null;
-  let box = null;
-  let readout = null;
-  let applyButton = null;
-  let rect = null;
-  let session = null;
-  let drag = null;
-
   function describe(region, natural) {
     if (!region) return "Whole image";
+    const prefix = region.shape === "lasso" ? "Free-drawn · " : "";
     const percent = `${Math.round(region.w * 100)}% × ${Math.round(region.h * 100)}%`;
-    if (!natural || !natural.width) return percent;
+    if (!natural || !natural.width) return `${prefix}${percent}`;
     const pixels = `${Math.round(region.w * natural.width)} × ${Math.round(region.h * natural.height)} px`;
-    return `${percent} · ${pixels}`;
+    return `${prefix}${percent} · ${pixels}`;
+  }
+
+  function thinLassoPoints(points, minGap = 0.005, cap = 200) {
+    const kept = [];
+    for (const point of points || []) {
+      const last = kept[kept.length - 1];
+      if (!last || Math.hypot(point.x - last.x, point.y - last.y) + 1e-12 >= minGap) {
+        kept.push(point);
+      }
+    }
+    if (kept.length <= cap) return kept;
+    const out = [];
+    for (let i = 0; i < cap; i += 1) {
+      out.push(kept[Math.floor((i * kept.length) / cap)]);
+    }
+    return out;
+  }
+
+  function lassoBounds(points) {
+    if (!points || !points.length) return { x: 0, y: 0, w: 0, h: 0 };
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+
+  function lassoResult(points, source) {
+    if (!Array.isArray(points) || points.length < 3) return null;
+    const bounds = lassoBounds(points);
+    if (bounds.w < MIN || bounds.h < MIN) return null;
+    const rounded = points.map(({ x, y }) => [round(x), round(y)]);
+    const snap = lassoBounds(rounded.map(([x, y]) => ({ x, y })));
+    return {
+      shape: "lasso",
+      points: rounded,
+      x: round(snap.x),
+      y: round(snap.y),
+      w: round(snap.w),
+      h: round(snap.h),
+      source: source || "",
+    };
   }
 
   function place(element, region) {
@@ -36,12 +70,80 @@
     element.style.height = `${region.h * 100}%`;
   }
 
+  function lassoPath(points) {
+    if (!points || !points.length) return "";
+    const outline = points
+      .map(([x, y], index) => `${index ? "L" : "M"}${x} ${y}`)
+      .join(" ") + " Z";
+    return `M0 0H1V1H0Z ${outline}`;
+  }
+
+  let dialog = null;
+  let frame = null;
+  let image = null;
+  let box = null;
+  let lassoOverlay = null;
+  let lassoDim = null;
+  let lassoOutline = null;
+  let modeRectButton = null;
+  let modeLassoButton = null;
+  let readout = null;
+  let applyButton = null;
+  let clearButton = null;
+  let rect = null;
+  let lasso = null;
+  let mode = "rect";
+  let session = null;
+  let drag = null;
+
+  function currentRegion() {
+    if (mode === "lasso") {
+      if (!lasso || lasso.length < 3) return null;
+      return lassoResult(lasso, session?.source || "");
+    }
+    if (!rect) return null;
+    return {
+      shape: "rect",
+      x: round(rect.x),
+      y: round(rect.y),
+      w: round(rect.w),
+      h: round(rect.h),
+      source: session?.source || "",
+    };
+  }
+
+  function paintLasso() {
+    const points = lasso || [];
+    const visible = mode === "lasso" && points.length >= 2;
+    lassoOverlay.classList.toggle("hidden", !visible);
+    if (!visible) {
+      lassoDim.setAttribute("d", "");
+      lassoOutline.setAttribute("points", "");
+      return;
+    }
+    const pairs = points.map(({ x, y }) => [round(x), round(y)]);
+    lassoDim.setAttribute("d", lassoPath(pairs));
+    lassoOutline.setAttribute("points", pairs.map(([x, y]) => `${x},${y}`).join(" "));
+  }
+
   function paint() {
-    box.classList.toggle("hidden", !rect);
-    if (rect) place(box, rect);
-    readout.textContent = describe(rect, { width: image.naturalWidth, height: image.naturalHeight });
-    applyButton.textContent = rect ? "Use this area" : "Use whole image";
-    $("#btn-region-clear").disabled = !rect;
+    modeRectButton.setAttribute("aria-pressed", String(mode === "rect"));
+    modeLassoButton.setAttribute("aria-pressed", String(mode === "lasso"));
+    if (mode === "lasso") {
+      box.classList.add("hidden");
+      paintLasso();
+    } else {
+      lassoOverlay.classList.add("hidden");
+      box.classList.toggle("hidden", !rect);
+      if (rect) place(box, rect);
+    }
+    const region = currentRegion();
+    readout.textContent = describe(region, {
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+    });
+    applyButton.textContent = region ? "Use this area" : "Use whole image";
+    clearButton.disabled = mode === "lasso" ? !lasso || !lasso.length : !rect;
   }
 
   function point(event) {
@@ -79,6 +181,15 @@
 
   function onDown(event) {
     if (event.button !== undefined && event.button !== 0) return;
+    if (mode === "lasso") {
+      frame.setPointerCapture(event.pointerId);
+      drag = { mode: "lasso" };
+      rect = null;
+      lasso = [point(event)];
+      event.preventDefault();
+      paint();
+      return;
+    }
     const handle = event.target.dataset?.handle;
     const inside = event.target === box || box.contains(event.target);
     const origin = point(event);
@@ -91,6 +202,11 @@
 
   function onMove(event) {
     if (!drag) return;
+    if (drag.mode === "lasso") {
+      lasso = [...(lasso || []), point(event)];
+      paint();
+      return;
+    }
     const now = point(event);
     if (drag.mode === "draw") {
       const next = normalise(drag.origin, now);
@@ -109,10 +225,27 @@
 
   function onUp() {
     if (!drag) return;
+    if (drag.mode === "lasso") {
+      drag = null;
+      const thinned = thinLassoPoints(lasso || []);
+      lasso = lassoResult(thinned, session?.source || "") ? thinned : null;
+      paint();
+      return;
+    }
     drag = null;
     // A stray click leaves a sliver; drop anything below the minimum size.
     if (rect && (rect.w < MIN || rect.h < MIN)) rect = null;
     paint();
+  }
+
+  function onCancel() {
+    if (drag?.mode === "lasso") {
+      drag = null;
+      lasso = null;
+      paint();
+      return;
+    }
+    onUp();
   }
 
   function onKey(event) {
@@ -122,7 +255,7 @@
       close();
       return;
     }
-    if (!rect || event.target !== frame) return;
+    if (mode !== "rect" || !rect || event.target !== frame) return;
     const step = event.shiftKey ? NUDGE * 5 : NUDGE;
     const dx = { ArrowLeft: -step, ArrowRight: step }[event.key] || 0;
     const dy = { ArrowUp: -step, ArrowDown: step }[event.key] || 0;
@@ -144,13 +277,31 @@
     paint();
   }
 
+  function setMode(next) {
+    if (next !== "rect" && next !== "lasso") return;
+    if (mode !== next) {
+      mode = next;
+      rect = null;
+      lasso = null;
+      drag = null;
+    }
+    paint();
+    frame.focus();
+  }
+
   function bind() {
     dialog = $("#studio-region-modal");
     frame = $("#region-frame");
     image = $("#region-image");
     box = $("#region-box");
+    lassoOverlay = $("#region-lasso");
+    lassoDim = lassoOverlay.querySelector(".dim");
+    lassoOutline = lassoOverlay.querySelector(".outline");
+    modeRectButton = $("#btn-region-mode-rect");
+    modeLassoButton = $("#btn-region-mode-lasso");
     readout = $("#region-readout");
     applyButton = $("#btn-region-apply");
+    clearButton = $("#btn-region-clear");
     for (const name of HANDLES) {
       const handle = document.createElement("span");
       handle.className = `region-handle ${name}`;
@@ -160,7 +311,7 @@
     frame.addEventListener("pointerdown", onDown);
     frame.addEventListener("pointermove", onMove);
     frame.addEventListener("pointerup", onUp);
-    frame.addEventListener("pointercancel", onUp);
+    frame.addEventListener("pointercancel", onCancel);
     dialog.addEventListener("keydown", onKey);
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) close();
@@ -168,23 +319,18 @@
     image.addEventListener("load", paint);
     $("#btn-close-studio-region").addEventListener("click", close);
     $("#btn-region-cancel").addEventListener("click", close);
-    $("#btn-region-clear").addEventListener("click", () => {
+    modeRectButton.addEventListener("click", () => setMode("rect"));
+    modeLassoButton.addEventListener("click", () => setMode("lasso"));
+    clearButton.addEventListener("click", () => {
       rect = null;
+      lasso = null;
+      drag = null;
       paint();
       frame.focus();
     });
     applyButton.addEventListener("click", () => {
       const done = session?.onApply;
-      const result = rect
-        ? {
-          shape: "rect",
-          x: round(rect.x),
-          y: round(rect.y),
-          w: round(rect.w),
-          h: round(rect.h),
-          source: session.source || "",
-        }
-        : null;
+      const result = currentRegion();
       close();
       if (done) done(result);
     });
@@ -193,7 +339,17 @@
   function open({ url, source, region, onApply }) {
     if (!dialog) bind();
     session = { source, onApply };
-    rect = region ? { x: region.x, y: region.y, w: region.w, h: region.h } : null;
+    drag = null;
+    mode = region?.shape === "lasso" ? "lasso" : "rect";
+    if (mode === "lasso") {
+      rect = null;
+      lasso = Array.isArray(region?.points)
+        ? region.points.map(([x, y]) => ({ x, y }))
+        : null;
+    } else {
+      lasso = null;
+      rect = region ? { x: region.x, y: region.y, w: region.w, h: region.h } : null;
+    }
     image.src = url;
     paint();
     dialog.classList.remove("hidden");
@@ -209,5 +365,31 @@
     if (typeof closeStudioNestedDialog === "function") closeStudioNestedDialog(dialog);
   }
 
-  window.StudioRegion = { open, close, describe, place };
+  function mark(region, stale) {
+    if (region?.shape === "lasso") {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 1 1");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("aria-hidden", "true");
+      svg.classList.add("region-lasso", "region-mark-lasso");
+      if (stale) svg.classList.add("stale");
+      const points = (region.points || []).map(([x, y]) => [round(x), round(y)]);
+      const dim = document.createElementNS(ns, "path");
+      dim.setAttribute("class", "dim");
+      dim.setAttribute("d", lassoPath(points));
+      svg.appendChild(dim);
+      const outline = document.createElementNS(ns, "polygon");
+      outline.setAttribute("class", "outline");
+      outline.setAttribute("points", points.map(([x, y]) => `${x},${y}`).join(" "));
+      svg.appendChild(outline);
+      return svg;
+    }
+    const element = document.createElement("span");
+    element.className = "region-mark" + (stale ? " stale" : "");
+    if (region) place(element, region);
+    return element;
+  }
+
+  window.StudioRegion = { open, close, describe, place, mark };
 })();
