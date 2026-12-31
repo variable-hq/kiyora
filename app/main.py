@@ -3687,6 +3687,69 @@ async def _diagnostics(stack_state: dict) -> dict:
     }
 
 
+def _studio_region_source_ok(region: dict[str, Any]) -> bool:
+    kind, _, ident = str(region.get("source") or "").partition(":")
+    if kind == "upload":
+        upload = db.get_upload(ident)
+        return bool(upload and _upload_allowed(upload) and upload.get("kind") == "image")
+    if kind == "job":
+        job = db.get_job(ident)
+        if not job or not _job_allowed(job) or not job.get("outputs"):
+            return False
+        path = _registered_output_path(str(job["outputs"][0] or ""))
+        return bool(path is not None and media.classify(None, path.name) == "image")
+    return False
+
+
+def _studio_item_source_key(project: dict, item: dict) -> str | None:
+    jobs = [job for job in db.jobs_for_item(item["id"], limit=40) if _job_allowed(job)]
+    succeeded = []
+    for job in jobs:
+        outputs = job.get("outputs") or []
+        if (
+            job.get("status") == "succeeded"
+            and outputs
+            and media.classify(None, str(outputs[0])) == "image"
+        ):
+            succeeded.append(job)
+    chosen = next(
+        (job for job in succeeded if job["id"] == item.get("chosen_job_id")),
+        None,
+    )
+    if chosen:
+        return f"job:{chosen['id']}"
+    if item.get("kind") == "edit" and (item.get("reference_ids") or []):
+        return f"upload:{item['reference_ids'][0]}"
+    anchor = project.get("anchor") or {}
+    if anchor.get("upload_id") and (anchor.get("media") or "image") == "image":
+        return f"upload:{anchor['upload_id']}"
+    if succeeded:
+        return f"job:{succeeded[0]['id']}"
+    return None
+
+
+def _studio_area_snapshot(project: dict, item: dict) -> dict[str, Any] | None:
+    region = (item.get("params") or {}).get("region")
+    if not isinstance(region, dict) or not region:
+        return None
+    source = str(region.get("source") or "")
+    current = _studio_item_source_key(project, item)
+    stale = not _studio_region_source_ok(region) or (
+        current is not None and source != current
+    )
+    try:
+        width = float(region.get("w") or 0.0)
+        height = float(region.get("h") or 0.0)
+    except (TypeError, ValueError):
+        width = height = 0.0
+    return {
+        "shape": "lasso" if region.get("shape") == "lasso" else "rect",
+        "w": width,
+        "h": height,
+        "stale": stale,
+    }
+
+
 def _studio_ui_snapshot(ui: dict | None) -> dict | None:
     """The open Studio project, so Kira can answer without reading the page."""
     browser = ui or {}
@@ -3777,6 +3840,7 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
                 for asset in db.list_project_assets(project["id"])
                 if asset["id"] in (selected.get("asset_ids") or [])
             ],
+            "area": _studio_area_snapshot(project, selected),
         }
     return snapshot
 

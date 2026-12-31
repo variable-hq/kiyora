@@ -9,6 +9,14 @@ from fastapi.testclient import TestClient
 from app import config, db, studio, studio_transfer
 
 
+@pytest.fixture(autouse=True)
+def _studio_profiles_ready():
+    from app import main
+
+    if not main.registry.profiles:
+        main.registry.reload()
+
+
 class FakeProfile:
     def __init__(self, profile_id: str = "sdxl_edit", max_inputs: int = 2,
                  input_kind: str = "image"):
@@ -1688,6 +1696,80 @@ def test_studio_ui_snapshot_describes_the_open_project(temp_db):
     assert snapshot["assets"][0]["role"] == "character"
     assert len(snapshot["board"]) == 4
     assert "anchor" not in snapshot
+
+
+def test_studio_ui_snapshot_reports_selected_area_without_points(temp_db):
+    import json
+
+    from app import main
+
+    _file_upload("area-src", "area.png")
+    project = studio.create_project("Area snapshot", "edit")
+    item = studio.add_items(project["id"], [{
+        "kind": "edit",
+        "label": "Scene",
+        "reference_ids": ["area-src"],
+    }])[0]
+    region = {
+        "shape": "lasso",
+        "points": [[0.2, 0.3], [0.7, 0.3], [0.2, 0.8]],
+        "x": 0.2,
+        "y": 0.3,
+        "w": 0.5,
+        "h": 0.5,
+        "source": "upload:area-src",
+    }
+    db.update_project_item(item["id"], params={"region": region})
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["area"] == {
+        "shape": "lasso",
+        "w": 0.5,
+        "h": 0.5,
+        "stale": False,
+    }
+    assert "points" not in json.dumps(snapshot)
+
+
+def test_studio_ui_snapshot_area_is_none_without_region(temp_db):
+    from app import main
+
+    project = studio.create_project("Plain snapshot", "comic")
+    item = db.list_project_items(project["id"])[0]
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["area"] is None
+
+
+def test_studio_ui_snapshot_flags_stale_area(temp_db):
+    from app import main
+
+    _file_upload("current-src", "current.png")
+    _file_upload("old-src", "old.png")
+    project = studio.create_project("Stale area", "edit")
+    item = studio.add_items(project["id"], [{
+        "kind": "edit",
+        "label": "Scene",
+        "reference_ids": ["current-src"],
+    }])[0]
+    region = {
+        "shape": "rect",
+        "x": 0.1,
+        "y": 0.1,
+        "w": 0.4,
+        "h": 0.4,
+        "source": "upload:old-src",
+    }
+    db.update_project_item(item["id"], params={"region": region})
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["area"]["stale"] is True
 
 
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):

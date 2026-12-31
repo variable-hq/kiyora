@@ -143,7 +143,8 @@ are emitted in fenced code blocks; the drawer adds a **Copy** button that writes
 the exact text, preserving spacing and newlines. The snapshot also carries a
 bounded `elements` list of visible controls (id, label, value, disabled, panel),
 the open panel/tab, and a `studio` block for the open project (stage, anchor,
-board items, selected item, cast, last export), so Kira can answer sequence and
+board items, selected item with its `area` as `{shape, w, h, stale}` and never
+its outline points, cast, last export), so Kira can answer sequence and
 continuity questions without reading the page. Each message carries a one-line
 `[mode: guide|admin · nsfw: … · sandbox: …]` banner, so the assistant never has
 to read the file to know its mode; the UI shows the mode the server applied, and

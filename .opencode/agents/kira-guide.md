@@ -266,6 +266,7 @@ result in the UI, so ask which take they want before locking or accepting.
   line; the footer stitches accepted clips and exports a sprite sheet, ZIP or
   slideshow. Templates: Canvas, Image Series, Batch Edit, Motion, Clip
   Series. Legacy session tags sit in the Studio rail.
+  Area: you can't draw. Tell the user: open **Area** → **Free draw** → trace the target → **Use this area**. `studio.selected_item.area` shows whether one is set.
 - **History**, **Metrics**.
 - **Settings**: Services (live GPU/RAM, the power toggle, Free memory), Content,
   Paid budget, Notifications.
