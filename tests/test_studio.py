@@ -2400,6 +2400,41 @@ def test_bundle_manifest_version_must_be_a_positive_integer(temp_db_for_api, ver
         studio_transfer.read_bundle("target", buffer.getvalue())
 
 
+def test_normalize_region_accepts_lasso_and_derives_bbox():
+    region = studio.normalize_region({
+        "shape": "lasso", "source": "job:abc", "x": 0.9, "w": 0.9,
+        "points": [[0.1, 0.2], [0.5, 0.2], [0.30004, 0.6]],
+    })
+    assert region == {
+        "shape": "lasso", "points": [[0.1, 0.2], [0.5, 0.2], [0.3, 0.6]],
+        "x": 0.1, "y": 0.2, "w": 0.4, "h": 0.4, "source": "job:abc",
+    }
+
+
+def test_normalize_region_accepts_self_intersecting_lasso():
+    figure8 = [[0.1, 0.1], [0.5, 0.5], [0.1, 0.5], [0.5, 0.1]]
+    assert studio.normalize_region({"shape": "lasso", "points": figure8})["w"] == 0.4
+
+
+@pytest.mark.parametrize("points", [
+    [[0.1, 0.1], [0.2, 0.2]],
+    [[0.1, 0.1], [0.2, 0.2], [1.2, 0.3]],
+    [[0.1, 0.1], [0.2, "a"], [0.3, 0.3]],
+    [[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]],
+    [[0.1, 0.1], [0.105, 0.1], [0.1, 0.105]],
+    [[0.5, 0.5]] * 257,
+    "nope",
+])
+def test_normalize_region_rejects_bad_lasso(points):
+    with pytest.raises(studio.StudioError):
+        studio.normalize_region({"shape": "lasso", "points": points})
+
+
+def test_normalize_region_rejects_unknown_shape():
+    with pytest.raises(studio.StudioError, match="rectangle or a free-drawn"):
+        studio.normalize_region({"shape": "circle", "x": 0, "y": 0, "w": 0.5, "h": 0.5})
+
+
 def test_item_region_is_validated_stored_and_kept_out_of_generation(temp_db_for_api):
     from app import main
 
@@ -2415,6 +2450,15 @@ def test_item_region_is_validated_stored_and_kept_out_of_generation(temp_db_for_
         assert saved.status_code == 200
         assert saved.json()["params"]["region"]["w"] == 0.5
 
+        lasso = {
+            "shape": "lasso",
+            "points": [[0.2, 0.3], [0.7, 0.3], [0.2, 0.8]],
+            "source": "job:abc",
+        }
+        saved_lasso = client.post(url, json={"params": {"region": lasso}})
+        assert saved_lasso.status_code == 200
+        assert saved_lasso.json()["params"]["region"]["shape"] == "lasso"
+
         for bad in (
             {"x": 0.8, "y": 0, "w": 0.5, "h": 0.5},
             {"x": 0, "y": 0, "w": 0.001, "h": 0.5},
@@ -2427,7 +2471,7 @@ def test_item_region_is_validated_stored_and_kept_out_of_generation(temp_db_for_
 
     resolved = studio.resolve_generation(
         {"id": "p", "settings": {}, "anchor": {}},
-        {"params": {"region": region}, "prompt": "x", "asset_ids": []},
+        {"params": {"region": lasso}, "prompt": "x", "asset_ids": []},
         FakeProfile(max_inputs=0),
     )
     assert "region" not in resolved["params"]

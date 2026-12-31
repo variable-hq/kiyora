@@ -9,6 +9,7 @@ never fork.
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,11 @@ from urllib.parse import quote
 from . import config, db, overlays, rating_policy
 
 MAX_ITEMS = 200
+
+LASSO_MIN_POINTS = 3
+LASSO_MAX_POINTS = 256
+LASSO_MIN_AREA = 0.0001
+LASSO_MIN_SIDE = 0.01
 
 VIDEO_SUFFIXES = {"mp4", "webm", "mov", "gif"}
 
@@ -471,24 +477,89 @@ def _portable_presets(presets: dict[str, Any], profile: Any) -> dict[str, Any]:
     return kept
 
 
+def _lasso_points(raw: Any) -> list[list[float]]:
+    if not isinstance(raw, list):
+        raise StudioError("region points must be a list")
+    if not LASSO_MIN_POINTS <= len(raw) <= LASSO_MAX_POINTS:
+        raise StudioError(
+            f"region needs between {LASSO_MIN_POINTS} and {LASSO_MAX_POINTS} points"
+        )
+    points: list[list[float]] = []
+    for point in raw:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise StudioError("each region point needs an x and y value")
+        values: list[float] = []
+        for value in point:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise StudioError("region points must be finite numbers")
+            if not 0.0 <= value <= 1.0:
+                raise StudioError("region points must be between 0 and 1")
+            values.append(round(float(value), 4))
+        points.append(values)
+    return points
+
+
+def _polygon_area(points: list[list[float]]) -> float:
+    """Positive area measure that stays non-zero for a self-intersecting outline."""
+    x0, y0 = points[0]
+    total = 0.0
+    for index in range(1, len(points) - 1):
+        x1, y1 = points[index]
+        x2, y2 = points[index + 1]
+        total += abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) / 2
+    return total
+
+
 def normalize_region(raw: Any) -> dict[str, Any]:
-    """Validate a rectangular area stored as fractions of the source image."""
-    if not isinstance(raw, dict) or raw.get("shape", "rect") != "rect":
-        raise StudioError("region must be a rectangle")
-    try:
-        x, y, w, h = (float(raw[key]) for key in ("x", "y", "w", "h"))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise StudioError("region needs numeric x, y, w and h") from exc
-    if not all(0.0 <= value <= 1.0 for value in (x, y, w, h)):
-        raise StudioError("region values must be between 0 and 1")
-    if w < 0.01 or h < 0.01 or x + w > 1.0001 or y + h > 1.0001:
-        raise StudioError("region must be at least 1% wide and tall and stay inside the image")
+    """Validate an area stored as fractions of the source image.
+
+    A rectangle stores x/y/w/h directly. A free-drawn outline stores its
+    points; the bounding box is derived from those points.
+    """
+    if not isinstance(raw, dict):
+        raise StudioError("region must be a rectangle or a free-drawn shape")
+    shape = raw.get("shape", "rect")
+    if shape == "rect":
+        try:
+            x, y, w, h = (float(raw[key]) for key in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise StudioError("region needs numeric x, y, w and h") from exc
+        if not all(0.0 <= value <= 1.0 for value in (x, y, w, h)):
+            raise StudioError("region values must be between 0 and 1")
+        if w < 0.01 or h < 0.01 or x + w > 1.0001 or y + h > 1.0001:
+            raise StudioError("region must be at least 1% wide and tall and stay inside the image")
+        return {
+            "shape": "rect",
+            "x": round(x, 4),
+            "y": round(y, 4),
+            "w": round(min(w, 1.0 - x), 4),
+            "h": round(min(h, 1.0 - y), 4),
+            "source": str(raw.get("source") or "")[:120],
+        }
+    if shape != "lasso":
+        raise StudioError("region must be a rectangle or a free-drawn shape")
+    points = _lasso_points(raw.get("points"))
+    if _polygon_area(points) < LASSO_MIN_AREA:
+        raise StudioError("region must enclose an area")
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    x = round(min(xs), 4)
+    y = round(min(ys), 4)
+    w = round(max(xs) - min(xs), 4)
+    h = round(max(ys) - min(ys), 4)
+    if w < LASSO_MIN_SIDE or h < LASSO_MIN_SIDE:
+        raise StudioError("region must be at least 1% wide and tall")
     return {
-        "shape": "rect",
-        "x": round(x, 4),
-        "y": round(y, 4),
-        "w": round(min(w, 1.0 - x), 4),
-        "h": round(min(h, 1.0 - y), 4),
+        "shape": "lasso",
+        "points": points,
+        "x": x,
+        "y": y,
+        "w": w,
+        "h": h,
         "source": str(raw.get("source") or "")[:120],
     }
 
