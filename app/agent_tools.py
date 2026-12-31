@@ -1133,4 +1133,3 @@ async def kiyora_studio_apply_recipe(
         json={"recipe_id": recipe_id},
     )
     return slim_project(project, api.base)
-
