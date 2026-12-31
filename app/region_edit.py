@@ -98,7 +98,7 @@ def _polygon_mask(
     hard = Image.new("L", box_size, 0)
     ImageDraw.Draw(hard).polygon(local, fill=255)
     extended = []
-    for point, (px, py) in zip(points, local):
+    for point, (px, py) in zip(points, local, strict=True):
         x, y = float(point[0]), float(point[1])
         if x <= 0.001:
             px = -reach

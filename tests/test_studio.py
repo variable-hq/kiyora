@@ -2872,6 +2872,23 @@ async def test_save_outputs_area_edit_returns_source_dimensions(temp_db_for_api)
     }
     worker = JobManager(main.registry, main.backends, main.lora_registry)
 
+    class Client:
+        def __init__(self, payload):
+            self.payload = payload
+
+        async def view(self, filename, subfolder="", type_="output"):
+            return self.payload
+
+    class Backend:
+        id = "local"
+        is_local = True
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def client(self):
+            return Client(self.payload)
+
     for suffix, plan in plans.items():
         job_id = f"area-{suffix}"
         db.create_job({
@@ -2882,23 +2899,11 @@ async def test_save_outputs_area_edit_returns_source_dimensions(temp_db_for_api)
         generated = io.BytesIO()
         Image.new("RGB", tuple(plan["crop_size"]), (250, 10, 10)).save(generated, "PNG")
         payload = generated.getvalue()
-
-        class Client:
-            async def view(self, filename, subfolder="", type_="output"):
-                return payload
-
-        class Backend:
-            id = "local"
-            is_local = True
-
-            def client(self):
-                return Client()
-
         worker._owned_outputs[job_id] = set()
         entry = {"outputs": {"9": {"images": [
             {"filename": "gen.jpg", "subfolder": "", "type": "output"}
         ]}}}
-        outputs = await worker._save_outputs(job_id, entry, Backend())
+        outputs = await worker._save_outputs(job_id, entry, Backend(payload))
         assert outputs[0].endswith(".png")
         with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
             assert out.size == (64, 48)

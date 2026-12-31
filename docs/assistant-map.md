@@ -54,7 +54,7 @@ and [kira.md](guides/kira.md).
 | `app/config.py` | env-driven paths and settings (`KIYORA_*`) |
 | `static/app.js` | core frontend logic (vanilla JS, no framework) |
 | `static/studio.js` | Studio view: collapsible Image/Video rail, board, brief, inspector |
-| `static/studio-region.js` | Studio rectangular area selector (`#studio-region-modal`) |
+| `static/studio-region.js` | Studio area selector, rectangle or free-drawn (`#studio-region-modal`) |
 | `static/tab-icon.js` | Browser-tab icon mirroring the emblem's run progress, sweep, glint and failure colour while the queue is busy |
 | `static/app.css` | styles |
 | `templates/index.html` | the single page |

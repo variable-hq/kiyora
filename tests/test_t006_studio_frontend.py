@@ -162,6 +162,13 @@ def test_studio_region_modal_has_mode_toggle():
     assert 'id="region-lasso"' in html
 
 
+def test_studio_region_preview_uses_shared_mark():
+    js = (ROOT / "static/studio.js").read_text()
+
+    assert "StudioRegion.mark(region, stale)" in js
+    assert 'mark.className = "region-mark"' not in js
+
+
 def test_studio_collect_params_preserves_recipe_look_keys():
     js = (ROOT / "static/studio.js").read_text()
 

@@ -1744,7 +1744,7 @@ function renderStudioRegion(item, profile = null) {
   const note = document.createElement("p");
   note.className = "tiny muted";
   note.textContent = source
-    ? "Mark a rectangle so the prompt changes that part only. The crop goes to an image-edit model with the whole image as context, then is pasted back so everything outside the box stays untouched."
+    ? "Only the marked shape changes."
     : "Generate a take or add a reference image to mark an area on it.";
   box.appendChild(note);
   if (!source) return box;
@@ -1758,10 +1758,7 @@ function renderStudioRegion(item, profile = null) {
   preview.appendChild(image);
   const stale = region && region.source && region.source !== source.key;
   if (region) {
-    const mark = document.createElement("span");
-    mark.className = "region-mark" + (stale ? " stale" : "");
-    StudioRegion.place(mark, region);
-    preview.appendChild(mark);
+    preview.appendChild(StudioRegion.mark(region, stale));
   }
   box.appendChild(preview);
   const canEdit = profile && profile.max_inputs > 0 && profile.requires_input === "image";
