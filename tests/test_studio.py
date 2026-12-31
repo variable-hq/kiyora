@@ -2731,6 +2731,72 @@ def test_studio_job_with_area_sends_crop_and_full_image_and_needs_an_edit_profil
         assert text_only.status_code == 400
 
 
+def test_studio_job_with_lasso_area_keeps_points_in_plan(temp_db_for_api, monkeypatch):
+    from app import main
+
+    original_get = main.registry.get
+    monkeypatch.setattr(
+        main.registry, "get",
+        lambda profile_id, check_models=True: original_get(profile_id, check_models=False),
+    )
+    _real_png_upload("lasso-src")
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Lasso", "template": "edit",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/batch-edit", json={
+            "upload_ids": ["lasso-src"], "prompt": "make the sky violet",
+            "profile": "flux3_edit",
+        }).json()["items"][0]
+        points = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]
+        region = {
+            "shape": "lasso",
+            "points": points,
+            "source": "upload:lasso-src",
+        }
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {"region": region}})
+        assert saved.status_code == 200, saved.text
+
+        made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["params"]["region_edit"]["region"]["points"] == points
+        assert job["params"]["region_edit"]["inner"] == [100, 75, 300, 225]
+        assert "region" not in job["params"]
+
+
+def test_studio_job_with_stale_lasso_source_is_rejected(temp_db_for_api, monkeypatch):
+    from app import main
+
+    original_get = main.registry.get
+    monkeypatch.setattr(
+        main.registry, "get",
+        lambda profile_id, check_models=True: original_get(profile_id, check_models=False),
+    )
+    _real_png_upload("lasso-stale")
+    with TestClient(main.app) as client:
+        project = client.post("/api/studio/projects", json={
+            "name": "Stale lasso", "template": "edit",
+        }).json()
+        base = f"/api/studio/projects/{project['id']}"
+        item = client.post(f"{base}/batch-edit", json={
+            "upload_ids": ["lasso-stale"], "prompt": "make the sky violet",
+            "profile": "flux3_edit",
+        }).json()["items"][0]
+        region = {
+            "shape": "lasso",
+            "points": [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]],
+            "source": "upload:missing",
+        }
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {"region": region}})
+        assert saved.status_code == 200, saved.text
+
+        made = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert made.status_code == 400
+        assert "select it again" in made.text
+
+
 @pytest.mark.asyncio
 async def test_save_outputs_pastes_area_edit_back_into_the_source(temp_db_for_api):
     import io

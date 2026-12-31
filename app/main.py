@@ -7102,10 +7102,13 @@ async def _studio_region_inputs(
             "This image is a crop of a larger picture. Keep lighting, style, "
             "perspective and the crop's edges consistent."
         )
+    plan_region = {key: region[key] for key in ("x", "y", "w", "h")}
+    if region.get("shape") == "lasso":
+        plan_region["points"] = region["points"]
     plan = {
         "source_upload_id": full["id"],
         **prepared.plan,
-        "region": {key: region[key] for key in ("x", "y", "w", "h")},
+        "region": plan_region,
     }
     return ordered, f"{prompt}\n\n{hint}".strip(), plan
 
