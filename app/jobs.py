@@ -29,6 +29,7 @@ from . import (
     postprocess,
     rating_policy,
     region_edit,
+    studio_extract,
     sysmon,
     webhooks,
 )
@@ -2366,9 +2367,14 @@ class JobManager:
             try:
                 for index, source_path in enumerate(files):
                     payload = await asyncio.to_thread(source_path.read_bytes)
-                    filename, payload = await asyncio.to_thread(
-                        self._composite_region_edit, job, source_path.name, payload
-                    )
+                    filename = source_path.name
+                    if (job.get("params") or {}).get("extract"):
+                        payload = await self._extract_output(job, payload)
+                        filename = f"{Path(filename).stem}.png"
+                    else:
+                        filename, payload = await asyncio.to_thread(
+                            self._composite_region_edit, job, filename, payload
+                        )
                     if self._job_cancelled(job_id):
                         cleanup_error = self._cleanup_outputs(created)
                         if cleanup_error:
@@ -3161,6 +3167,12 @@ class JobManager:
             raise ComfyError(f"Area edit could not be composited: {exc}") from exc
         return f"{Path(filename).stem}.png", payload
 
+    async def _extract_output(self, job: dict[str, Any], payload: bytes) -> bytes:
+        plan = (job.get("params") or {}).get("region_edit")
+        if not isinstance(plan, dict) or not plan:
+            raise studio_extract.ExtractError("Extraction lost its area plan")
+        return await asyncio.to_thread(studio_extract.cut_out, payload, plan)
+
     async def _save_outputs(
         self, job_id: str, entry: dict, backend: Backend
     ) -> list[str]:
@@ -3239,9 +3251,13 @@ class JobManager:
                     if cleanup_error:
                         raise cleanup_error
                     return []
-            filename, payload = await asyncio.to_thread(
-                self._composite_region_edit, job, filename, payload
-            )
+            if (job.get("params") or {}).get("extract"):
+                payload = await self._extract_output(job, payload)
+                filename = f"{Path(filename).stem}.png"
+            else:
+                filename, payload = await asyncio.to_thread(
+                    self._composite_region_edit, job, filename, payload
+                )
             if self._job_cancelled(job_id):
                 cleanup_error = self._cleanup_outputs(created)
                 if cleanup_error:

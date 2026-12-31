@@ -3721,3 +3721,128 @@ def test_resume_keeps_each_pending_items_own_profile(
     assert calls["profiles"] == [
         "sdxl_fast", "sdxl_photo", "sdxl_photo", "flux3_klein",
     ]
+
+
+def _extract_plan(size=(400, 300)):
+    from app import region_edit
+
+    path = config.INPUT_DIR / "extract-source.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    from PIL import Image
+
+    Image.new("RGB", size, (20, 90, 160)).save(path)
+    prepared = region_edit.prepare(path, {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5})
+    return {**prepared.plan, "source_upload_id": "extract-source"}
+
+
+def _extract_png(plan):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", tuple(plan["crop_size"]), (200, 200, 200)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+class _ExtractClient:
+    def __init__(self, payload):
+        self.payload = payload
+
+    async def view(self, filename, subfolder="", type_="output"):
+        return self.payload
+
+
+class _ExtractBackend:
+    id = "local"
+    is_local = True
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def client(self):
+        return _ExtractClient(self.payload)
+
+
+@pytest.mark.asyncio
+async def test_save_outputs_writes_extraction_cut_out(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    import app.main as main
+    from app import postprocess
+    from app.jobs import JobManager
+
+    plan = _extract_plan()
+    job = db.create_job({
+        "id": "extract-save", "profile": "flux3_edit", "prompt": "x", "status": "running",
+        "policy_rating": "public", "policy_origin": "core", "backend": "local",
+        "mode": "local",
+        "params": {
+            "region_edit": plan,
+            "extract": {"target": "x", "name": "X", "item_id": "i"},
+        },
+    })
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (10, 20, 30, 255)),
+    )
+    monkeypatch.setattr(
+        main.region_edit, "composite",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("composite called")),
+    )
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker._owned_outputs[job["id"]] = set()
+    entry = {"outputs": {"9": {"images": [
+        {"filename": "gen.jpg", "subfolder": "", "type": "output"}
+    ]}}}
+    outputs = await worker._save_outputs(job["id"], entry, _ExtractBackend(_extract_png(plan)))
+    assert outputs[0].endswith(".png")
+    with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+        assert out.mode == "RGBA"
+        expected = (plan["box"][2] - plan["box"][0], plan["box"][3] - plan["box"][1])
+        assert out.size == expected
+        assert out.width * out.height < plan["source_size"][0] * plan["source_size"][1]
+
+
+@pytest.mark.asyncio
+async def test_save_outputs_fails_extraction_when_nothing_isolated(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    import app.main as main
+    from app import postprocess, studio_extract
+    from app.jobs import JobManager
+
+    plan = _extract_plan()
+    job = db.create_job({
+        "id": "extract-empty", "profile": "flux3_edit", "prompt": "x", "status": "running",
+        "policy_rating": "public", "policy_origin": "core", "backend": "local",
+        "mode": "local",
+        "params": {
+            "region_edit": plan,
+            "extract": {"target": "x", "name": "X", "item_id": "i"},
+        },
+    })
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (0, 0, 0, 0)),
+    )
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker._owned_outputs[job["id"]] = set()
+    entry = {"outputs": {"9": {"images": [
+        {"filename": "gen.jpg", "subfolder": "", "type": "output"}
+    ]}}}
+    with pytest.raises(studio_extract.ExtractError, match="Nothing was isolated"):
+        await worker._save_outputs(job["id"], entry, _ExtractBackend(_extract_png(plan)))
+    output_dir = config.OUTPUT_DIR / job["id"]
+    assert not list(output_dir.rglob("*")) if output_dir.exists() else True
+
+
+@pytest.mark.asyncio
+async def test_extract_output_requires_area_plan(temp_db_for_api):
+    import app.main as main
+    from app import studio_extract
+    from app.jobs import JobManager
+
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    with pytest.raises(studio_extract.ExtractError, match="lost its area plan"):
+        await worker._extract_output({"params": {"extract": {"target": "x"}}}, b"")
