@@ -606,7 +606,10 @@ def test_prompt_writer_agent_is_tool_free():
 def test_project_skills_are_available():
     from app import config
 
-    skills = ("prompt-craft", "comfy-troubleshooting", "model-selection")
+    skills = (
+        "prompt-craft", "comfy-troubleshooting", "model-selection",
+        "style-and-palette",
+    )
     for skill in skills:
         text = (config.BASE_DIR / ".opencode/skills" / skill / "SKILL.md").read_text()
         assert f"name: {skill}" in text

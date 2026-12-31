@@ -66,6 +66,10 @@ Studio (draft → lock → produce): `kiyora_studio_create_project`,
 `kiyora_studio_add_items`, `kiyora_studio_draft`, `kiyora_studio_lock`,
 `kiyora_studio_generate_item`, `kiyora_studio_accept`.
 
+Recipes: `kiyora_list_recipes`, `kiyora_save_recipe` (writes; an update keeps
+fields not passed) and `kiyora_studio_apply_recipe` (writes; sets an item's
+profile and look without queueing a job).
+
 Generating tools accept `wait_seconds` (up to 600) to return the finished
 result in one call. Results carry output URLs and, on the same machine, the
 absolute file path.

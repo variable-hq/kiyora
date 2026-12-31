@@ -3866,6 +3866,10 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
             ],
             "area": _studio_area_snapshot(project, selected_view),
         }
+        selected_params = selected.get("params") or {}
+        style = selected_params.get("style") if isinstance(selected_params, dict) else ""
+        if isinstance(style, str) and style.strip():
+            snapshot["selected_item"]["style"] = style[:300]
     return snapshot
 
 
@@ -3909,6 +3913,19 @@ def _assistant_browser_state(ui: dict | None) -> dict:
                     str(key): str(value)[:200]
                     for key, value in advanced.items()
                 }
+
+    recipe_id = str(source.get("recipe_id") or "").strip()
+    if recipe_id:
+        recipe = next(
+            (item for item in _allowed_recipes() if item.get("id") == recipe_id),
+            None,
+        )
+        if recipe is not None:
+            state["recipe"] = {
+                "id": recipe.get("id"),
+                "name": recipe.get("name"),
+                "style": str(recipe.get("style") or "")[:300],
+            }
 
     project_id = str(source.get("project_id") or "").strip()
     project = db.get_project(project_id) if project_id else None

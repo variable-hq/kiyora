@@ -11144,6 +11144,7 @@ function chatUiSnapshot() {
     open_tab: null,
     chat_open: !$("#chat-drawer").classList.contains("hidden"),
     mode: state.mode,
+    recipe_id: state.activeRecipeId || null,
     project_id: view === "studio" ? (window.STUDIO?.project?.id || null) : null,
     item_id: view === "studio" ? (window.STUDIO?.selectedItemId || null) : null,
     profile: $("#profile").value,

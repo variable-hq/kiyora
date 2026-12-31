@@ -952,6 +952,35 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         assert invalid.status_code == 400
 
 
+def test_browser_state_resolves_active_recipe_style(temp_db_for_api, tmp_path, monkeypatch):
+    import app.main as main
+    from app import config, recipes
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    main.registry.reload()
+    recipes.upsert({
+        "id": "r1",
+        "name": "Anime-mize",
+        "profile": "sdxl_fast",
+        "style": "anime {prompt}",
+    })
+    state = main._assistant_browser_state({"recipe_id": "r1"})
+    assert state["recipe"] == {
+        "id": "r1",
+        "name": "Anime-mize",
+        "style": "anime {prompt}",
+    }
+
+
+def test_browser_state_drops_unknown_recipe(temp_db_for_api, tmp_path, monkeypatch):
+    import app.main as main
+    from app import config
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    state = main._assistant_browser_state({"recipe_id": "nope"})
+    assert "recipe" not in state
+
+
 def test_live_ui_state_lists_recipe_style(temp_db_for_api, tmp_path, monkeypatch):
     import asyncio
 

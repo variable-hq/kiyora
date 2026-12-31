@@ -1830,6 +1830,22 @@ def test_studio_detail_area_source_follows_chosen_take(temp_db):
     assert snapshot["selected_item"]["area"]["stale"] is True
 
 
+def test_studio_ui_snapshot_includes_selected_item_style(temp_db):
+    from app import main
+
+    project = studio.create_project("Styled snapshot", "free")
+    item = studio.add_items(project["id"], [{
+        "kind": "panel",
+        "prompt": "a lantern",
+        "params": {"style": "anime {prompt}"},
+    }])[0]
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["style"] == "anime {prompt}"
+
+
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):
     from app import main
 

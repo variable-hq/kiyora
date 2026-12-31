@@ -43,6 +43,12 @@ from .logging_setup import event, log
 BACKEND = "bubblewrap"
 WORKSPACE_KEEP = 8
 GUIDE_KEEP = 8
+GUIDE_SKILLS = (
+    "prompt-craft",
+    "model-selection",
+    "comfy-troubleshooting",
+    "style-and-palette",
+)
 
 # Read-only system roots needed to execute binaries and resolve DNS.
 _SYSTEM_RO = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
@@ -303,9 +309,7 @@ def _guide_sources() -> tuple[Path, ...]:
     return (
         root / "opencode.json",
         root / "agents" / "kira-guide.md",
-        root / "skills" / "prompt-craft",
-        root / "skills" / "model-selection",
-        root / "skills" / "comfy-troubleshooting",
+        *(root / "skills" / skill for skill in GUIDE_SKILLS),
         root / "plugins" / "kiyora",
     )
 
@@ -332,7 +336,7 @@ def _copy_guide_runtime(target: Path) -> None:
     guide = root / "agents" / "kira-guide.md"
     if guide.is_file():
         shutil.copy2(guide, agents / "kira-guide.md")
-    for skill in ("prompt-craft", "model-selection", "comfy-troubleshooting"):
+    for skill in GUIDE_SKILLS:
         source = root / "skills" / skill
         if source.is_dir():
             shutil.copytree(source, target / ".opencode" / "skills" / skill)

@@ -202,6 +202,31 @@ def test_guide_runtime_is_repository_free(tmp_path, monkeypatch):
     assert "assistant-map" not in config
 
 
+def test_guide_runtime_stages_style_and_palette_skill(tmp_path, monkeypatch):
+    import os
+
+    repo = tmp_path / "repo"
+    (repo / ".opencode/agents").mkdir(parents=True)
+    (repo / ".opencode/agents/kira-guide.md").write_text("guide")
+    skill = repo / ".opencode/skills/style-and-palette"
+    skill.mkdir(parents=True)
+    skill_file = skill / "SKILL.md"
+    skill_file.write_text("style v1")
+    monkeypatch.setattr(sandbox.config, "BASE_DIR", repo)
+    monkeypatch.setattr(sandbox.config, "ASSETS_DIR", repo)
+    monkeypatch.setattr(sandbox.config, "CHAT_GUIDE_DIR", tmp_path / "guide")
+
+    root = sandbox.ensure_guide_root("ses_style")
+    staged = root / ".opencode/skills/style-and-palette/SKILL.md"
+    assert staged.read_text() == "style v1"
+
+    skill_file.write_text("style v2")
+    newer = skill_file.stat().st_mtime + 10
+    os.utime(skill_file, (newer, newer))
+    refreshed = sandbox.ensure_guide_root("ses_style")
+    assert (refreshed / ".opencode/skills/style-and-palette/SKILL.md").read_text() == "style v2"
+
+
 def test_guide_dir_is_stable_and_separate(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox.config, "CHAT_GUIDE_DIR", tmp_path / "guide")
     first = sandbox.guide_dir("ses_abc")

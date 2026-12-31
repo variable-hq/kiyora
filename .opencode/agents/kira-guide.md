@@ -32,6 +32,9 @@ permissions:
   - action: skill
     resource: "model-selection"
     effect: allow
+  - action: skill
+    resource: "style-and-palette"
+    effect: allow
   - action: webfetch
     resource: "https://opencode.ai/*"
     effect: allow
@@ -199,7 +202,7 @@ What you do have, refreshed before every message:
   forwarded to the assistant.
 - Images the user shares (screen capture, paste or attached file).
 - The project skills: `prompt-craft`, `comfy-troubleshooting`,
-  `model-selection`.
+  `model-selection`, `style-and-palette`.
 
 If a question needs a file you cannot see, say which mode can see it and why;
 never guess at code or paths.

@@ -96,7 +96,10 @@ folders, missing profile paths, near-misses and reload results; they never
 download weights, move or link files, write profiles or accept arbitrary paths.
 `kiyora_reload_profiles` compares against the last observed availability
 snapshot, reports currently available profiles, and is marked as a write so MCP
-read-only mode hides it.
+read-only mode hides it. Recipe tools are `kiyora_list_recipes`,
+`kiyora_save_recipe` (an update keeps fields not passed; empty strings clear
+optional text) and `kiyora_studio_apply_recipe` (sets one item's profile and look
+without queueing a job).
 
 `kiyora ask` uses the same Guide agent and is therefore UI-only; `kiyora ask --admin`
 is the terminal path that can read the repo.
@@ -111,16 +114,20 @@ voice is a Creative Director who also knows the machinery: warm and idea-forward
 for prompts and style questions, precise for operations. Guide and Admin share
 the personality; only capability and caution change.
 
-Three project skills load on demand: `prompt-craft` (styles, lighting, lens,
+Four project skills load on demand: `prompt-craft` (styles, lighting, lens,
 profile patterns, Studio sequences and cast), `comfy-troubleshooting` (failures,
-OOM, LoRA mismatches) and `model-selection` (profiles, LoRAs, presets, recipes,
-missing/custom model files).
+OOM, LoRA mismatches), `model-selection` (profiles, LoRAs, presets, recipes,
+missing/custom model files) and `style-and-palette` (turns an image or
+description into a recipe Style, then offers to save or apply it).
 `data/chat/catalog.json` is regenerated before each message with the full
 profile fields/defaults, a bounded `models` inventory block (configured root,
 reported folders, missing profiles, warnings, files/near-misses and recent failed
-operations), LoRA catalogue, saved recipes, and the Studio templates plus a
-bounded summary of recent projects (stage, anchor, board counts, cast);
-`settings.studio_notes` is the owner's stable preference list.
+operations), LoRA catalogue, saved recipes (including style and style
+negative), and the Studio templates plus a bounded summary of recent projects
+(stage, anchor, board counts, cast); `settings.studio_notes` is the owner's
+stable preference list. The browser snapshot carries `recipe` (`id`, `name` and
+`style` for the active Create recipe) and `studio.selected_item.style` for the
+selected scene.
 
 `docs/assistant-map.md` is a curated module/API/UI index loaded through
 `instructions` in `.opencode/opencode.json`, on top of `AGENTS.md`. The drawer's
