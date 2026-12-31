@@ -40,6 +40,8 @@ const item = {
     cfg: 7,
     negative: "blurry",
     prompt_suffix: "soft window light",
+    style: "anime {prompt}",
+    style_negative: "photo",
     loras: [{ id: "style-a", weight: 0.8 }],
     lora_mode: "manual",
     presets: { quality: "standard", aspect: "1:1" },
@@ -53,7 +55,9 @@ assert(collected.steps === 22, "profile param input was not collected");
 assert(!("cfg" in collected), "blank profile param should be removed");
 assert(!("stale_profile_key" in collected), "foreign profile key was not dropped");
 assert(collected.negative === "blurry", "recipe negative was dropped");
-assert(collected.prompt_suffix === "soft window light", "recipe prompt suffix was dropped");
+assert(collected.prompt_suffix === "soft window light", "legacy recipe prompt suffix was dropped");
+assert(collected.style === "anime {prompt}", "recipe style was dropped");
+assert(collected.style_negative === "photo", "recipe style negative was dropped");
 assert(Array.isArray(collected.loras) && collected.loras[0].id === "style-a", "recipe LoRAs were dropped");
 assert(collected.lora_mode === "manual", "recipe LoRA mode was dropped");
 assert(collected.seed === 7, "seed was dropped");

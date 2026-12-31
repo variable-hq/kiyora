@@ -8875,6 +8875,12 @@ function parseRecipeImport(text, { quiet = false } = {}) {
   for (const key of RECIPE_IMPORT_KEYS) {
     if (key in data) payload[key] = data[key];
   }
+  if (!("style" in payload) && data.prompt_suffix !== undefined) {
+    if (typeof data.prompt_suffix !== "string") {
+      return fail("`prompt_suffix` must be a string.");
+    }
+    payload.style = data.prompt_suffix;
+  }
   if (payload.id !== undefined && (typeof payload.id !== "string" || !payload.id.trim())) {
     return fail("`id` must be a non-empty string when present.");
   }
