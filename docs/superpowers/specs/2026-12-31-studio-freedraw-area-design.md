@@ -71,9 +71,10 @@ the shape the operator drew, so only the tree changes.
 - Lasso drawing is pointer-only. The rectangle stays the keyboard path; the
   modal help text says so.
 - Self-intersecting outlines are accepted and filled by Pillow's polygon rule.
-- Points on the image border (≤ 0.001 or ≥ 0.999) are pushed outward when the
-  mask is drawn so the shape does not fade out at the image edge, matching the
-  rectangle's border handling.
+- Points on the image border (≤ 0.001 or ≥ 0.999) are pushed outward only for
+  the blur input, so the shape does not fade out at the image edge. The final
+  mask is clipped to the original, unmoved outline, so pixels outside it are
+  never changed.
 
 ## Left to the builder
 

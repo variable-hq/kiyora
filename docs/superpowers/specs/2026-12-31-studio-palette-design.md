@@ -105,7 +105,8 @@ codes (docs.ideogram.ai, image settings).
 
 - Python 3.12, FastAPI, vanilla JS, no build step, no new dependencies.
 - One GPU job at a time; the grade is CPU work inside the job's save phase.
-- On a Paid backend the grade runs locally after download. Usage settles on render time only; grade time is recorded separately in `metrics.palette_grade.ms` and never billed (user decision).
+- On a Paid backend the grade runs locally after download. The billed interval is the existing one (job start to completion) minus the local grade time, which is recorded in `metrics.palette_grade.ms` and never billed (user decision). With no grade, settlement is unchanged.
+- Hex codes are off for every profile by default. A profile enables `prompt_hex_colors` only with its own matched-seed results: 4 presets × 3 seeds, names vs names-plus-hex, scoring the mean OKLab distance from each palette colour to the nearest of the output's 5 dominant colours. Hex is enabled when it scores lower in at least 10 of 12 pairs and lower on average by at least 0.02. Untested or inconclusive profiles stay on names.
 - A grade failure on any output keeps every original and removes partial grades. Trash, restore and delete treat the graded file and the original together.
 - `static/palette.js` already exists (command palette), so the new frontend
   file is `static/studio-color-palette.js` and the module `app/color_palette.py`.

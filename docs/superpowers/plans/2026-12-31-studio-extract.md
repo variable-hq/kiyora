@@ -55,6 +55,8 @@
 8. **Unfiled success older than the newest 20 jobs, or Studio hidden when it finished.** Reopening the project files it (Task 4 `test_project_detail_lists_every_unfiled_extraction`, Task 6).
 9. **Kira and the UI file the same job at once.** Exactly one asset (Task 5 `test_concurrent_filing_creates_one_asset`).
 10. **Batch pause, resume and cancel** hold, release and cancel extraction jobs like any other project job (Task 4).
+11. **A standard (unmetered) remote backend.** Refused like a paid one: Local only means the job runs on a local backend, not just that nothing is billed (Task 4 `test_extract_refuses_non_local_targets`).
+12. **The user removes a filed Cast member.** It stays removed after refresh and reopen (Task 5 `test_removed_cast_member_is_not_refiled`).
 
 ---
 
@@ -248,11 +250,12 @@ INSTRUCTION = (
 **Interfaces:**
 - Produces:
   - `db.project_jobs_by_source(project_id: str, source: str, limit: int = 20) -> list[dict]`, newest first.
-  - `db.unfiled_extractions(project_id: str) -> list[dict]`: every succeeded `studio-extract` job of the project with no `project_assets` row whose `source_job_id` matches (LEFT JOIN), with no limit.
-  - `_studio_job(project, item, payload, *, produce: bool, extract: dict | None = None) -> dict`
+  - `db.unfiled_extractions(project_id: str) -> list[dict]`: every succeeded `studio-extract` job of the project whose `json_extract(params, '$.extract.filed_asset_id') IS NULL`, with no limit. Filing state lives on the job (Task 5), not in whether an asset row exists, so a Cast member the user removed is not "unfiled".
+  - `_studio_job(project, item, payload, *, produce: bool, extract: dict | None = None, backend_id: str | None = None) -> dict`. When `backend_id` is given it is passed as `JobCreate.backend`, so the job runs on exactly that backend.
   - `_studio_region_inputs(profile, region, prompt, refs, *, extract: bool = False)`. When `extract` is true, the hint reads: `"The first image is a crop of the whole picture shown in the second image. Work only from the first image."` (single-image variant: `"This image is a crop of a larger picture."`).
   - Route `POST /api/studio/projects/{project_id}/items/{item_id}/extract`, body `{target, name?, profile?}`, returns the job dict.
-  - `_studio_detail(...)["extractions"]`: a list of `{job_id, item_id, target, name, status, error, output_url, asset_id}`: the newest 20 `studio-extract` jobs, plus every older unfiled success from `db.unfiled_extractions`, de-duplicated.
+  - `_studio_detail(...)["extractions"]`: a list of `{job_id, item_id, target, name, status, error, output_url, filed, asset_id}`: the newest 20 `studio-extract` jobs, plus every older unfiled success from `db.unfiled_extractions`, de-duplicated. `filed` is `bool(params.extract.filed_asset_id)`. `asset_id` is that id while the asset still exists, else `None`.
+  - `_make_job` final check: when `data.params.get("extract")` is set, after it resolves the backend it raises `WorkflowError("Extract runs on local backends only.")` unless `backend.is_local and backend.tier != "paid" and profile.tier != "paid"`. This runs at the resolution that actually enqueues, so a `backends.json` change during the readiness wait cannot slip through.
 - With `extract` set, `_studio_job` must:
   - use `prompt = studio_extract.instruction(target)` plus the extract area hint, and ignore `revision`, the item prompt and cast snippets;
   - drop the item's style (`style`, `style_negative`, PR 1) and palette (`palette`, no `palette_grade`, PR 2) from the resolved generation, keeping only the look negative;
@@ -264,10 +267,10 @@ INSTRUCTION = (
 - The route:
   1. Runs `_require_studio_project` and `_studio_require_item`.
   2. Runs `studio_extract.clean_target`; an `ExtractError` becomes a 400.
-  3. Resolves the backend with `_resolve_job_backend(profile, None)` for the item's effective profile; if `backend.tier == "paid"`, returns 400 `Extract runs on local backends only.` before anything else is created.
+  3. Resolves the backend with `_resolve_job_backend(profile, None)` for the item's effective profile. Unless `backend.is_local`, `backend.tier != "paid"` and `profile.tier != "paid"` all hold, it returns 400 `Extract runs on local backends only.` before anything else is created. A standard remote backend is refused too: Kiyora treats any remote run as Paid mode (`mode = "local" if backend.is_local else "paid"` in `_make_job`).
   4. Runs `await asyncio.to_thread(postprocess.ensure_background_removal)`; a missing package returns 400 with the rembg copy, any other `PostprocessError` returns 400 with the not-ready copy.
   5. Sets `name = studio_extract.cast_name(payload.get("name") or target, [a["name"] for a in db.list_project_assets(project_id)])`.
-  6. Runs `async with _agent_admission(): await _studio_job(project, item, {"profile": payload.get("profile")}, produce=True, extract={...})`.
+  6. Runs `async with _agent_admission(): await _studio_job(project, item, {"profile": payload.get("profile")}, produce=True, extract={...}, backend_id=backend.id)`, pinning the backend validated in step 3. `_make_job` checks it again (above).
   7. Emits `event("studio_extract_queued", ...)`.
 
 - [ ] **Step 1: Write failing API tests** (reuse the setup of `test_area_generate…` near `tests/test_studio.py:2480`: `edit` template, `batch-edit` item on `flux3_edit`, region on `upload:area-src`, and monkeypatch `postprocess.ensure_background_removal` to a no-op):
@@ -275,9 +278,10 @@ INSTRUCTION = (
   - `test_extract_job_leaves_the_item_untouched`: the item's `status`, `chosen_job_id` and `params.region` are equal before and after, and `db.jobs_for_item(item_id)` is empty.
   - `test_extract_refuses_without_background_removal`: with `ensure_background_removal` raising for a missing runtime, and separately for unavailable weights, status is 400 with the matching copy and the job count is unchanged.
   - `test_extract_job_ignores_item_style_seed_and_palette`: an item with a fixed seed, `style`, `style_negative`, `palette` and LoRAs (include whichever of PR 1 / PR 2 has merged). The job prompt is the instruction plus the area hint, the seed differs from the item's, the negative is the look negative only, there is no `params.style`, `palette_grade` or LoRA, and the item is unchanged.
-  - `test_extract_refuses_paid_backend`: (a) the item on a fake paid-tier edit profile, (b) a local edit profile with `backends.json` default set to an enabled paid-tier remote. Both return 400 `Extract runs on local backends only.`, create no job and leave `paid.for_job` empty for every job. Repeat both under `X-Kiyora-Agent-Scope: local`.
+  - `test_extract_refuses_non_local_targets`, parametrised over: (a) a fake paid-tier edit profile, (b) a local edit profile with the `backends.json` default set to an enabled paid-tier remote, (c) the same with a standard-tier (unmetered) remote, and (d) a local control on the local backend. (a)–(c) return 400 `Extract runs on local backends only.`, the job count is unchanged and the paid ledger has no rows. (d) queues one job whose `backend` is the local id and `mode == "local"`. Run every case once through the UI request and once with `X-Kiyora-Agent-Scope: local`.
+  - `test_extract_backend_is_pinned_after_readiness_wait`: `ensure_background_removal` is patched to switch the `backends.json` default to a standard remote while it runs. The job is still created on the local backend validated before the wait. Then call `_make_job` directly with `params.extract` and a remote `backend`: it raises `Extract runs on local backends only.` and creates no job.
   - `test_extraction_follows_batch_pause_and_cancel`: with the project's batch paused, a queued extraction is not claimed (`db.claim_next_job` skips it) and resumes when unpaused; `cancel_queued_project_jobs` cancels it; `count_active_project_jobs` counts it. Document this in `docs/guides/studio.md`.
-  - `test_project_detail_lists_every_unfiled_extraction`: 25 newer finished jobs plus one older unfiled extraction success; `extractions` still contains the older one.
+  - `test_project_detail_lists_every_unfiled_extraction`: 25 newer finished jobs plus one older unfiled extraction success; `extractions` still contains the older one with `filed is False`. An older success whose job carries `filed_asset_id` is not added.
   - `test_extract_needs_target_area_and_edit_profile`: a blank target returns 400 (target copy). No region returns 400 (area copy). `profile="sdxl_fast"` returns 400.
   - `test_project_detail_lists_extractions`: after queueing, `GET` detail has `extractions[0]` with `status == "queued"`, `target`, `name`, `item_id`, and `asset_id is None`.
 
@@ -301,16 +305,19 @@ INSTRUCTION = (
 - Behaviour, when `job_id` refers to a job whose `params.extract` is set:
   - `name` is optional and defaults to `params.extract.name`, re-run through `cast_name` against current names.
   - `role` defaults to `"prop"`. `prompt` defaults to `params.extract.target`.
-  - Filing is atomic: `db.create_project_asset_once(project_id, source_job_id, **fields) -> tuple[dict, bool]` checks for an existing asset with that `source_job_id` and inserts inside one `BEGIN IMMEDIATE` transaction. If one exists, the route returns `_studio_detail(project_id)` without creating a row.
-  - A filing failure (for example the output file is missing) returns an error and leaves the job succeeded and unfiled, so a later call retries without regenerating.
+  - Filing is recorded on the job, independently of whether the asset still exists. `db.file_extraction_once(project_id: str, job_id: str, **fields) -> dict | None` runs one `BEGIN IMMEDIATE` transaction: it reads the job's `params`; if `params.extract.filed_asset_id` is already set it returns `None` and inserts nothing; otherwise it inserts the asset (with `source_job_id = job_id`), writes `params.extract.filed_asset_id` and `filed_at` on the job, and returns the asset. When it returns `None` the route discards the upload it registered for this call and returns `_studio_detail(project_id)`.
+  - Removing the Cast member (`DELETE …/assets/{id}`) leaves `filed_asset_id` on the job, so neither auto-filing nor Kira files it again. Re-adding a removed extraction is out of scope.
+  - A filing failure (for example the output file is missing, or upload registration raises) happens before the transaction commits, so `filed_asset_id` stays unset and a later call retries without regenerating.
   - Emit `event("studio_extract_filed", ...)`.
   - All other `job_id` and `upload_id` paths are unchanged.
 
 - [ ] **Step 1: Write failing tests**
   - `test_filing_extraction_creates_prop_cast_member`: make an extraction job with `status = "succeeded"` and an RGBA output file under `config.OUTPUT_DIR`, then `POST …/assets {"job_id": id}`. Assert one asset with `role == "prop"`, `name == "Red chair"`, `prompt == "the red chair"`, `upload_id` set, and the upload file opens as `RGBA`.
   - `test_filing_extraction_twice_is_a_no_op`: a second POST leaves the asset count at 1.
-  - `test_concurrent_filing_creates_one_asset`: two `POST …/assets {job_id}` run concurrently (`asyncio.gather` on the ASGI client); exactly one asset exists.
-  - `test_failed_filing_can_retry`: the first POST fails with the upload registration monkeypatched to raise; the job stays succeeded and appears in `db.unfiled_extractions`; a second POST files it.
+  - `test_concurrent_filing_creates_one_asset`: two `POST …/assets {job_id}` run concurrently (`asyncio.gather` on the ASGI client); exactly one asset exists and no orphan upload remains.
+  - `test_removed_cast_member_is_not_refiled`: file an extraction that is within the newest 20, `DELETE` its asset, then `GET` detail twice (refresh, reopen) and `POST …/assets {job_id}` once more. The asset count stays 0, the entry shows `filed is True` and `asset_id is None`, and `db.unfiled_extractions` is empty. Repeat for an extraction older than the newest 20.
+  - `test_old_unfiled_extraction_files_once`: an unfiled success older than the newest 20 is filed by one POST; a second POST and a detail refresh add nothing.
+  - `test_failed_filing_can_retry`: the first POST fails with the upload registration monkeypatched to raise; the job stays succeeded, `filed_asset_id` is unset and it appears in `db.unfiled_extractions`; a second POST files it. The job count is unchanged throughout.
   - `test_second_extraction_of_same_target_gets_unique_name`: the second job files as `"Red chair 2"`.
   - `test_filing_extraction_of_deleted_project_is_404`: after `DELETE /api/studio/projects/{id}`, the POST returns 404 and `db.get_job(id)` is still present.
   - `test_asset_saved_from_a_take_reuses_its_upload` still passes unchanged.
@@ -338,12 +345,13 @@ INSTRUCTION = (
 - Produces (JS):
   - `renderStudioExtract(item, profile) -> HTMLElement`, appended inside `renderStudioRegion` only when a region and a source exist.
   - `runStudioExtract(item, target) -> Promise<void>`
-  - `fileStudioExtractions(project) -> Promise<void>`: files every `extractions` entry with `status == "succeeded"` and `asset_id == null`. Runs when a project opens and after each refresh, not only from the poller (which stops while Studio is hidden). `STUDIO.extractFiling: Set<string>` only prevents overlapping calls; a failed call is removed from the set so the next load retries.
+  - `fileStudioExtractions(project) -> Promise<void>`: files every `extractions` entry with `status == "succeeded"` and `filed == false`. Runs when a project opens and after each refresh, not only from the poller (which stops while Studio is hidden). `STUDIO.extractFiling: Set<string>` only prevents overlapping calls; a failed call is removed from the set so the next load retries.
 - DOM (exact hooks): wrapper `.studio-extract`; input `.studio-extract-target` (placeholder `the red chair`, maxlength 200); button `[data-studio-extract]` labelled `Extract to cast`; status list `.studio-extract-status`.
   - The button is disabled when the target is empty, there is no region, or the profile can't take an image (same test as `canEdit` in `renderStudioRegion`).
 - Status lines per item (from `project.extractions` filtered by `item_id`):
   - queued or running: `Extracting {target}…`
   - succeeded and filed: `In cast · {name}`
+  - filed, then removed from Cast (`filed` and `asset_id == null`): `Removed from cast`, no button
   - succeeded, not filed: `Not in cast yet` with a `Retry` button (`[data-studio-extract-file]`) that calls the assets route
   - failed: `Extract failed · {error}`
 - The Cast row adds `<img class="studio-cast-thumb">` from `/media/inputs/{upload_id}` when `asset.upload_id` is set. `.studio-cast-thumb` is 32×32, `object-fit: contain`, on a checkerboard drawn with `conic-gradient` using `--line` and `--inset`.
@@ -385,16 +393,21 @@ The UI files finished extractions into Cast on refresh. A Kira or MCP caller may
 **Interfaces:**
 - Consumes: the Task 4 route, Task 4 `db.project_jobs_by_source`, and Task 5 idempotent filing.
 - Produces:
-  - `@_tool(writes=True) async def kiyora_studio_extract(api: AgentAPI, project_id: str, item_id: str, target: str, name: str = "", wait_seconds: int = 0) -> dict[str, Any]`. Docstring: "Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback." It POSTs `…/items/{item_id}/extract` with `{target, name?}`, then calls `api.finish(job, wait_seconds)` (waits are capped at 120 s). If the job succeeded, it POSTs `…/assets {job_id}` and returns `{**job, "asset": {"id", "name"}}`. If it is still queued or running, it returns `{**job, "filing": "pending"}` with the job id, and the next Studio load or a later call files it. If filing fails, it returns `{**job, "filing": "failed", "error": …}`; calling the tool's filing again does not regenerate.
+  - `@_tool(writes=True) async def kiyora_studio_extract(api: AgentAPI, project_id: str, item_id: str = "", target: str = "", name: str = "", job_id: str = "", wait_seconds: int = 0) -> dict[str, Any]`. Docstring: "Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback. To finish an earlier extraction that returned filing 'pending' or 'failed', pass its job_id instead of item_id and target; that never generates again."
+    - Without `job_id`: needs `item_id` and `target`. It POSTs `…/items/{item_id}/extract` with `{target, name?}`, then calls `api.finish(job, wait_seconds)` (waits are capped at 120 s).
+    - With `job_id`: it makes no extract POST. It reads the job, checks it is a `studio-extract` job of `project_id`, and waits on it the same way.
+    - Then, in both cases: if the job succeeded, it POSTs `…/assets {job_id}` and returns `{**job, "asset": {"id", "name"}}` (or `"filing": "done"` with no asset when it was already filed). If the job is still queued or running, it returns `{**job, "filing": "pending"}`. If filing fails, it returns `{**job, "filing": "failed", "error": …}`. Both the pending and failed results tell the caller to call again with `job_id`.
   - `snapshot["extractions"]`: up to 5 newest `{target, name, status}` from `project_jobs_by_source(project_id, "studio-extract")`.
 - No `profile` argument; the item's own profile is used. Paid backends are refused by the route itself (Task 4), for the UI and agents alike.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_studio_extract_tool_files_finished_extraction` (`tests/test_agent_tools.py`, using the existing fake API pattern): the extract POST returns a succeeded job. Assert the assets POST was called with `{"job_id": …}` and the result carries `asset.name == "Red chair"`.
   - `test_studio_extract_tool_returns_queued_job_without_filing`: with `wait_seconds=0` and a queued job, assert there is no assets POST and the result has the job id and `filing == "pending"`.
-  - `test_studio_extract_tool_timeout_returns_pending`: `api.wait` times out at the cap; the result keeps the job id, `status` queued/running and `filing == "pending"`.
+  - `test_studio_extract_tool_timeout_returns_pending`: `api.wait` times out at the cap; the result keeps the job id, `status` queued/running and `filing == "pending"`. A second call with `job_id` after the job succeeds files it. Across both calls the fake API saw exactly one extract POST.
+  - `test_studio_extract_tool_retries_failed_filing_by_job_id`: the first assets POST raises, so the result has `filing == "failed"`; a call with `job_id` files it. Exactly one extract POST in total.
+  - `test_studio_extract_tool_rejects_foreign_job_id`: a `job_id` from another project or a non-extract job returns an error and makes no POST.
   - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_studio_extract` is in the Kira set and absent from the read-only set.
-  - The agent-scope Paid cases are in Task 4 (`test_extract_refuses_paid_backend`).
+  - The agent-scope Paid cases are in Task 4 (`test_extract_refuses_non_local_targets`).
   - `test_studio_ui_snapshot_lists_recent_extractions`: assert `extractions[0] == {"target": "the red chair", "name": "Red chair", "status": "queued"}`.
   - `test_guide_permissions_and_plugin_cover_every_studio_tool` (`tests/test_chat_actions.py`) then fails until the guide lists the tool.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_agent_tools.py tests/test_chat_actions.py tests/test_studio.py -k "extract or registry or guide_permissions"`. Expected: FAIL.

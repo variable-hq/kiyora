@@ -38,7 +38,8 @@
 5. **Pasted lists with junk or too many entries** (`#fff, banana, rgb(300,0,0), #000, …`): valid entries fill in order up to the limit, invalid ones are listed in a short note, and nothing already set is lost. Covered in Task 8. (Retry of a graded take stays covered in Task 6.)
 6. **Hidden RGB under transparent pixels** must not leak into measured colours. Quantizing first and filtering by alpha afterwards returned `#817F7F` for 10×10 opaque red over transparent grey (Pillow 13). Covered in Task 9 (`test_dominant_colors_ignores_hidden_rgb_under_alpha`).
 7. **A grade that fails on the second of several outputs** leaves every original in place and no partial `_graded` file. Covered in Task 6.
-8. **Paid video takes** settle on render time only; the local grade is recorded separately and never billed. Covered in Task 6.
+8. **Paid video takes** settle on the existing interval minus the local grade time; a skipped grade leaves settlement unchanged. Covered in Task 6 (`test_paid_settle_elapsed_with_and_without_grade`).
+9. **Hex codes on a profile without evidence.** Every profile defaults to names; tests use fixture manifests for both flag values. Covered in Tasks 3 and 5.
 
 ---
 
@@ -127,10 +128,15 @@ def test_negative_fragment_lists_avoid_names():
 - [ ] **Step 5:** Commit: `feat(studio): add colour palette model and prompt fragments`
 
 > ⚠️ RECHECK (live run, in the PR): whether FLUX-family encoders follow hex
-> codes better than names. A/B on `flux3_klein` at matched seeds (at least 3
-> seeds per preset), with and without `(#hex)`. Set `prompt_hex_colors` on a
-> profile only when the hex version is repeatably closer; otherwise ship names
-> only. Record inputs, observed results and pass/fail, or "not run".
+> codes better than names, run per profile (each of `flux3_klein` and
+> `flux3_edit` separately, and any other profile considered). For each: 4
+> presets x 3 matched seeds, names vs names-plus-hex. Score each output by the
+> mean OKLab distance from every palette colour to the nearest of its 5
+> `dominant_colors`. Enable `prompt_hex_colors` on that profile only if hex
+> scores lower in at least 10 of 12 pairs and lower on average by at least
+> 0.02, and add it to `HEX_PROFILES_WITH_EVIDENCE` in the same commit.
+> Untested or inconclusive profiles stay on names. Record inputs, scores and
+> pass/fail, or "not run".
 
 ---
 
@@ -256,7 +262,7 @@ return srgb(clamp(L', ab'))
 
 **Files:**
 - Modify: `app/workflows.py` (`Profile`: add `prompt_hex_colors: bool = False`; load from `manifest.get("prompt_hex_colors", False)` beside `prompt_optional` ~line 583)
-- Modify: `workflows/flux3_klein/manifest.json`, `workflows/flux3_edit/manifest.json` (add `"prompt_hex_colors": true`)
+- No shipped manifest sets `prompt_hex_colors` in this task. Every profile defaults to names. A manifest gains `"prompt_hex_colors": true` only in a commit that includes that profile's matched-seed results (see the RECHECK in Task 1).
 - Modify: `app/color_palette.py`
 - Test: `tests/test_workflows.py`, `tests/test_color_palette.py`
 
@@ -264,12 +270,12 @@ return srgb(clamp(L', ab'))
 - Produces: `uses_negative(profile: Profile, params: dict[str, Any]) -> bool`. True when `"negative" in profile.params` and the effective cfg is > 1.0. Effective cfg is `params["cfg"]` when the profile maps `cfg`, else `profile.defaults["cfg"]`, else the KSampler `cfg` in the profile's workflow graph; when none is found, treat it as unknown → True.
 
 - [ ] **Step 1: Failing tests**
-  - `test_flux3_profiles_declare_hex_palette_support`: the registry loads `flux3_klein` and `flux3_edit` with `prompt_hex_colors is True`, and `sdxl_photo` with `False`.
+  - `test_hex_palette_flag_defaults_off_and_loads`: a fixture manifest with `"prompt_hex_colors": true` loads as `True`; one without the key loads as `False`. Every shipped profile whose results are not recorded loads as `False` (assert the shipped set equals `HEX_PROFILES_WITH_EVIDENCE`, a tuple in the test that starts empty).
   - `test_uses_negative_follows_cfg_and_mapping`: parametrize over real manifests: `sdxl_photo` → True, `flux3_klein` → False (cfg 1.0), `flux3_edit` → False (no negative mapping), `sdxl_fast` → False and `sdxl_lightning_mac` → False (workflow CFG 1), `wan_t2v` → True, `wan_t2v_paid_fast` → False, and `flux3_klein` with `{"cfg": 3.5}` → True. A `cfg` override counts only where the profile maps `cfg` (`"cfg" in profile.params`); otherwise the default stands.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(workflows): declare hex colour prompting for FLUX 3 profiles`
+- [ ] **Step 5:** Commit: `feat(workflows): add the hex colour prompting profile flag`
 
 > Verified in review: both SDXL fast/lightning workflows set CFG 1, so the
 > workflow-graph fallback above returns False for them.
@@ -319,7 +325,7 @@ return srgb(clamp(L', ab'))
 
 - [ ] **Step 1: Failing tests** (use the existing Studio generate-endpoint test pattern: `grep -n '/generate' tests/test_studio.py`, which captures the created job):
   - `test_studio_take_carries_palette_prompt_negative_and_grade`: a `sdxl_photo` project with the Nordic palette. The job prompt contains `"color palette: snow white"`, the negative contains `"orange"`, and `params["palette_grade"]["strength"] == 35`.
-  - `test_flux_take_uses_hex_and_skips_negative`: on `flux3_klein`, the prompt contains `"(#F4F6F8)"` and the negative has no `"orange"`.
+  - `test_palette_prompt_follows_hex_flag`: on a fixture copy of `flux3_klein` with `prompt_hex_colors` true, the prompt contains `"(#F4F6F8)"`; with it false, the prompt contains `"snow white"` and no `#`. In both, the negative has no `"orange"` (FLUX skips negatives).
   - `test_area_edit_take_gets_prompt_but_no_grade`: an item with `region` (reuse the area test setup) gets the fragment in its prompt and `"palette_grade"` not in params.
   - `test_apply_prompt_only_has_no_grade_plan`: unit test of `apply_to_generation` with `apply="prompt"`.
 - [ ] **Step 2:** Run. Expected: FAIL.
@@ -339,7 +345,10 @@ return srgb(clamp(L', ab'))
 - Consumes: `params["palette_grade"]`, `color_palette.grade_image`, `grade_video`, `PaletteError`, `media.classify`.
 - Produces:
   - `async def _grade_outputs(self, job_id: str, outputs: list[str]) -> tuple[list[str], dict | None]`. It returns `(outputs, None)` when the job has no `palette_grade` or has `region_edit`. Otherwise each image/video output gets a graded sibling `<stem>_graded.png` / `<stem>_graded.mp4` in the same folder. The function returns the graded relative paths (in place of the originals) and `{"originals": [...], "strength": int, "ms": int}`. On `PaletteError` or any exception: every `_graded` file already written for this job is deleted, all originals are returned unchanged with `{"error": str(exc)[:300], "ms": int}`, plus `event("palette_grade_failed", job_id=…)`. Non-media outputs pass through ungraded.
-  - The caller sets `metrics["palette_grade"] = meta` before `_merge_metrics`, and settles Paid usage on render time only: `paid.settle(job_id, elapsed_ms=metrics["total_ms"] - meta.get("ms", 0), …)`. The local grade time stays in `metrics["palette_grade"]["ms"]`.
+  - The only change to settlement is excluding local grading. The billed interval stays what it is today (`total_ms`, from `_run`'s start to job completion, which includes preparation, download and output saving) minus the grade's own time:
+    - `grade_ms = (meta or {}).get("ms", 0)`, measured with `time.monotonic()` around the grade loop only, on success and on failure.
+    - `paid.settle(job_id, elapsed_ms=metrics["total_ms"] - grade_ms, …)`. When grading is skipped `meta` is `None`, `grade_ms` is 0 and settlement is unchanged.
+    - The caller sets `metrics["palette_grade"] = meta` only when `meta` is not `None`, before `_merge_metrics`.
   - Graded files are registered in `self._owned_outputs[job_id]` so cancel/policy cleanup removes them. Check `_job_cancelled` between files, like `_save_outputs`.
   - `snapshot(job)` gains `"original_outputs"` (the same entry shape as `outputs`, built from `metrics.palette_grade.originals`) and `"palette_grade_error"` (`str | None`).
 
@@ -348,8 +357,8 @@ return srgb(clamp(L', ab'))
   - `test_area_edit_jobs_are_not_graded`: with `region_edit` plus `palette_grade`, the outputs are unchanged and `metrics` has no `palette_grade`.
   - `test_video_grade_failure_keeps_job_succeeded`: monkeypatch `color_palette.grade_video` to raise `PaletteError("ffmpeg failed")`. The status is `succeeded`, outputs are the originals, and `snapshot(job)["palette_grade_error"]` starts with `"ffmpeg failed"`.
   - `test_cancel_during_grade_removes_graded_files`: cancel between files and confirm no `_graded` file remains.
+  - `test_paid_settle_elapsed_with_and_without_grade`, parametrised over skipped, successful and failed grading. A fake `jobs.time.monotonic` advances 1 s for preparation, 4 s inside the faked download in `_save_outputs`, and 2 s inside `_grade_outputs` (when it runs). A paid-tier fake backend with `hourly_usd` set and a spy on `paid.settle` assert it is called exactly once, with `elapsed_ms` 5000 for every case. `metrics.palette_grade.ms` is 2000 for the success and failure cases and absent when skipped.
   - `test_second_output_grade_failure_keeps_all_originals`: two PNG outputs, `grade_image` raises on the second. Outputs are both originals, no `_graded` file exists, the error is recorded.
-  - `test_paid_settle_excludes_grade_time`: a paid-tier backend stub with `hourly_usd > 0` and a grade that takes a monkeypatched 5 s. `paid.settle` receives `elapsed_ms` without the grade time, and `metrics["palette_grade"]["ms"]` holds it.
   - `test_trash_restore_and_delete_cover_graded_and_original`: gallery trash then restore keeps both files and both snapshot lists; `DELETE /api/jobs/{id}` removes both; `DELETE …?keep_files=true` keeps both.
   - `test_retry_keeps_palette_grade_params`: retry a graded take through the existing retry endpoint/helper (`grep -n "def .*retry" app/main.py`) and assert the new job's `params["palette_grade"]` equals the original's.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_job_runtime.py -k "grade or graded"`. Expected: FAIL.

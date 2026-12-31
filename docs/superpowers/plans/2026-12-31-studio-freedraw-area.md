@@ -35,6 +35,7 @@
 5. **Oversized or malformed point lists from API or agent callers** must return a fast 400, never a slow composite. Pinned in Task 1 (`test_normalize_region_rejects_bad_lasso`, 257 points case).
 6. **Pixels just outside the drawn outline** must decode identical to the source; the feather runs inward only. A symmetric blur leaks outward (a radius-4 blur gave mask value 116 one pixel outside a bow-tie edge on Pillow 13). Pinned in Task 2 (`test_region_edit_lasso_feather_stays_inside_outline`, including a thin shape and border contact).
 7. **Output dimensions** equal the source on both engines. Pinned in Task 2 (ComfyUI writer) and Task 4 (stable-diffusion.cpp writer).
+8. **A single vertex on the image border** must not move the sloping edges beside it. Moving the vertex before drawing the clip mask gave 158 at a pixel that should stay 0 (Pillow 13, 160×200). Pinned in Task 2 (`test_region_edit_lasso_border_vertex_does_not_move_sloping_edges`).
 
 ---
 
@@ -161,6 +162,14 @@ def test_region_edit_lasso_feather_stays_inside_outline(tmp_path):
     # - centre line of the 16 px bar == generated (the inward feather does not wash it out)
     # - a shape on the image border: the border pixel inside the shape == generated
 
+def test_region_edit_lasso_border_vertex_does_not_move_sloping_edges(tmp_path):
+    # 160x200 source, box = whole image, triangle [(0,100),(100,50),(100,150)] in pixels
+    # (only the first vertex is on the border), feather 4:
+    # - (10, 90) and other pixels just outside both sloping edges == source exactly
+    # - (80, 100) well inside == generated exactly
+    # A second shape with a whole edge on the border, [(0,40),(60,40),(60,160),(0,160)]:
+    # - every x = 0 pixel for y in 50..150 == generated (no fade along the border segment)
+
 def test_save_outputs_area_edit_returns_source_dimensions(tmp_path):
     # ComfyUI writer: rect and lasso plans on a 64x48 source; saved file is 64x48
 ```
@@ -169,9 +178,9 @@ def test_save_outputs_area_edit_returns_source_dimensions(tmp_path):
 
 - [ ] **Step 4: Implement `_polygon_mask`.**
   - Convert fraction points to box-local pixels: `px = x * source_w - left`, `py = y * source_h - top`.
-  - Push points on the image border outward by `reach`: x ≤ 0.001 → `-reach`, x ≥ 0.999 → `box_w + reach`, and the same for y.
-  - Draw the hard mask with `ImageDraw.Draw(hard).polygon(pts, fill=255)`.
-  - Feather inward only: `mask = ImageChops.darker(hard.filter(ImageFilter.GaussianBlur(lasso_feather)), hard)`. Everything outside the outline stays 0, so those pixels are the source's.
+  - Draw the hard mask from the **unmodified** points: `ImageDraw.Draw(hard).polygon(pts, fill=255)`.
+  - Draw a second mask `ext` for the blur input only, from a copy of the points with those on the image border pushed outward by `reach` (x ≤ 0.001 → `-reach`, x ≥ 0.999 → `box_w + reach`, the same for y). This keeps the blur from fading along a selected border segment.
+  - Feather inward only and clip to the original outline: `mask = ImageChops.darker(ext.filter(ImageFilter.GaussianBlur(lasso_feather)), hard)`. Moving a border vertex changes the sloping edges next to it, so the extended shape never decides the final clip. Everything outside the original outline stays 0, so those pixels are the source's.
   - `lasso_feather = min(feather, LASSO_FEATHER_MAX)` with `LASSO_FEATHER_MAX = 4`, so a 16 px-wide shape is still fully replaced along its centre line.
   - In `composite`, compute `feather` and `reach` exactly as today. Choose the polygon or the rectangle mask based on `points`.
   - Fill rule: on Pillow 13 a self-intersecting bow-tie fills both lobes and the crossing, and leaves the side gaps empty. Document that in `docs/guides/studio.md`.

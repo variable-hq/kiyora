@@ -27,7 +27,7 @@ Driven by a prompt, with no layer editor.
 
 - An extraction must never change the source item: not its takes, its accepted take, its pending state, or its Area.
 - A missing or unusable `rembg` must never cost a GPU run. Make sure it is ready (session created) before queueing.
-- Extract never spends Paid budget. It is Local only (user decision): the route refuses a paid-tier backend before anything is reserved.
+- Extract is Local only (user decision): it runs only on a local backend, with neither profile nor backend paid-tier. A standard remote backend is refused too. The route refuses before anything is reserved, pins the backend it validated, and `_make_job` checks again at final resolution.
 
 ## Constraints
 
@@ -51,7 +51,7 @@ Option A was chosen because it keeps the source item untouched, keeps the one jo
 - **Route:** `POST /api/studio/projects/{project_id}/items/{item_id}/extract`, body `{target: str, name?: str, profile?: str}`.
   - 400 if `target` is empty or longer than 200 characters.
   - 400 if the item has no `params.region`.
-  - 400 if the resolved backend is paid-tier.
+  - 400 unless the resolved backend is local and neither it nor the profile is paid-tier.
   - 400 if background removal is not ready (checked before queueing).
   - Profile, backend and spend rules come from `_studio_job`.
 - **Job:**
@@ -74,8 +74,9 @@ Option A was chosen because it keeps the source item untouched, keeps the one jo
   - `role` defaults to `prop`. `prompt` defaults to the target.
   - Allowed with `item_id = None`.
   - Atomic: check and insert run in one transaction, so concurrent Kira and UI calls create one asset. If an asset already has `source_job_id == job_id`, the call is a no-op and returns the detail.
-  - A failed filing leaves the job succeeded and unfiled; filing can be retried without regenerating.
-- **Project detail:** gains `extractions`, the last 20 `studio-extract` jobs plus every older unfiled success: `{job_id, item_id, target, name, status, error, output_url, asset_id}`.
+  - Filing is recorded on the job (`params.extract.filed_asset_id`) in the same transaction as the asset insert. A Cast member the user removes stays removed: refresh, reopen and Kira never file that job again.
+  - A failed filing leaves the job succeeded and unfiled; filing can be retried without regenerating, from Studio's **Retry** or the Kira tool with `job_id`.
+- **Project detail:** gains `extractions`, the last 20 `studio-extract` jobs plus every older unfiled success: `{job_id, item_id, target, name, status, error, output_url, filed, asset_id}`.
 - **Queue:** extraction jobs are project jobs: batch pause holds them, resume releases them, batch cancel cancels them, and active counts include them.
 - **UI:**
   - The Area section gets an Extract row: target input and **Extract to cast** button, with a per-item status line.
@@ -87,7 +88,7 @@ Option A was chosen because it keeps the source item untouched, keeps the one jo
 - New write tool `kiyora_studio_extract(project_id, item_id, target, name?, wait_seconds?)`, shared with MCP and hidden in read-only mode.
 - It uses the item's saved area (rectangle or lasso). With no area it gets the same 400 as the UI, and Kira gives the user the area steps.
 - If the job finishes within the wait (capped at 120 s), the tool files it into Cast itself. Otherwise it returns the job id with `filing: "pending"`, and the next Studio load files it.
-- Paid backends are refused by the route for everyone, Kira included.
+- Non-local backends are refused by the route for everyone, Kira included.
 - Kira's Studio snapshot lists the 5 newest extractions as `{target, name, status}`.
 
 ## Dependency on PR 3
