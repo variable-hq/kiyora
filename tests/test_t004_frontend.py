@@ -82,6 +82,30 @@ def test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels():
     assert '"Prompt"' not in tile
 
 
+def test_recipe_form_orders_style_and_styles_preview():
+    html = (ROOT / "templates/index.html").read_text()
+    css = (ROOT / "static/app.css").read_text()
+
+    order = [
+        html.index(f'id="{element_id}"')
+        for element_id in (
+            "recipe-name",
+            "recipe-style",
+            "recipe-style-negative",
+            "recipe-prompt",
+            "recipe-description",
+        )
+    ]
+    assert order == sorted(order)
+    assert '<span class="hint"><code>{prompt}</code>' in html
+    rule = css[css.index(".style-preview {"):]
+    rule = rule[: rule.index("}")]
+    assert "white-space: nowrap;" in rule
+    assert "overflow: hidden;" in rule
+    assert "text-overflow: ellipsis;" in rule
+    assert "border: 1px dashed var(--line-2);" in rule
+
+
 def test_recipes_capture_reference_pointers_and_use_available_pane_space():
     js = (ROOT / "static/app.js").read_text()
     css = (ROOT / "static/app.css").read_text()

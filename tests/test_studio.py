@@ -3301,6 +3301,42 @@ def test_anchor_from_styled_job_keeps_user_prompt():
     assert anchor["prompt"] == "a fox"
 
 
+def test_anchor_from_styled_job_keeps_user_negative(temp_db):
+    upload = {"id": "u1", "kind": "image"}
+    job = {
+        "id": "j1",
+        "profile": "sdxl_fast",
+        "prompt": "anime a fox",
+        "negative": "blurry, photo",
+        "outputs": ["j1/image.png"],
+        "params": {
+            "seed": 3,
+            "style": {
+                "text": "anime {prompt}",
+                "negative": "photo",
+                "user_prompt": "a fox",
+                "user_negative": "blurry",
+            },
+        },
+    }
+    anchor = studio.anchor_from_job(job, upload, "edit")
+    assert anchor["prompt"] == "a fox"
+    assert anchor["negative"] == "blurry"
+    assert "style" not in anchor["params"]
+
+    project = studio.create_project("Styled anchor", "free")
+    studio.add_items(project["id"], [{
+        "kind": "panel",
+        "prompt": "a lantern",
+        "params": {"style": "anime {prompt}", "style_negative": ""},
+    }])
+    project = db.update_project(project["id"], anchor=anchor)
+    item = db.list_project_items(project["id"])[0]
+    resolved = studio.resolve_generation(project, item, FakeProfile(max_inputs=0))
+    assert resolved["negative"] == "blurry"
+    assert "photo" not in resolved["negative"]
+
+
 def test_studio_generate_sends_style_to_job(temp_db_for_api, monkeypatch):
     from app import main
 

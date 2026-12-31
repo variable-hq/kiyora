@@ -1495,10 +1495,28 @@ function renderStudioRecipe(item) {
   });
   apply.addEventListener("click", () => applyStudioRecipe(item, select.value));
   row.appendChild(apply);
+  const params = item.params || {};
+  const style = typeof params.style === "string" ? params.style.trim() : "";
+  const styleNegative =
+    typeof params.style_negative === "string" ? params.style_negative.trim() : "";
+  if (style || styleNegative) {
+    const look = document.createElement("dl");
+    look.className = "recipe-view-grid studio-recipe-look";
+    for (const [labelText, value] of [["Style", style], ["Style negative", styleNegative]]) {
+      if (!value) continue;
+      const term = document.createElement("dt");
+      term.textContent = labelText;
+      const detail = document.createElement("dd");
+      detail.textContent = value.length > 80 ? value.slice(0, 80) + "…" : value;
+      detail.title = value;
+      look.append(term, detail);
+    }
+    box.appendChild(look);
+  }
   const note = document.createElement("p");
   note.className = "tiny muted";
   note.textContent =
-    "Copies the recipe's prompt, profile, presets, parameters, LoRAs, negative and suffix to this scene. References stay Studio-managed.";
+    "Copies the recipe's prompt, profile, presets, parameters, LoRAs and negative to this scene. The Style is added to the scene prompt when generating. References stay Studio-managed.";
   box.append(field, row, note);
   return box;
 }

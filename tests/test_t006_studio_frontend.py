@@ -198,3 +198,23 @@ def test_studio_collect_params_preserves_recipe_look_keys():
     assert "function studioItemProfileChoice(item)" in js
     assert "if (chosenProfile) body.profile = chosenProfile;" in js
     assert "delete STUDIO.itemProfiles[item.id];" in js
+
+
+def test_studio_recipe_shows_style_rows_and_style_help():
+    js = (ROOT / "static/studio.js").read_text()
+    start = js.index("function renderStudioRecipe(item)")
+    end = js.index("\nasync function applyStudioRecipe", start)
+    recipe = js[start:end]
+    assert "suffix" not in recipe.lower()
+    assert "Style negative" in recipe
+    assert "The Style is added to the scene prompt when generating." in recipe
+
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-recipe-style-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio recipe style fixture: PASS" in result.stdout

@@ -528,6 +528,7 @@ button.chip:hover { filter: brightness(1.15); }
 .panel-head-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .result-head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .hint { font-size: 12px; color: var(--faint); }
+.hint code { font-family: var(--mono); color: var(--studio); }
 
 .note {
   padding: 6px 8px;
@@ -989,6 +990,18 @@ html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shi
 .recipe-line .recipe-active { min-width: 0; }
 .recipe-pick { align-self: flex-start; }
 .recipe-active { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-preview {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--inset);
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  padding: 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.style-preview b { color: var(--studio); font-weight: 600; }
 
 .dropzone {
   position: relative;
@@ -2410,6 +2423,7 @@ body.pane-dragging iframe, body.pane-dragging video { pointer-events: none; }
 .studio-params[open] { padding-bottom: 8px; }
 .studio-params[open] > summary { margin-bottom: 6px; }
 .studio-params > .field { margin-bottom: 8px; }
+.studio-recipe-look { margin-top: 8px; margin-bottom: 8px; }
 .studio-params-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .studio-params-grid .field { gap: 3px; }
 .studio-params-grid .field span { font-size: 12px; }

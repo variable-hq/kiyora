@@ -1454,6 +1454,52 @@ def test_job_style_composes_prompt_and_records_parts(temp_db_for_api, monkeypatc
     assert job["params"]["style"]["text"] == "anime {prompt}, cel shading"
 
 
+def test_client_params_style_is_ignored(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    forged = {
+        "text": "anime {prompt}",
+        "negative": "photo",
+        "user_prompt": "a fox",
+        "user_negative": "",
+    }
+    with TestClient(app) as client:
+        created = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            params={"style": forged},
+        )
+        assert created.status_code == 200, created.text
+        original = created.json()
+        assert "style" not in original["params"]
+        assert original["prompt"] == "a fox"
+        assert original["negative"] == ""
+        retried = client.post(f"/api/jobs/{original['id']}/retry", json={})
+        assert retried.status_code == 200, retried.text
+        replay = retried.json()
+        assert replay["prompt"] == "a fox"
+        assert replay["negative"] == ""
+        assert "style" not in replay["params"]
+
+
+def test_emoji_only_prompt_is_allowed_without_style(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="🌸",
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["prompt"] == "🌸"
+    assert "style" not in response.json()["params"]
+
+
 def test_job_style_negative_merges(temp_db_for_api, monkeypatch):
     import app.main as main
     from app.main import app

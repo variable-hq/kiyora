@@ -4,8 +4,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from . import prompt_style
-
 
 class JobCreate(BaseModel):
     profile: str
@@ -37,7 +35,7 @@ class JobCreate(BaseModel):
 
     @model_validator(mode="after")
     def _require_prompt_or_style(self):
-        if prompt_style.is_blank(self.prompt) and prompt_style.is_blank(self.style):
+        if not self.prompt.strip() and not self.style.strip():
             raise ValueError("prompt is required")
         return self
 

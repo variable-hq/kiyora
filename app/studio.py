@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from . import config, db, overlays, rating_policy
+from . import config, db, overlays, prompt_style, rating_policy
 
 MAX_ITEMS = 200
 
@@ -299,10 +299,8 @@ def add_items(project_id: str, specs: list[dict[str, Any]]) -> list[dict[str, An
 
 def anchor_from_job(job: dict[str, Any], upload: dict[str, Any], continuation: str) -> dict[str, Any]:
     params = dict(job.get("params") or {})
-    style_parts = params.get("style")
-    prompt = job.get("prompt", "")
-    if isinstance(style_parts, dict) and "user_prompt" in style_parts:
-        prompt = str(style_parts.get("user_prompt") or "")
+    params.pop("style", None)
+    prompt, negative = prompt_style.user_parts(job)
     presets = params.pop("presets", {}) or {}
     loras = params.pop("loras", []) or []
     params.pop("lora_mode", None)
@@ -317,7 +315,7 @@ def anchor_from_job(job: dict[str, Any], upload: dict[str, Any], continuation: s
         "output": output,
         "media": _locked_media(job, upload),
         "prompt": prompt,
-        "negative": job.get("negative", ""),
+        "negative": negative,
         "seed": seed,
         "profile": job["profile"],
         "presets": presets,

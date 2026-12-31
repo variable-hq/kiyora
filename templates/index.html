@@ -1535,27 +1535,25 @@
           <span>Name</span>
           <input id="recipe-name" maxlength="80" required autocomplete="off">
         </label>
+        <label class="field recipe-form-advanced">
+          <span>Style <em class="muted">added to every prompt</em></span>
+          <textarea id="recipe-style" maxlength="2000" rows="3"
+                    placeholder="anime key visual of {prompt}, cel shading, vibrant"></textarea>
+          <span class="hint"><code>{prompt}</code> marks where your text goes. Without it, the Style follows your text.</span>
+        </label>
+        <label class="field recipe-form-advanced">
+          <span>Style negative <em class="muted">always added</em></span>
+          <textarea id="recipe-style-negative" maxlength="1000" rows="2"></textarea>
+        </label>
         <label class="field">
           <span>Starter prompt <em class="muted">optional, fills the box</em></span>
           <textarea id="recipe-prompt" maxlength="8000" rows="4"
                     placeholder="Optional"></textarea>
         </label>
-        <div id="recipe-form-extra">
-          <label class="field">
-            <span>Style <em class="muted">added to every prompt</em></span>
-            <textarea id="recipe-style" maxlength="2000" rows="3"
-                      placeholder="anime key visual of {prompt}, cel shading, vibrant"></textarea>
-            <span class="tiny muted"><code>{prompt}</code> marks where your text goes. Without it, the Style follows your text.</span>
-          </label>
-          <label class="field">
-            <span>Style negative <em class="muted">always added</em></span>
-            <textarea id="recipe-style-negative" maxlength="1000" rows="2"></textarea>
-          </label>
-          <label class="field">
-            <span>Description</span>
-            <textarea id="recipe-description" maxlength="300" rows="2"></textarea>
-          </label>
-        </div>
+        <label class="field recipe-form-advanced">
+          <span>Description</span>
+          <textarea id="recipe-description" maxlength="300" rows="2"></textarea>
+        </label>
         <p class="tiny muted hidden" id="recipe-form-note"></p>
         <div class="field-error hidden" id="recipe-form-error"></div>
       </div>

@@ -2254,7 +2254,11 @@ def _make_job(data: JobCreate) -> dict:
     negative = prompt_style.merge_negative(data.negative, data.style_negative)
     if len(prompt) > 8000:
         raise WorkflowError("Prompt with style is too long (max 8000 characters).")
-    if prompt_style.is_blank(prompt) and not profile.prompt_optional:
+    if (
+        data.style.strip()
+        and prompt_style.is_blank(prompt)
+        and not profile.prompt_optional
+    ):
         raise WorkflowError(
             "The style has no text of its own. Add a prompt or edit the style."
         )
@@ -2270,6 +2274,7 @@ def _make_job(data: JobCreate) -> dict:
         prompt, injected = lora_engine.inject_triggers(prompt, selected)
     params, chosen_presets = preset_engine.resolve(profile, data.params or {}, data.presets)
     params = profile.normalize_params_for_engine(params, engine_id)
+    params.pop("style", None)
     if editor_normalized is not None:
         params["editor"] = {
             "contract": editor_normalized["contract"],
@@ -5252,22 +5257,19 @@ async def delete_job(job_id: str, keep_files: bool = False):
 async def retry_job(job_id: str, payload: dict | None = None):
     job = _require_job(job_id)
     revision = str((payload or {}).get("revision") or "").strip()
-    style_parts = (job.get("params") or {}).get("style")
-    if isinstance(style_parts, dict):
-        prompt = str(style_parts.get("user_prompt") or "")
-        style = str(style_parts.get("text") or "")
-        style_negative = str(style_parts.get("negative") or "")
-        negative = str(style_parts.get("user_negative") or "")
+    style_parts = prompt_style.job_style(job)
+    prompt, negative = prompt_style.user_parts(job)
+    if style_parts is not None:
+        style = style_parts["text"]
+        style_negative = style_parts["negative"]
     else:
-        prompt = job["prompt"]
         style = ""
         style_negative = ""
-        negative = job.get("negative", "")
     if revision:
         if len(revision) > 2000:
             raise HTTPException(400, "Revision is too long (max 2000 characters).")
         prompt = f"{prompt}\n\nAdditional direction: {revision}"
-        if not isinstance(style_parts, dict) and len(prompt) > 8000:
+        if style_parts is None and len(prompt) > 8000:
             raise HTTPException(400, "Revised prompt is too long.")
     parent_id = job.get("parent_id")
     if parent_id and not db.get_job(parent_id):

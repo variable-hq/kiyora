@@ -8992,7 +8992,9 @@ function openRecipeForm(options) {
       ? "Restyle this image as a cel-shaded anime frame. {prompt}"
       : "anime key visual of {prompt}, cel shading, vibrant";
   }
-  $("#recipe-form-extra").classList.toggle("hidden", Boolean(options.simple));
+  document.querySelectorAll("#recipe-form .recipe-form-advanced").forEach((field) => {
+    field.classList.toggle("hidden", Boolean(options.simple));
+  });
   const note = $("#recipe-form-note");
   note.textContent = options.note || "";
   note.classList.toggle("hidden", !options.note);

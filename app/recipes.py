@@ -151,9 +151,17 @@ def from_job(
     if recipe_id:
         existing = next((item for item in load() if item.get("id") == recipe_id), None)
     params = dict(job.get("params") or {})
-    style_parts = params.pop("style", None)
-    if not isinstance(style_parts, dict):
-        style_parts = None
+    params.pop("style", None)
+    style_parts = prompt_style.job_style(job)
+    saved_prompt, saved_negative = prompt_style.user_parts(job)
+    if prompt is not None:
+        saved_prompt = prompt
+    if style_parts is not None:
+        saved_style = style_parts["text"]
+        saved_style_negative = style_parts["negative"]
+    else:
+        saved_style = (existing or {}).get("style", "")
+        saved_style_negative = (existing or {}).get("style_negative", "")
     input_ids = list(job.get("inputs") or [])
     if not input_ids and job.get("input_id"):
         input_ids = [job["input_id"]]
@@ -165,16 +173,6 @@ def from_job(
             "name": record.get("original_name") or "",
             "upload_id": str(upload_id),
         })
-    if style_parts is not None:
-        saved_prompt = prompt if prompt is not None else style_parts.get("user_prompt", "")
-        saved_negative = style_parts.get("user_negative", "")
-        saved_style = style_parts.get("text", "")
-        saved_style_negative = style_parts.get("negative", "")
-    else:
-        saved_prompt = prompt if prompt is not None else job.get("prompt", "")
-        saved_negative = job.get("negative", "")
-        saved_style = (existing or {}).get("style", "")
-        saved_style_negative = (existing or {}).get("style_negative", "")
     payload: dict[str, Any] = {
         "name": name or (existing or {}).get("name") or f"Recipe {job['id'][:6]}",
         "profile": job["profile"],
