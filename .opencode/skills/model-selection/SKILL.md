@@ -78,8 +78,8 @@ with the user, and reported folders are never write targets.
 ## Saved recipes
 
 The banner-specified `catalog.json` includes saved recipes (name, profile, presets, LoRAs,
-negative, prompt suffix). When one matches, say so and offer to apply it rather
-than rebuilding the settings from scratch.
+negative, style and style negative). When one matches, say so and offer to apply it
+rather than rebuilding the settings from scratch.
 
 ## References
 

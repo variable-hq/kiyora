@@ -4041,7 +4041,8 @@ async def _live_ui_state(ui: dict | None, admin: bool) -> dict:
                 "presets": item.get("presets") or {},
                 "loras": [lora.get("id") for lora in item.get("loras") or []],
                 "negative": (item.get("negative") or "")[:200],
-                "prompt_suffix": (item.get("prompt_suffix") or "")[:200],
+                "style": (item.get("style") or "")[:200],
+                "style_negative": (item.get("style_negative") or "")[:200],
             }
             for item in _allowed_recipes()[:20]
         ],

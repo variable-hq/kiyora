@@ -5,9 +5,9 @@ Saved configurations and the Studio project workflow (draft, lock, produce). The
 
 ## Recipes and Studio
 
-**Recipes** are saved configurations: base prompt, profile, preset picks,
-Advanced values, LoRA selection/mode, negative prompt and optional prompt
-suffix. Because the LoRA list is stored, a recipe carries your own adapters
+**Recipes** are saved configurations: optional starter prompt, profile, Style
+template and style negative, preset picks, Advanced values, LoRA selection/mode
+and negative prompt. Because the LoRA list is stored, a recipe carries your own adapters
 into a repeatable preset. Reference inputs are saved in order with their kind,
 original file name and, when available, an `upload_id` pointer to the existing
 upload; the image bytes are never copied into the recipe. Applying a recipe
@@ -21,18 +21,42 @@ not overwritten. A delayed upload that resolves after a recipe change, profile
 change or profile reload is likewise discarded instead of filling a newer slot
 or trimming its references.
 
+### Recipe Style
+
+A recipe's **Style** is a reusable template plus an optional **Style negative**.
+When a job is queued the server composes the Style with the user's prompt:
+`{prompt}` is replaced by the user's text at every occurrence. Without
+`{prompt}`, the Style is appended after the user's text, separated by a comma,
+and skipped when it already appears there case-insensitively. A blank user
+prompt uses the Style alone; empty `{prompt}` substitutions drop dangling
+separators. `style_negative` merges into the job negative prompt with the same
+case-insensitive dedupe. `style` is capped at 2000 characters, `style_negative`
+at 1000 and the composed prompt at 8000. A style that composes to nothing
+(`{prompt}` alone with no user text, or only separators) is rejected for
+profiles that require a prompt; a meaningful Style-only input queues. The job
+stores `params.style` with `text`, `negative`, `user_prompt` and `user_negative`,
+so retry and stale-job recall compose the Style once from the user part.
+
+The optional `prompt` field is a **Starter prompt**: applying the recipe fills
+the prompt box with it when present, and the box edits only the user's text.
+`prompt_suffix` is a legacy input alias for `style`: existing recipes load as
+`style`, and `POST /api/recipes` still accepts it, but recipes only write
+`style`.
+
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon
-menu holds **Update from current**, edit its name/description/prompt/suffix,
-duplicate or delete. Recipe rows label each recipe by name and keep the saved
-prompt out of the row text; their meta shows `ref: N` when references are saved
-and omits it otherwise. Open **View** or **Edit** to read or change the prompt.
+menu holds **Update from current**, edit its name/description/Style/Starter
+prompt, duplicate or delete. Recipe rows label each recipe by name, keep the
+saved prompt out of the row text and show the active Style preview under the
+recipe chip; their meta shows `ref: N` when references are saved and omits it
+otherwise. Open **View** or **Edit** to read or change the Starter prompt, Style
+and Style negative.
 The actions menu floats above the pane and flips or scrolls near a viewport
 edge, and the Recipes pane fits its cards up to the viewport and shrinks again
 after a recipe is deleted. **Update from current** captures the composer prompt,
 profile, presets, Advanced values, selected LoRAs, negative prompt and staged
-reference pointers. **Import** accepts one recipe object matching the
-`POST /api/recipes` body,
+reference pointers while keeping the recipe's Style and Style negative.
+**Import** accepts one recipe object matching the `POST /api/recipes` body,
 pasted or loaded from a `.json` file (the files in `samples/` work as-is).
 Applying a recipe selects it; generating then stamps that recipe's name on the
 result, and the result's action becomes **Update recipe** (replacing **Save as
@@ -40,13 +64,16 @@ recipe**) to capture that job's exact prompt, profile, seed, params, references
 and LoRA weights back onto the selected recipe.
 
 Studio's inspector also has a **Recipe** section for the selected scene. Applying
-a recipe copies its saved prompt (when present), profile, presets, parameters,
-LoRAs, negative prompt and prompt suffix to that item, while references stay
-managed by Studio's board, cast and locked direction. Re-applying another recipe
-replaces that saved look; the item keeps any marked image area. Changing the
-item's profile away from the recipe clears its recipe association. Generated
-takes carry the recipe id and name, so the result badge can update or save the
-recipe.
+a recipe copies its saved starter prompt (when present), profile, presets,
+parameters, LoRAs, negative prompt, Style and Style negative to that item, while
+references stay managed by Studio's board, cast and locked direction. Generating
+composes the item's Style with the item or anchor prompt and merges the Style
+negative into the negative; the project-level `settings.prompt_suffix` (Look)
+still applies when the item has no Style key, and legacy items with
+`prompt_suffix` apply it as their Style. Re-applying another recipe replaces
+that saved look; the item keeps any marked image area. Changing the item's
+profile away from the recipe clears its recipe association. Generated takes
+carry the recipe id and name, so the result badge can update or save the recipe.
 
 **Studio** is a dedicated view for a workflow project, opened from the header's
 **Create │ Studio** toggle. Projects and starters are grouped under **Image**
@@ -150,7 +177,7 @@ vector logo for "NORTHWIND", a geometric pine tree inside a circle
 ```
 
 The recipe supplies `sdxl_photo`, the **LogoRedmond** LoRA, 1024² square,
-30 steps, CFG 5, a fixed seed, the negative prompt, and this prompt suffix:
+30 steps, CFG 5, a fixed seed, the negative prompt, and this Style:
 
 ```text
 minimal flat vector logo, two-color ink, centered, generous negative space,
@@ -158,9 +185,10 @@ crisp edges, white background, no gradients, no photorealism, no mockup
 ```
 
 It is a reference, not a locked template: change the brand and motif, then
-generate. This sample leaves `prompt` empty so applying it only appends the
-suffix; recipes saved from the composer or a result capture their prompt too,
-and **Update recipe** replaces it with that job's prompt.
+generate. This sample leaves `prompt` empty so applying it only sets the Style
+and leaves the prompt box for your own text; recipes saved from the composer or
+a result capture their Starter prompt too, and **Update recipe** replaces it
+with that job's user prompt.
 
 ### Sample: fashion portrait
 
@@ -178,6 +206,6 @@ curl -X POST http://127.0.0.1:7860/api/recipes/from-job/<job_id> \
 ```
 
 Add `"id":"<recipe_id>"` to update an existing recipe from that job instead of
-creating a new one; its name, description and prompt suffix are kept, while the
-saved prompt, profile, params, references and LoRAs refresh from the job. Pass
-`"prompt"` to override the captured prompt.
+creating a new one; its name, description, Style and Style negative are kept,
+while the saved user prompt, profile, params, references and LoRAs refresh from
+the job. Pass `"prompt"` to override the captured user prompt.

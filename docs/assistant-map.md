@@ -147,7 +147,7 @@ and [kira.md](guides/kira.md).
 - Create is three panes in `#view-create`. The **Composer** (left) holds
   `#profile` (local profiles are filtered to those supported by the active
   engine; `#engine-profile-note` explains why ComfyUI-only profiles are hidden),
-  the recipe line (`#recipe-line`, `#recipe-active`,
+  the recipe line (`#recipe-line`, `#recipe-active`, `#recipe-style-preview`,
   `#btn-recipes-tab`), `#prompt` with `#btn-enhance`, the reference dropzone,
   preset chips, the collapsible Advanced group (`#negative`, `#lora-mode`,
   `#param-<field>` inputs and notifiers) and `#btn-generate`. Paid profiles put
@@ -281,9 +281,10 @@ and [kira.md](guides/kira.md).
   `#studio-cast-role`, `#studio-cast-prompt`, `#studio-cast-negative`,
   `#studio-cast-delete`) saves a take, the anchor or a prompt-only member and
   edits it later.
-- Recipe modals: `#recipe-form-modal` (`#recipe-prompt`, `#recipe-suffix`),
-  `#recipe-import-modal` and `#recipe-view-modal`, opened from the Create
-  Recipes tab; recipe rows label by name without showing the saved prompt.
+- Recipe modals: `#recipe-form-modal` (`#recipe-prompt`, `#recipe-style`,
+  `#recipe-style-negative`), `#recipe-import-modal` and `#recipe-view-modal`,
+  opened from the Create Recipes tab; recipe rows label by name without showing
+  the saved Starter prompt, and `#recipe-style-preview` shows the active Style.
 - Kira drawer: `#chat-drawer`, `#chat-log`, `#chat-input`, `#chat-admin`,
   `#chat-workspace`, `#chat-workspace-wrap`, `#chat-model` (populated from
   OpenCode's live catalog, built-in fallback on failure), `#chat-context`

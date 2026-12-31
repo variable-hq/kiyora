@@ -27,7 +27,7 @@ set, send it as `X-API-Token`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/jobs` | create a job |
+| POST | `/api/jobs` | create a job (`prompt` may be empty when `style` has its own text; optional `style` ≤ 2000 and `style_negative` ≤ 1000 compose with it on the server) |
 | GET | `/api/jobs` | list full history (`limit`, `offset`, `status`; returns accurate `total` and `complete: true`) |
 | GET | `/api/jobs/{id}` | one job |
 | GET | `/api/jobs/{id}/neighbors` | adjacent full-history results (`newer`, `older`, 1-based `position`, `total`; `?mode=all`), policy-filtered off the request loop |
@@ -104,9 +104,9 @@ set, send it as `X-API-Token`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/recipes` | list |
-| POST | `/api/recipes` | create/update |
+| POST | `/api/recipes` | create/update (`profile` required; optional `prompt` starter, `style` ≤ 2000, `style_negative` ≤ 1000, `negative`, presets, params, LoRAs, references; legacy `prompt_suffix` accepted as an alias for `style`) |
 | DELETE | `/api/recipes/{id}` | delete |
-| POST | `/api/recipes/from-job/{id}` | save a job as a recipe |
+| POST | `/api/recipes/from-job/{id}` | save a job as a recipe (uses the job's `params.style` user part when present) |
 | GET | `/api/sessions` | grouped sessions |
 | PATCH | `/api/sessions/{name}` | rename/move the tag: `{"name":"new"}` |
 | DELETE | `/api/sessions/{name}` | remove the tag from its jobs (jobs are kept) |

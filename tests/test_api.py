@@ -952,6 +952,41 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         assert invalid.status_code == 400
 
 
+def test_live_ui_state_lists_recipe_style(temp_db_for_api, tmp_path, monkeypatch):
+    import asyncio
+
+    import app.main as main
+    from app import config, recipes
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    chat_dir = tmp_path / "chat"
+    chat_dir.mkdir()
+    monkeypatch.setattr(config, "CHAT_DIR", chat_dir)
+    main.registry.reload()
+    recipes.upsert({
+        "name": "Anime",
+        "profile": "sdxl_fast",
+        "style": "anime",
+        "style_negative": "photo",
+    })
+
+    async def all_status():
+        return {
+            "services": {}, "on": False, "ready": False, "summary": "stopped",
+        }
+
+    async def diagnostics(_stack_state):
+        return {}
+
+    monkeypatch.setattr(main.stack_manager, "all_status", all_status)
+    monkeypatch.setattr(main, "_diagnostics", diagnostics)
+    state = asyncio.run(main._live_ui_state({}, admin=False))
+
+    assert state["recipes"][0]["style"] == "anime"
+    assert state["recipes"][0]["style_negative"] == "photo"
+    assert "prompt_suffix" not in state["recipes"][0]
+
+
 def test_job_recipe_is_stored_and_reflected_in_snapshot(temp_db_for_api):
     from app import db, jobs
     from app.main import app

@@ -47,10 +47,12 @@ The full behaviour of the Create view, result viewer, history, compare and metri
   filenames sit behind a **Weights · Default / Custom** switch: Default sends no
   overrides, Custom reveals the editable paths.
 - **Recipes** — a compact tray above Prompt for saved configurations
-  (prompt included); apply, save, import or manage from the item's icon menu
-  without leaving Create. Recipe rows show `ref: N` when references are saved;
-  the prompt appears as an editable field in the recipe form and view, not in
-  the recipe row label. Applying a recipe restores usable references in saved
+  (Starter prompt, Style and Style negative included); apply, save, import or
+  manage from the item's icon menu without leaving Create. Recipe rows show
+  `ref: N` when references are saved; the active recipe chip shows its Style
+  preview, and the Starter prompt appears as an editable field in the recipe
+  form and view, not in the recipe row label. The prompt box holds only the
+  user's text; the server composes the active Style when generating. Applying a recipe restores usable references in saved
   order and marks missing or unavailable slots **Needs replacement** with their
   Ref name. Each **Replace** button fills that Ref slot, and delayed uploads are
   ignored after a recipe change, profile change or profile reload.

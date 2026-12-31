@@ -50,10 +50,11 @@ workflow projects that move through **draft → lock → produce**:
   profile; per-item profiles win, and the response reports `requested_profile`,
   `profiles` and a `profile_notice` when they differ.
 - **Recipes in Studio** (`POST /api/studio/projects/{id}/items/{item_id}/recipe`)
-  copy a saved recipe's prompt (when present), profile, presets, params, LoRAs,
-  negative and prompt suffix to the item; the item stores `profile`, `recipe_id`
-  and `recipe_name`,
-  applies the recipe profile when generating, and keeps its marked area. Changing
+  copy a saved recipe's starter prompt (when present), profile, presets, params,
+  LoRAs, negative, style and style negative to the item; the item stores
+  `profile`, `recipe_id` and `recipe_name`, applies the recipe profile when
+  generating, composes the style with the item prompt server-side, and keeps its
+  marked area. Changing
   the item's profile clears the recipe id/name so **Update recipe** cannot
   overwrite the recipe from a different setup. Studio references stay managed by
   the item, cast, pins and lock. Jobs created from that item stamp the recipe
