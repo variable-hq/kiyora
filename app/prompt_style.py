@@ -1,0 +1,66 @@
+"""Compose a recipe Style template and style negative with a user's prompt."""
+
+from __future__ import annotations
+
+import re
+
+PLACEHOLDER = "{prompt}"
+STYLE_MAX = 2000
+STYLE_NEGATIVE_MAX = 1000
+
+
+def is_blank(text: str) -> bool:
+    """Return True when text has no letter or digit of its own."""
+    return not any(ch.isalnum() for ch in text)
+
+
+def _clean_composed(text: str) -> str:
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+,", ",", text)
+    text = re.sub(r",(?:\s*,)+", ",", text)
+    return text.strip().strip(",").strip()
+
+
+def compose_prompt(user_prompt: str, style: str) -> str:
+    user = (user_prompt or "").strip()
+    template = (style or "").strip()
+    if not template:
+        return user
+    if PLACEHOLDER in template:
+        composed = template.replace(PLACEHOLDER, user)
+        return _clean_composed(composed)
+    if not user:
+        return template
+    if template.lower() in user.lower():
+        return user
+    return f"{user.rstrip().rstrip(',')}, {template}"
+
+
+def merge_negative(negative: str, style_negative: str) -> str:
+    base = (negative or "").strip()
+    extra = (style_negative or "").strip()
+    if not extra:
+        return base
+    if not base:
+        return extra
+    if extra.lower() in base.lower():
+        return base
+    return f"{base.rstrip().rstrip(',')}, {extra}"
+
+
+def style_record(
+    user_prompt: str,
+    user_negative: str,
+    style: str,
+    style_negative: str,
+) -> dict[str, str] | None:
+    text = (style or "").strip()
+    negative = (style_negative or "").strip()
+    if not text and not negative:
+        return None
+    return {
+        "text": text,
+        "negative": negative,
+        "user_prompt": (user_prompt or "").strip(),
+        "user_negative": (user_negative or "").strip(),
+    }
