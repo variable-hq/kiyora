@@ -30,6 +30,9 @@ const elements = {
   "#prompt": { value: "" },
   "#recipes-tray": { open: true },
   "#file-input": { click() {} },
+  "#btn-generate": { disabled: false, textContent: "" },
+  "#notify-discord": { checked: false },
+  "#notify-telegram": { checked: false },
 };
 const $ = (selector) => elements[selector] || null;
 const document = {
@@ -68,9 +71,14 @@ const uploads = {
 const pending = {};
 const immediate = {};
 const uploadRequests = [];
+const jobRequests = [];
 let profileMax = 3;
 
 function api(url, options = {}) {
+  if (url === "/api/jobs" && options.method === "POST") {
+    jobRequests.push(options.json || null);
+    return Promise.resolve({ id: "job123", status: "queued", outputs: [] });
+  }
   if (url === "/api/uploads" && options.method === "POST") {
     return new Promise((resolve, reject) => {
       uploadRequests.push({ resolve, reject });
@@ -159,8 +167,72 @@ const {
   "kiyora.profile",
 );
 
-function recipe(id, prompt, references = []) {
-  return { id, name: id, profile: "flux3_edit", prompt, references };
+const genStart = source.indexOf("function styleHasOwnText");
+const genEnd = source.indexOf("\nfunction stopWatching", genStart);
+assert(genStart > 0 && genEnd > genStart, "generate slice missing");
+const generateToasts = [];
+const generateLoad = new Function(
+  "state",
+  "$",
+  "document",
+  "toast",
+  "selectedProfile",
+  "activeRecipe",
+  "confirm",
+  "attachedUploads",
+  "uploadsMatchRecipe",
+  "recipeRefLabels",
+  "currentBackend",
+  "modeLabel",
+  "confirmPaidRun",
+  "api",
+  "collectParams",
+  "selectedLoras",
+  "trackLatestJob",
+  "renderJob",
+  "watchJob",
+  "updateUrl",
+  "loadHistory",
+  "refreshPaidStatus",
+  "renderGenerateLabel",
+  `${source.slice(genStart, genEnd)}
+   return { generate, styleHasOwnText };`,
+);
+const { generate, styleHasOwnText } = generateLoad(
+  state,
+  $,
+  document,
+  (text, kind = "ok") => generateToasts.push({ text, kind }),
+  () => ({
+    id: "flux3_edit",
+    name: "FLUX 3 Edit",
+    max_inputs: 0,
+    requires_input: null,
+    prompt_optional: false,
+    tier: "standard",
+  }),
+  () => state.recipes.find((entry) => entry.id === state.activeRecipeId) || null,
+  () => true,
+  () => [],
+  () => true,
+  () => "Ref 1",
+  () => ({ id: "local" }),
+  () => "Local",
+  () => true,
+  api,
+  () => ({}),
+  () => [],
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+  () => {},
+);
+
+function recipe(id, prompt, references = [], style = "") {
+  return { id, name: id, profile: "flux3_edit", prompt, references, style };
 }
 
 async function main() {
@@ -346,6 +418,48 @@ async function main() {
       && state.uploads[2].id === "c",
     "delayed upload trimmed newer profile references with the old limit",
   );
+
+  // A style-only recipe leaves the prompt box empty and sends the style separately.
+  state.activeRecipeId = null;
+  state.recipes = [];
+  state.uploads = [];
+  state.expectedRefs = [];
+  elements["#prompt"].value = "";
+  const styled = recipe("styled", "", [], "anime {prompt}");
+  state.recipes.push(styled);
+  await applyRecipe(styled);
+  assert(state.activeRecipeId === "styled", "style-only recipe did not become active");
+  assert(elements["#prompt"].value === "", "style-only recipe changed the prompt box");
+  assert(styleHasOwnText("anime {prompt}"), "style text was not recognised");
+  assert(!styleHasOwnText("{prompt}"), "placeholder-only style counted as text");
+  jobRequests.length = 0;
+  await generate();
+  assert(jobRequests.length === 1, "style-only generate did not post a job");
+  assert(jobRequests[0].style === "anime {prompt}", "generate did not send the recipe style");
+  assert(jobRequests[0].prompt === "", "generate did not keep the empty user prompt");
+
+  // A placeholder-only style with an empty box is rejected before posting.
+  const placeholderOnly = recipe("placeholder-only", "", [], "{prompt}");
+  state.recipes.push(placeholderOnly);
+  state.activeRecipeId = placeholderOnly.id;
+  elements["#prompt"].value = "";
+  jobRequests.length = 0;
+  generateToasts.length = 0;
+  await generate();
+  assert(jobRequests.length === 0, "placeholder-only style still posted a job");
+  assert(
+    generateToasts.some((entry) => entry.text === "Write a prompt first."),
+    "placeholder-only style did not show the prompt toast",
+  );
+
+  // Deselecting a recipe with user-typed text leaves that text alone.
+  const textRecipe = recipe("deselect-text", "Starter prompt");
+  state.recipes.push(textRecipe);
+  await applyRecipe(textRecipe);
+  elements["#prompt"].value = "my own words";
+  deselectRecipe(textRecipe);
+  assert(elements["#prompt"].value === "my own words", "deselect cleared user-typed text");
+  assert(state.activeRecipeId === null, "deselect did not clear the active recipe");
 
   console.log("Recipe apply fixture: PASS");
 }

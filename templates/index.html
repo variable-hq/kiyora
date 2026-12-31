@@ -115,6 +115,7 @@
         <div class="field recipe-line" id="recipe-line">
           <span class="lbl">Recipe</span>
           <div class="recipe-active hidden" id="recipe-active"></div>
+          <div class="style-preview tiny muted hidden" id="recipe-style-preview"></div>
           <button class="chip neutral recipe-pick" id="btn-recipes-tab" type="button"
                   title="Browse saved recipes">
             <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#icon-bookmark"></use></svg>
@@ -462,9 +463,9 @@
       <section class="tab-panel recipes" id="create-panel-recipes" role="tabpanel"
                aria-labelledby="create-tab-recipes" hidden>
         <p class="tiny muted">
-          A recipe saves the prompt, profile, presets, advanced values, LoRAs and
-          negative prompt. Saved prompts restore on apply and appear in the recipe
-          view and editor, not in the recipe row label.
+          A recipe saves the prompt, profile, style, style negative, presets,
+          advanced values, LoRAs and negative prompt. Starter prompts restore on
+          apply and appear in the recipe view and editor, not in the recipe row label.
         </p>
         <div class="recipe-toolbar">
           <button class="btn sm" id="btn-save-recipe" type="button"
@@ -1493,9 +1494,10 @@
           <code>profile</code> is required; <code>name</code>, <code>description</code>,
           <code>prompt</code>, <code>presets</code>, <code>params</code>,
           <code>loras</code>, <code>references</code>, <code>lora_mode</code>,
-          <code>negative</code> and <code>prompt_suffix</code> are optional. A
-          matching <code>id</code> updates the existing recipe; anything else creates
-          a new one.
+          <code>negative</code>, <code>style</code> and <code>style_negative</code>
+          are optional (<code>prompt_suffix</code> is accepted as a legacy alias for
+          <code>style</code>). A matching <code>id</code> updates the existing recipe;
+          anything else creates a new one.
         </p>
         <div class="row wrap">
           <label class="ghost small file-pick">
@@ -1534,18 +1536,24 @@
           <input id="recipe-name" maxlength="80" required autocomplete="off">
         </label>
         <label class="field">
-          <span>Prompt</span>
+          <span>Starter prompt <em class="muted">optional, fills the box</em></span>
           <textarea id="recipe-prompt" maxlength="8000" rows="4"
-                    placeholder="Base prompt saved with this recipe"></textarea>
+                    placeholder="Optional"></textarea>
         </label>
         <div id="recipe-form-extra">
           <label class="field">
-            <span>Description</span>
-            <textarea id="recipe-description" maxlength="300" rows="2"></textarea>
+            <span>Style <em class="muted">added to every prompt</em></span>
+            <textarea id="recipe-style" maxlength="2000" rows="3"
+                      placeholder="anime key visual of {prompt}, cel shading, vibrant"></textarea>
+            <span class="tiny muted"><code>{prompt}</code> marks where your text goes. Without it, the Style follows your text.</span>
           </label>
           <label class="field">
-            <span>Prompt suffix <em class="muted">appended when the recipe is applied</em></span>
-            <textarea id="recipe-suffix" maxlength="500" rows="2"></textarea>
+            <span>Style negative <em class="muted">always added</em></span>
+            <textarea id="recipe-style-negative" maxlength="1000" rows="2"></textarea>
+          </label>
+          <label class="field">
+            <span>Description</span>
+            <textarea id="recipe-description" maxlength="300" rows="2"></textarea>
           </label>
         </div>
         <p class="tiny muted hidden" id="recipe-form-note"></p>

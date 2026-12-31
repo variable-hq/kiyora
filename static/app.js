@@ -5000,14 +5000,23 @@ function consumeGalleryReference() {
 
 /* ---------- jobs ---------- */
 
+function styleHasOwnText(style) {
+  return /[\p{L}\p{N}]/u.test(String(style || "").replace(/\{prompt\}/g, ""));
+}
+
 async function generate() {
   if (state.modeSwitching > 0) {
     return toast("Switching scope — try again in a moment.", "error");
   }
   const profile = selectedProfile();
   const prompt = $("#prompt").value.trim();
+  const recipe = activeRecipe();
+  const style = String(recipe?.style || "");
+  const styleNegative = String(recipe?.style_negative || "");
   if (!profile) return toast("Choose a profile first.", "error");
-  if (!prompt && !profile.prompt_optional) return toast("Write a prompt first.", "error");
+  if (!prompt && !profile.prompt_optional && !styleHasOwnText(style)) {
+    return toast("Write a prompt first.", "error");
+  }
   if (profile.requires_input && !attachedUploads().length) {
     return toast("This profile needs an image or video input.", "error");
   }
@@ -5043,7 +5052,9 @@ async function generate() {
       method: "POST",
       json: {
         profile: profile.id,
-        prompt: prompt || profile.name,
+        prompt: prompt || (recipe?.style ? "" : profile.name),
+        style,
+        style_negative: styleNegative,
         negative: $("#negative").value,
         params: collectParams(),
         presets: state.presetPicks,
@@ -5055,8 +5066,8 @@ async function generate() {
         loras: ["suggest", "manual"].includes($("#lora-mode").value) ? selectedLoras() : [],
         notify_discord: $("#notify-discord").checked,
         notify_telegram: $("#notify-telegram").checked,
-        recipe_id: activeRecipe()?.id || null,
-        recipe_name: activeRecipe()?.name || null,
+        recipe_id: recipe?.id || null,
+        recipe_name: recipe?.name || null,
       },
     });
     trackLatestJob(job);
@@ -8002,6 +8013,7 @@ function renderRecipes() {
   if (!list) return;
   closeRecipeMenus();
   const activeSlot = $("#recipe-active");
+  const stylePreview = $("#recipe-style-preview");
   const active = activeRecipe();
   if (activeSlot) {
     activeSlot.replaceChildren();
@@ -8018,6 +8030,20 @@ function renderRecipes() {
       clear.appendChild(uiIcon("close", "status-icon"));
       clear.addEventListener("click", () => deselectRecipe(active));
       activeSlot.append(chip, clear);
+    }
+  }
+  if (stylePreview) {
+    const style = String(active?.style || "").trim();
+    stylePreview.replaceChildren();
+    stylePreview.classList.toggle("hidden", !style);
+    if (style) {
+      const label = style.length > 80 ? style.slice(0, 80) + "…" : style;
+      const prefix = document.createElement("b");
+      prefix.textContent = "Style · ";
+      stylePreview.append(prefix, document.createTextNode(label));
+      stylePreview.title = style;
+    } else {
+      stylePreview.removeAttribute("title");
     }
   }
   const pick = $("#recipe-pick-label");
@@ -8042,21 +8068,8 @@ function deselectRecipe(recipe) {
   state.expectedRefs = [];
   const box = $("#prompt");
   const savedPrompt = String(recipe.prompt || "").trim();
-  const suffix = String(recipe.prompt_suffix || "").trim();
-  let appliedPrompt = savedPrompt;
-  if (savedPrompt && suffix && !savedPrompt.toLowerCase().includes(suffix.toLowerCase())) {
-    appliedPrompt = `${savedPrompt}, ${suffix}`;
-  }
-  if (savedPrompt && box.value.trim() === appliedPrompt) {
+  if (savedPrompt && box.value.trim() === savedPrompt) {
     box.value = "";
-  } else if (suffix) {
-    const current = box.value;
-    const index = current.toLowerCase().lastIndexOf(suffix.toLowerCase());
-    if (index >= 0) {
-      const before = current.slice(0, index).replace(/,\s*$/, "").trimEnd();
-      const after = current.slice(index + suffix.length).replace(/^,\s*/, "").trimStart();
-      box.value = [before, after].filter(Boolean).join(", ");
-    }
   }
   renderProfileFields();
   $("#negative").value = "";
@@ -8196,11 +8209,6 @@ async function applyRecipe(recipe, { quiet = false } = {}) {
   renderLoraPanel();
   const box = $("#prompt");
   if (recipe.prompt) box.value = recipe.prompt;
-  if (recipe.prompt_suffix) {
-    if (!box.value.toLowerCase().includes(recipe.prompt_suffix.toLowerCase())) {
-      box.value = (box.value.trim() ? box.value.trim() + ", " : "") + recipe.prompt_suffix;
-    }
-  }
   const refs = Array.isArray(recipe.references) ? recipe.references : [];
   const maxRefs = Number(selectedProfile()?.max_inputs || 0);
   state.expectedRefs = maxRefs > 0 ? refs.slice(0, maxRefs) : [];
@@ -8260,7 +8268,9 @@ function saveCurrentRecipe() {
     submitLabel: "Save recipe",
     name: profile.name,
     prompt: $("#prompt").value.trim(),
-    note: "Captures the current prompt, profile, presets, advanced values, LoRAs, references and negative prompt.",
+    style: activeRecipe()?.style || "",
+    style_negative: activeRecipe()?.style_negative || "",
+    note: "Captures the current prompt, profile, style, presets, advanced values, LoRAs, references and negative prompt.",
     onSubmit: async (values) => {
       const payload = currentRecipePayload(values);
       const entry = await api("/api/recipes", { method: "POST", json: payload });
@@ -8294,7 +8304,7 @@ async function saveResultAsRecipe() {
     title: "Save result as recipe",
     submitLabel: "Save recipe",
     name: job.title || "Saved result",
-    prompt: job.prompt || "",
+    prompt: job.params?.style?.user_prompt ?? job.prompt ?? "",
     simple: true,
     note: "Captures this result's prompt, profile, seed, parameters and LoRA weights.",
     onSubmit: async (values) => {
@@ -8313,7 +8323,8 @@ async function updateRecipeFromCurrent(recipe) {
     id: recipe.id,
     name: recipe.name,
     description: recipe.description || "",
-    prompt_suffix: recipe.prompt_suffix || "",
+    style: recipe.style || "",
+    style_negative: recipe.style_negative || "",
   });
   if (!payload) return toast("Choose a profile first", "error");
   try {
@@ -8363,9 +8374,10 @@ function openRecipeView(recipe) {
     "Profile",
     profile ? profile.name + (paidOnly ? " (Paid)" : "") : recipe.profile,
   );
-  appendRecipeViewRow(grid, "Prompt", recipe.prompt);
+  appendRecipeViewRow(grid, "Starter prompt", recipe.prompt);
+  appendRecipeViewRow(grid, "Style", recipe.style);
+  appendRecipeViewRow(grid, "Style negative", recipe.style_negative);
   appendRecipeViewRow(grid, "Lora mode", recipe.lora_mode);
-  appendRecipeViewRow(grid, "Prompt suffix", recipe.prompt_suffix);
   appendRecipeViewRow(grid, "Negative prompt", recipe.negative);
   appendRecipeViewRow(grid, "Presets", formatRecipeParams(recipe.presets));
   appendRecipeViewRow(grid, "Advanced", formatRecipeParams(recipe.params));
@@ -8398,7 +8410,8 @@ function editRecipe(recipe) {
     name: recipe.name,
     description: recipe.description || "",
     prompt: recipe.prompt || "",
-    suffix: recipe.prompt_suffix || "",
+    style: recipe.style || "",
+    style_negative: recipe.style_negative || "",
     note: "Edits the recipe's saved fields. Use Update from current to capture the composer setup.",
     onSubmit: async (values) => {
       const payload = { ...recipe, ...values };
@@ -8418,7 +8431,8 @@ function duplicateRecipe(recipe) {
     name: recipe.name + " copy",
     description: recipe.description || "",
     prompt: recipe.prompt || "",
-    suffix: recipe.prompt_suffix || "",
+    style: recipe.style || "",
+    style_negative: recipe.style_negative || "",
     note: "Copies every saved setting; the copy gets its own id.",
     onSubmit: async (values) => {
       const payload = { ...recipe, ...values };
@@ -8801,7 +8815,7 @@ async function reviewWorkflowImport() {
 
 const RECIPE_IMPORT_KEYS = [
   "id", "name", "description", "profile", "presets", "params", "loras",
-  "references", "lora_mode", "negative", "prompt", "prompt_suffix",
+  "references", "lora_mode", "negative", "prompt", "style", "style_negative",
 ];
 
 function recipeImportExample() {
@@ -8816,7 +8830,8 @@ function recipeImportExample() {
     lora_mode: "off",
     negative: "blurry, watermark, extra fingers",
     prompt: "A moody portrait by a rain-streaked window, soft afternoon light",
-    prompt_suffix: "",
+    style: "",
+    style_negative: "",
   };
 }
 
@@ -8866,7 +8881,9 @@ function parseRecipeImport(text, { quiet = false } = {}) {
   if (typeof payload.profile !== "string" || !payload.profile.trim()) {
     return fail("`profile` is required, for example \"sdxl_fast\".");
   }
-  for (const key of ["name", "description", "lora_mode", "negative", "prompt", "prompt_suffix"]) {
+  for (const key of [
+    "name", "description", "lora_mode", "negative", "prompt", "style", "style_negative",
+  ]) {
     if (payload[key] !== undefined && typeof payload[key] !== "string") {
       return fail("`" + key + "` must be a string.");
     }
@@ -8960,7 +8977,15 @@ function openRecipeForm(options) {
   $("#recipe-name").value = options.name || "";
   $("#recipe-description").value = options.description || "";
   $("#recipe-prompt").value = options.prompt || "";
-  $("#recipe-suffix").value = options.suffix || "";
+  $("#recipe-style").value = options.style || "";
+  $("#recipe-style-negative").value = options.style_negative || "";
+  const styleField = $("#recipe-style");
+  if (styleField) {
+    const editProfile = (selectedProfile()?.input_kind || selectedProfile()?.requires_input) === "image";
+    styleField.placeholder = editProfile
+      ? "Restyle this image as a cel-shaded anime frame. {prompt}"
+      : "anime key visual of {prompt}, cel shading, vibrant";
+  }
   $("#recipe-form-extra").classList.toggle("hidden", Boolean(options.simple));
   const note = $("#recipe-form-note");
   note.textContent = options.note || "";
@@ -8994,7 +9019,8 @@ async function submitRecipeForm(event) {
     name,
     description: $("#recipe-description").value.trim(),
     prompt: $("#recipe-prompt").value.trim(),
-    prompt_suffix: $("#recipe-suffix").value.trim(),
+    style: $("#recipe-style").value.trim(),
+    style_negative: $("#recipe-style-negative").value.trim(),
   };
   const handler = state.recipeFormSubmit;
   if (!handler) return;
@@ -9089,7 +9115,8 @@ async function reuseJob() {
     state.activeRecipeId = job.recipe_id;
     renderRecipes();
   }
-  $("#prompt").value = job.prompt || "";
+  $("#prompt").value = job.params?.style?.user_prompt ?? job.prompt ?? "";
+  $("#negative").value = job.params?.style?.user_negative ?? job.negative ?? "";
   $("#notify-discord").checked = Boolean(job.notify_discord);
   $("#notify-telegram").checked = Boolean(job.notify_telegram);
   const backend = Array.from($("#backend").options || []).find(
