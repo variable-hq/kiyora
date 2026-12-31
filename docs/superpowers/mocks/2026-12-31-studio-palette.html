@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio color palette mock</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0e14; --panel: #0d131c; --raised: #111823; --inset: #080c12; --hover: #16202e;
+    --line: #1a2534; --line-2: #223044; --ctl: #5c7088; --text: #e7eef7; --muted: #8a9bb0; --faint: #7b8ea6;
+    --signal: #6ee7b7; --cta-ink: #04110d; --grad-primary: linear-gradient(135deg, #6ee7b7, #67e8f9);
+    --studio: #8b8cf8; --studio-tint: rgba(139,140,248,.14); --warn: #fbbf24; --warn-tint: rgba(251,191,36,.12);
+    --ok: #34d399; --ok-tint: rgba(52,211,153,.12);
+    --r-sm: 4px; --r: 6px; --hi: inset 0 1px 0 rgba(255,255,255,.05);
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #c9d8de; --panel: #d7e4e8; --raised: #e4eef1; --inset: #f5fafb; --hover: #ccdbe1;
+      --line: #b3c5cc; --line-2: #9fb4be; --ctl: #5e7587; --text: #0c1622; --muted: #34495d; --faint: #47596c;
+      --signal: #096048; --cta-ink: #fff; --grad-primary: linear-gradient(135deg, #6558dc, #4f63d8);
+      --studio: #4343ba; --studio-tint: rgba(67,67,186,.12); --warn: #7f4b00; --warn-tint: rgba(245,180,30,.3);
+      --ok: #086741; --ok-tint: rgba(8,103,65,.12); --hi: inset 0 1px 0 rgba(255,255,255,.55);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  .banner { padding: 8px 16px; background: var(--warn-tint); color: var(--warn); border-bottom: 1px solid var(--warn); font: 600 12px var(--mono); }
+  .shell { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: calc(100vh - 34px); }
+  @media (max-width: 860px) { .shell { grid-template-columns: 1fr; } }
+  .main { border-right: 1px solid var(--line); min-width: 0; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .head h2 { margin: 0; font: 600 18px/1.2 var(--font); }
+  .tiny { font-size: 12px; } .muted { color: var(--muted); } .mono { font-family: var(--mono); }
+  .subhead { margin: 0; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+  .brief { margin: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
+  .brief > summary { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; list-style: none; cursor: pointer; }
+  .brief > summary::-webkit-details-marker { display: none; }
+  .brief-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 12px; padding: 0 10px 10px; }
+  @media (max-width: 860px) { .brief-body { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field > span { font-size: 12px; color: var(--muted); }
+  textarea, select, input[type=text] { width: 100%; min-height: 28px; padding: 5px 8px; color: var(--text); background: var(--inset); border: 1px solid var(--ctl); border-radius: var(--r-sm); font: inherit; }
+  textarea { min-height: 54px; resize: vertical; }
+  .palette { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 6px; border: 1px solid var(--line-2); border-radius: 12px; background: transparent; color: var(--muted); font: 500 12px var(--font); cursor: pointer; }
+  .chip .dots { display: inline-flex; } .chip .dots i { width: 9px; height: 9px; border-radius: 50%; margin-left: -2px; border: 1px solid var(--bg); }
+  .chip.on { color: var(--text); border-color: var(--studio); background: var(--studio-tint); }
+  .chip.warn { color: var(--warn); background: var(--warn-tint); border-color: currentColor; cursor: default; }
+  .lbl { width: 56px; font-size: 12px; color: var(--muted); }
+  .swatch { position: relative; width: 36px; height: 36px; border-radius: var(--r-sm); border: 1px solid var(--line-2); box-shadow: var(--hi); }
+  .swatch .x { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--ctl); background: var(--raised); color: var(--muted); font: 600 10px/14px var(--font); text-align: center; cursor: pointer; }
+  .swatch.dom::after { content: "main"; position: absolute; bottom: -15px; left: 0; right: 0; text-align: center; font: 500 9px var(--mono); color: var(--faint); }
+  .swatch.avoid { background-image: linear-gradient(135deg, transparent 46%, rgba(0,0,0,.55) 47%, rgba(0,0,0,.55) 53%, transparent 54%); }
+  .add { width: 36px; height: 36px; border: 1px dashed var(--ctl); border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
+  .add:disabled { opacity: .35; cursor: not-allowed; }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--ctl); border-radius: var(--r); background: var(--inset); }
+  .seg button { height: 22px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: 500 12px var(--font); cursor: pointer; }
+  .seg button.on { background: var(--grad-primary); color: var(--cta-ink); font-weight: 600; }
+  input[type=range] { accent-color: var(--signal); width: 180px; }
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 16px 16px; }
+  .card { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); overflow: hidden; }
+  .card.sel { border-color: var(--studio); box-shadow: 0 0 0 1px var(--studio); }
+  .card .img { aspect-ratio: 4/3; }
+  .card .cap { padding: 6px 8px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .scene-a { background: linear-gradient(160deg, #eef2f5 0%, #b9c9d6 45%, #5b7083 80%, #2e3440 100%); }
+  .scene-b { background: radial-gradient(circle at 70% 30%, #f4f6f8 0 14%, transparent 15%), linear-gradient(180deg, #a7c4d9, #5b7083 70%, #2e3440); }
+  .scene-c { background: linear-gradient(200deg, #c9d1d9, #7d93a6 60%, #2e3440); }
+  .scene-raw { background: radial-gradient(circle at 70% 30%, #ffd9a0 0 14%, transparent 15%), linear-gradient(180deg, #9fc2db, #a0714a 70%, #3b2a20); }
+  .inspector { background: var(--panel); }
+  .inspector .ph { padding: 12px; border-bottom: 1px solid var(--line); }
+  .inspector .ph h3 { margin: 0 0 2px; font: 600 14px var(--font); }
+  .ibody { padding: 12px; display: grid; gap: 8px; }
+  details.params { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--inset); }
+  details.params > summary { padding: 6px 8px; font-weight: 500; cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; }
+  details.params > summary::-webkit-details-marker { display: none; }
+  details.params > summary .tiny { margin-left: auto; }
+  details.params > :not(summary) { margin: 0 8px 8px; }
+  .take { display: grid; grid-template-columns: 96px 1fr; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--inset); }
+  .take.chosen { border-color: var(--ok); }
+  .take .thumb { width: 96px; aspect-ratio: 4/3; border-radius: 3px; }
+  .status { font: 12px var(--mono); color: var(--faint); }
+  .note { margin: 16px; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: var(--r-sm); color: var(--muted); font-size: 12px; }
+  .note b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="banner">Planning mock — remove before merge · Studio color palette (project brief, inspector override, take toggle)</div>
+<div class="shell">
+  <section class="main">
+    <div class="head">
+      <h2>Harbour at dawn</h2>
+      <span class="tiny mono">Image Series · 6 scenes · locked</span>
+    </div>
+
+    <details class="brief" open>
+      <summary>
+        <span class="subhead">Project brief</span>
+        <span class="tiny muted" id="brief-summary">Fishing village series · 2 pins · Palette: Nordic · 35%</span>
+      </summary>
+      <div class="brief-body">
+        <label class="field"><span>Description</span>
+          <textarea>Quiet fishing village before sunrise, cold air, soft fog.</textarea>
+        </label>
+        <div class="field"><span>Pinned references</span>
+          <div class="row"><div class="swatch scene-a" style="width:54px;height:40px"></div><div class="swatch scene-c" style="width:54px;height:40px"></div><button class="chip">+ Add reference</button></div>
+        </div>
+
+        <div class="palette" id="studio-palette">
+          <div class="row" style="justify-content:space-between">
+            <span class="subhead">Color palette</span>
+            <span class="tiny muted">Applies to every scene unless a scene overrides it</span>
+          </div>
+          <div class="row" id="presets">
+            <button class="chip on" data-p="nordic"><span class="dots"><i style="background:#F4F6F8"></i><i style="background:#A7C4D9"></i><i style="background:#2E3440"></i></span>Nordic</button>
+            <button class="chip" data-p="rustic"><span class="dots"><i style="background:#F2E6D0"></i><i style="background:#C66B3D"></i><i style="background:#6B4226"></i></span>Rustic</button>
+            <button class="chip" data-p="neon"><span class="dots"><i style="background:#FF2E88"></i><i style="background:#00E5FF"></i><i style="background:#0B0B1A"></i></span>Neon</button>
+            <button class="chip" data-p="pastel"><span class="dots"><i style="background:#F7C6D0"></i><i style="background:#BDE7D2"></i><i style="background:#D6C8F0"></i></span>Pastel</button>
+            <button class="chip" data-p="custom">Custom</button>
+            <button class="chip" data-p="none">None</button>
+          </div>
+          <div class="row" style="padding-bottom:12px">
+            <span class="lbl">Use</span>
+            <span id="include" class="row"></span>
+            <button class="add" id="add-include" title="Add color (max 5)">+</button>
+            <span class="tiny muted">up to 5 · first is the main color</span>
+          </div>
+          <div class="row">
+            <span class="lbl">Avoid</span>
+            <span id="avoid" class="row"></span>
+            <button class="add" id="add-avoid" title="Add color to avoid (max 3)">+</button>
+            <span class="tiny muted">up to 3</span>
+          </div>
+          <div class="row">
+            <span class="lbl">Strength</span>
+            <input type="range" min="0" max="100" step="5" value="35" id="strength">
+            <span class="mono tiny" id="strength-val">35%</span>
+            <span class="lbl" style="margin-left:12px">Apply</span>
+            <div class="seg"><button>Prompt</button><button>Grade</button><button class="on">Both</button></div>
+          </div>
+          <p class="tiny muted" style="margin:0">Prompt steers the model; Grade recolors the finished image or clip. Originals are kept. Area edits use the prompt only.</p>
+        </div>
+      </div>
+    </details>
+
+    <div class="board">
+      <div class="card"><div class="img scene-a"></div><div class="cap"><span>1 · Pier</span><span>✓</span></div></div>
+      <div class="card sel"><div class="img scene-b"></div><div class="cap"><span>2 · Boats</span><span>take ready</span></div></div>
+      <div class="card"><div class="img scene-c"></div><div class="cap"><span>3 · Nets</span><span>Off</span></div></div>
+      <div class="card"><div class="img" style="background:var(--inset)"></div><div class="cap"><span>4 · Market</span><span>empty</span></div></div>
+    </div>
+
+    <div class="note"><b>Notes for the builder.</b> Brief summary shows the palette. Swatches are native <code>&lt;input type="color"&gt;</code> behind each tile (click to edit). The × removes a swatch (Use keeps at least one). + is disabled at the limit. Changes save to <code>settings.palette</code> with a 400 ms debounce.</div>
+  </section>
+
+  <aside class="inspector">
+    <div class="ph"><h3>Scene 2 · Boats</h3><div class="tiny muted">sdxl_photo · seed 48213</div></div>
+    <div class="ibody">
+      <label class="field"><span>Prompt</span><textarea>two fishing boats leaving the harbour, mist on the water</textarea></label>
+      <details class="params"><summary>Recipe <span class="tiny muted">none</span></summary></details>
+      <details class="params" id="studio-item-palette" open>
+        <summary>Color palette <span class="tiny muted">Project · Nordic</span></summary>
+        <label class="field"><span>This scene</span>
+          <select id="studio-item-palette-mode">
+            <option selected>Project palette (Nordic · 35%)</option>
+            <option>Off for this scene</option>
+            <option>Custom for this scene</option>
+          </select>
+        </label>
+        <div class="row tiny muted"><span class="dots" style="display:inline-flex;gap:3px">
+          <i class="swatch" style="width:14px;height:14px;background:#F4F6F8"></i><i class="swatch" style="width:14px;height:14px;background:#C9D1D9"></i><i class="swatch" style="width:14px;height:14px;background:#A7C4D9"></i><i class="swatch" style="width:14px;height:14px;background:#5B7083"></i><i class="swatch" style="width:14px;height:14px;background:#2E3440"></i>
+        </span> avoid orange, crimson red</div>
+      </details>
+      <details class="params"><summary>Area <span class="tiny muted">none</span></summary></details>
+
+      <span class="subhead" style="margin-top:6px">Takes</span>
+      <div class="take chosen">
+        <div class="thumb scene-b" id="take-thumb"></div>
+        <div style="display:grid;gap:6px;align-content:start">
+          <span class="status">succeeded · sdxl_photo · graded 35%</span>
+          <div class="seg studio-take-grade" id="grade-toggle"><button class="on">Graded</button><button>Original</button></div>
+          <span class="tiny muted">Accepted</span>
+        </div>
+      </div>
+      <div class="take">
+        <div class="thumb scene-raw"></div>
+        <div style="display:grid;gap:6px;align-content:start">
+          <span class="status">succeeded · wan_i2v · clip</span>
+          <span class="chip warn" title="ffmpeg failed: lut3d filter not found">⚠ Grade skipped</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+  const P = {
+    nordic: { inc: ["#F4F6F8", "#C9D1D9", "#A7C4D9", "#5B7083", "#2E3440"], av: ["#E8772E", "#D7263D"] },
+    rustic: { inc: ["#F2E6D0", "#C66B3D", "#D98E32", "#6B4226", "#7A7A3A"], av: ["#00C2D1", "#39FF14"] },
+    neon:   { inc: ["#FF2E88", "#00E5FF", "#7B2FF7", "#2F6BFF", "#0B0B1A"], av: ["#8B5A2B", "#D8C3A5"] },
+    pastel: { inc: ["#F7C6D0", "#BDE7D2", "#D6C8F0", "#F8E7A1", "#BFDDF5"], av: ["#000000", "#5A0F2E"] },
+  };
+  let inc = [...P.nordic.inc], av = [...P.nordic.av];
+  const draw = () => {
+    const mk = (list, cls, el, min) => {
+      el.innerHTML = "";
+      list.forEach((hex, i) => {
+        const s = document.createElement("span");
+        s.className = "swatch " + cls + (cls === "" && i === 0 ? " dom" : "");
+        s.style.background = hex; s.title = hex;
+        if (cls === "avoid") s.style.backgroundColor = hex;
+        const x = document.createElement("span"); x.className = "x"; x.textContent = "×";
+        x.onclick = () => { if (list.length > min) { list.splice(i, 1); draw(); } };
+        s.appendChild(x); el.appendChild(s);
+      });
+    };
+    mk(inc, "", document.getElementById("include"), 1);
+    mk(av, "avoid", document.getElementById("avoid"), 0);
+    document.getElementById("add-include").disabled = inc.length >= 5;
+    document.getElementById("add-avoid").disabled = av.length >= 3;
+  };
+  document.getElementById("add-include").onclick = () => { inc.push("#888888"); draw(); };
+  document.getElementById("add-avoid").onclick = () => { av.push("#444444"); draw(); };
+  document.querySelectorAll("#presets .chip").forEach((chip) => chip.onclick = () => {
+    document.querySelectorAll("#presets .chip").forEach((c) => c.classList.remove("on"));
+    chip.classList.add("on");
+    const p = P[chip.dataset.p];
+    if (p) { inc = [...p.inc]; av = [...p.av]; }
+    if (chip.dataset.p === "none") { inc = []; av = []; }
+    draw();
+  });
+  document.getElementById("strength").oninput = (e) => document.getElementById("strength-val").textContent = e.target.value + "%";
+  document.querySelectorAll("#grade-toggle button").forEach((b, i) => b.onclick = () => {
+    document.querySelectorAll("#grade-toggle button").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    document.getElementById("take-thumb").className = "thumb " + (i ? "scene-raw" : "scene-b");
+  });
+  draw();
+</script>
+</body>
+</html>
