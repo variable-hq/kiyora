@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from . import prompt_style
 
 
 class JobCreate(BaseModel):
     profile: str
-    prompt: str = Field(min_length=1, max_length=8000)
+    prompt: str = Field(default="", max_length=8000)
+    style: str = Field(default="", max_length=2000)
+    style_negative: str = Field(default="", max_length=1000)
     contract: str | None = None
     negative: str = ""
     params: dict[str, Any] = Field(default_factory=dict)
@@ -30,6 +34,12 @@ class JobCreate(BaseModel):
     item_id: str | None = None
     recipe_id: str | None = None
     recipe_name: str | None = None
+
+    @model_validator(mode="after")
+    def _require_prompt_or_style(self):
+        if prompt_style.is_blank(self.prompt) and prompt_style.is_blank(self.style):
+            raise ValueError("prompt is required")
+        return self
 
 
 class StudioProjectCreate(BaseModel):

@@ -1006,7 +1006,7 @@ def test_update_recipe_from_job_by_id(temp_db_for_api, tmp_path, monkeypatch):
     assert entry["id"] == existing["id"]
     assert entry["description"] == "Keep me"
     assert entry["prompt"] == "a portrait"
-    assert entry["prompt_suffix"] == "soft light"
+    assert entry["style"] == "soft light"
     assert entry["presets"] == {"aspect": "2:3"}
     assert entry["negative"] == "blurry"
     assert missing.status_code == 404
@@ -1364,6 +1364,221 @@ def test_created_job_records_local_mode(temp_db_for_api, monkeypatch):
 
     assert response.status_code == 200, response.text
     assert response.json()["mode"] == "local"
+
+
+def _post_job(client, main, monkeypatch, **payload):
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+    return client.post("/api/jobs", json=payload)
+
+
+def test_job_style_composes_prompt_and_records_parts(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            style="anime {prompt}, cel shading",
+        )
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["prompt"] == "anime a fox, cel shading"
+    assert job["params"]["style"]["user_prompt"] == "a fox"
+    assert job["params"]["style"]["text"] == "anime {prompt}, cel shading"
+
+
+def test_job_style_negative_merges(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            negative="blurry",
+            style="anime",
+            style_negative="photo",
+        )
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["negative"] == "blurry, photo"
+    assert job["params"]["style"]["user_negative"] == "blurry"
+
+
+def test_empty_prompt_allowed_with_style(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="",
+            style="anime key visual",
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["prompt"] == "anime key visual"
+
+
+def test_empty_prompt_rejected_without_style(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="",
+        )
+
+    assert response.status_code == 422
+
+
+def test_style_that_composes_to_nothing_is_rejected(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    upload = temp_db_for_api.create_upload({
+        "id": "style-blank-input",
+        "original_name": "in.png",
+        "stored_name": "style-blank-input.png",
+        "path": "/tmp/style-blank-input.png",
+        "mime": "image/png",
+        "size": 10,
+        "kind": "image",
+        "created_at": temp_db_for_api.now_iso(),
+    })
+    with TestClient(app) as client:
+        rejected = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="",
+            style="{prompt}",
+        )
+        optional = _post_job(
+            client, main, monkeypatch,
+            profile="remove_bg",
+            prompt="",
+            style="{prompt}",
+            input_id=upload["id"],
+        )
+
+    assert rejected.status_code == 400
+    assert "no text of its own" in rejected.json()["detail"]
+    assert optional.status_code == 200, optional.text
+
+
+def test_composed_prompt_over_limit_rejected(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a" * 7990,
+            style="{prompt} and more words",
+        )
+
+    assert response.status_code == 400
+    assert "too long" in response.json()["detail"]
+
+
+def test_job_without_style_has_no_style_record(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+        )
+
+    assert response.status_code == 200, response.text
+    assert "style" not in response.json()["params"]
+
+
+def test_retry_applies_style_once(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        created = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            style="anime {prompt}",
+            style_negative="photo",
+        )
+        assert created.status_code == 200, created.text
+        original = created.json()
+        retried = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt=original["params"]["style"]["user_prompt"],
+            style=original["params"]["style"]["text"],
+            style_negative=original["params"]["style"]["negative"],
+            negative=original["params"]["style"]["user_negative"],
+        )
+        assert retried.status_code == 200, retried.text
+        replays = client.post(f"/api/jobs/{original['id']}/retry", json={})
+        assert replays.status_code == 200, replays.text
+        for response in (retried, replays):
+            job = response.json()
+            assert job["prompt"] == original["prompt"]
+            assert job["params"]["style"] == original["params"]["style"]
+
+
+def test_recall_then_generate_composes_once(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        created = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            style="anime {prompt}, cel shading",
+        )
+        assert created.status_code == 200, created.text
+        original = created.json()
+        recalled = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt=original["params"]["style"]["user_prompt"],
+            style=original["params"]["style"]["text"],
+        )
+
+    assert recalled.status_code == 200, recalled.text
+    assert recalled.json()["prompt"] == original["prompt"]
+
+
+def test_retry_revision_appends_to_user_prompt(temp_db_for_api, monkeypatch):
+    import app.main as main
+    from app.main import app
+
+    with TestClient(app) as client:
+        created = _post_job(
+            client, main, monkeypatch,
+            profile="sdxl_fast",
+            prompt="a fox",
+            style="anime {prompt}",
+        )
+        assert created.status_code == 200, created.text
+        revision = client.post(
+            f"/api/jobs/{created.json()['id']}/retry",
+            json={"revision": "more neon"},
+        )
+
+    assert revision.status_code == 200, revision.text
+    assert revision.json()["prompt"] == "anime a fox\n\nAdditional direction: more neon"
 
 
 def test_modes_and_pages_offer_paid_when_a_remote_backend_exists(

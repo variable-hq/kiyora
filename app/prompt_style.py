@@ -27,8 +27,9 @@ def compose_prompt(user_prompt: str, style: str) -> str:
     if not template:
         return user
     if PLACEHOLDER in template:
-        composed = template.replace(PLACEHOLDER, user)
-        return _clean_composed(composed)
+        if not user:
+            return _clean_composed(template.replace(PLACEHOLDER, ""))
+        return template.replace(PLACEHOLDER, user).strip()
     if not user:
         return template
     if template.lower() in user.lower():
