@@ -106,6 +106,20 @@ class FakeKiyora:
         self.inventory = INVENTORY
         self.reload_inventory = None
         self.recipes: list[dict[str, Any]] = []
+        self.extract_jobs: dict[str, dict[str, Any]] = {}
+        self.extract_status = "succeeded"
+        self.asset_failures = 0
+        self.already_filed = False
+        self.filed_assets: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _cast_name(target: Any) -> str:
+        words = [
+            word for word in str(target).split()
+            if word.lower() not in {"the", "a", "an"}
+        ]
+        raw = " ".join(words)
+        return raw[:1].upper() + raw[1:]
 
     @property
     def posts(self) -> list[Any]:
@@ -191,6 +205,71 @@ class FakeKiyora:
                 outputs=[{"path": f"{job_id}/a.png", "url": f"/media/outputs/{job_id}/a.png",
                           "kind": "image", "download_name": "kiyora_v1.0_x.png"}] if done else [],
             ))
+        if path.startswith("/api/jobs/"):
+            job_id = path.rsplit("/", 1)[1]
+            if job_id in self.extract_jobs:
+                if self.fail_reads:
+                    raise httpx.ReadTimeout("status read timed out", request=request)
+                if self.read_delay:
+                    await asyncio.sleep(self.read_delay)
+                entry = self.extract_jobs[job_id]
+                return httpx.Response(200, json={
+                    **job(job_id, status=entry["status"]),
+                    "profile": "flux3_edit",
+                    "source": "studio-extract",
+                    "project_id": entry["project_id"],
+                })
+        if (
+            path.startswith("/api/studio/projects/")
+            and path.endswith("/extract")
+            and request.method == "POST"
+        ):
+            parts = path.split("/")
+            project_id = parts[4]
+            job_id = f"ext{len(self.extract_jobs) + 1}"
+            body = body or {}
+            self.extract_jobs[job_id] = {
+                "project_id": project_id,
+                "status": self.extract_status,
+                "target": body.get("target", ""),
+                "name": body.get("name") or self._cast_name(body.get("target", "")),
+            }
+            return httpx.Response(200, json={
+                **job(job_id, status=self.extract_status),
+                "profile": "flux3_edit",
+                "source": "studio-extract",
+                "project_id": project_id,
+            })
+        if (
+            path.startswith("/api/studio/projects/")
+            and path.endswith("/assets")
+            and request.method == "POST"
+        ):
+            if self.asset_failures:
+                self.asset_failures -= 1
+                return httpx.Response(500, json={"detail": "filing failed"})
+            project_id = path.split("/")[4]
+            job_id = (body or {}).get("job_id", "")
+            entry = self.extract_jobs.get(job_id, {})
+            if not self.already_filed and job_id not in self.filed_assets:
+                self.filed_assets[job_id] = {
+                    "id": f"asset-{len(self.filed_assets) + 1}",
+                    "name": entry.get("name") or "Red chair",
+                    "role": "prop",
+                    "source_job_id": job_id,
+                }
+            assets = [] if self.already_filed else list(self.filed_assets.values())
+            return httpx.Response(200, json={
+                "id": project_id,
+                "assets": assets,
+                "extractions": [{
+                    "job_id": job_id,
+                    "status": "succeeded",
+                    "filed": True,
+                    "name": entry.get("name") or "Red chair",
+                    "target": entry.get("target") or "the red chair",
+                }],
+            })
         if path == "/api/jobs/missing":
             return httpx.Response(404, json={"detail": "Job not found"})
         if path == "/api/studio/projects/p2/draft":

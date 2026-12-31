@@ -2168,6 +2168,7 @@ def _resolve_job_engine(profile, backend, explicit: str | None) -> str:
 
 def _make_job(data: JobCreate) -> dict:
     profile = registry.get(data.profile, check_models=False)
+    _require_agent_scope(profile)
     backend = _resolve_job_backend(profile, data.backend)
     if profile.utility:
         backend = next(
@@ -2177,7 +2178,6 @@ def _make_job(data: JobCreate) -> dict:
         backend.is_local and backend.tier != "paid" and profile.tier != "paid"
     ):
         raise WorkflowError(studio_extract.LOCAL_ONLY)
-    _require_agent_scope(profile)
     _require_agent_scope(profile, backend)
     engine_id = _resolve_job_engine(profile, backend, data.engine)
     if profile.tier == "paid" and backend.is_local:
@@ -3825,6 +3825,20 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
         "item_count": len(items),
         "accepted_count": len(accepted),
         "active_jobs": db.count_active_project_jobs(project["id"]),
+        "extractions": [
+            {
+                "target": (
+                    (job.get("params") or {}).get("extract") or {}
+                ).get("target") or "",
+                "name": (
+                    (job.get("params") or {}).get("extract") or {}
+                ).get("name") or "",
+                "status": job.get("status"),
+            }
+            for job in db.project_jobs_by_source(
+                project["id"], "studio-extract", limit=5
+            )
+        ],
         "assets": [
             {
                 "name": asset["name"],

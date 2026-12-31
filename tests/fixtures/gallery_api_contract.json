@@ -170,6 +170,8 @@
           "notify_discord": false,
           "notify_telegram": false,
           "source": "ui",
+          "project_id": null,
+          "item_id": null,
           "favorite": false,
           "paid": null,
           "gallery_folder": "Ideas",

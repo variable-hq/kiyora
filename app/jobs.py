@@ -3694,6 +3694,8 @@ def snapshot(
         "notify_discord": bool(job.get("notify_discord")),
         "notify_telegram": bool(job.get("notify_telegram")),
         "source": job.get("source", "ui"),
+        "project_id": job.get("project_id"),
+        "item_id": job.get("item_id"),
         "favorite": bool(job.get("favorite")),
         "paid": db.paid_for_job(job["id"]),
     }

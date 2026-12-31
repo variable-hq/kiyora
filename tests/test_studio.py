@@ -1849,6 +1849,19 @@ def test_studio_ui_snapshot_includes_selected_item_style(temp_db):
     assert snapshot["selected_item"]["style"] == "anime {prompt}"
 
 
+def test_studio_ui_snapshot_lists_recent_extractions(temp_db):
+    from app import main
+
+    project = studio.create_project("Extraction snapshot", "edit")
+    _extraction_job(project["id"], "recent-extract", status="queued")
+    snapshot = main._studio_ui_snapshot({"project_id": project["id"]})
+    assert snapshot["extractions"][0] == {
+        "target": "the red chair",
+        "name": "Red chair",
+        "status": "queued",
+    }
+
+
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):
     from app import main
 

@@ -66,6 +66,8 @@ def test_registry_leaves_out_destructive_actions_and_honours_read_only():
     assert "kiyora_reload_profiles" in everything and "kiyora_reload_profiles" in kira
     assert {"kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= everything
     assert {"kiyora_list_recipes", "kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= kira
+    assert "kiyora_studio_extract" in kira
+    assert "kiyora_studio_extract" in everything and "kiyora_studio_extract" not in read_only
 
 
 async def test_invoke_validates_arguments_and_fills_defaults(make_api):
@@ -452,3 +454,106 @@ async def test_a_partly_queued_draft_returns_its_takes_and_says_what_is_left(fak
     data = await run(make_api(), "kiyora_studio_draft", project_id="p2", prompt="x", count=2)
     assert data["item_id"] == "i1" and [t["id"] for t in data["takes"]] == ["j1"]
     assert "Only 1 of 2" in data["warning"] and "count=1" in data["warning"]
+
+
+def _extract_posts(fake: FakeKiyora) -> list[Any]:
+    return [
+        body for method, path, body in fake.calls
+        if method == "POST" and path.endswith("/extract")
+    ]
+
+
+async def test_studio_extract_tool_files_finished_extraction(fake, make_api):
+    data = await run(
+        make_api(), "kiyora_studio_extract",
+        project_id="p1", item_id="i1", target="the red chair",
+    )
+    assert data["status"] == "succeeded"
+    assert data["asset"] == {"id": "asset-1", "name": "Red chair"}
+    assert _extract_posts(fake) == [{"target": "the red chair"}]
+    filing = [
+        body for method, path, body in fake.calls
+        if method == "POST" and path == "/api/studio/projects/p1/assets"
+    ]
+    assert filing == [{"job_id": data["id"]}]
+
+
+async def test_studio_extract_tool_returns_queued_job_without_filing(fake, make_api):
+    fake.extract_status = "queued"
+    data = await run(
+        make_api(), "kiyora_studio_extract",
+        project_id="p1", item_id="i1", target="the red chair", wait_seconds=0,
+    )
+    assert data["id"] == "ext1" and data["status"] == "queued"
+    assert data["filing"] == "pending"
+    assert "job_id" in data["note"]
+    assert not [
+        path for method, path, _ in fake.calls
+        if method == "POST" and path.endswith("/assets")
+    ]
+
+
+async def test_studio_extract_tool_timeout_returns_pending(monkeypatch, fake, make_api):
+    fake.extract_status = "running"
+    fake.read_delay = 0.5
+    started = time.monotonic()
+    data = await run(
+        make_api(max_wait_s=0.05), "kiyora_studio_extract",
+        project_id="p1", item_id="i1", target="the red chair", wait_seconds=30,
+    )
+    assert time.monotonic() - started < 0.4
+    assert data["id"] == "ext1" and data["status"] == "running"
+    assert data["filing"] == "pending"
+    assert not [
+        path for method, path, _ in fake.calls
+        if method == "POST" and path.endswith("/assets")
+    ]
+
+    fake.read_delay = 0.0
+    fake.extract_jobs["ext1"]["status"] = "succeeded"
+    filed = await run(
+        make_api(), "kiyora_studio_extract", project_id="p1", job_id="ext1",
+    )
+    assert filed["status"] == "succeeded"
+    assert filed["asset"]["name"] == "Red chair"
+    assert len(_extract_posts(fake)) == 1
+
+
+async def test_studio_extract_tool_retries_failed_filing_by_job_id(fake, make_api):
+    fake.asset_failures = 1
+    failed = await run(
+        make_api(), "kiyora_studio_extract",
+        project_id="p1", item_id="i1", target="the red chair",
+    )
+    assert failed["status"] == "succeeded" and failed["filing"] == "failed"
+    assert "filing failed" in failed["error"] and "job_id" in failed["note"]
+    assert len(_extract_posts(fake)) == 1
+
+    filed = await run(
+        make_api(), "kiyora_studio_extract", project_id="p1", job_id="ext1",
+    )
+    assert filed["asset"]["name"] == "Red chair"
+    assert len(_extract_posts(fake)) == 1
+
+
+async def test_studio_extract_tool_reports_already_filed_job(fake, make_api):
+    fake.already_filed = True
+    data = await run(
+        make_api(), "kiyora_studio_extract",
+        project_id="p1", item_id="i1", target="the red chair",
+    )
+    assert data["filing"] == "done" and "asset" not in data
+
+
+async def test_studio_extract_tool_rejects_foreign_job_id(fake, make_api):
+    fake.extract_jobs["other-job"] = {
+        "project_id": "other", "status": "succeeded",
+        "name": "Blue cup", "target": "blue cup",
+    }
+    with pytest.raises(AgentToolError, match="not a Studio extraction"):
+        await run(
+            make_api(), "kiyora_studio_extract", project_id="p1", job_id="other-job",
+        )
+    with pytest.raises(AgentToolError, match="not a Studio extraction"):
+        await run(make_api(), "kiyora_studio_extract", project_id="p1", job_id="j1")
+    assert not fake.posts

@@ -1133,3 +1133,95 @@ async def kiyora_studio_apply_recipe(
         json={"recipe_id": recipe_id},
     )
     return slim_project(project, api.base)
+
+
+@_tool(writes=True)
+async def kiyora_studio_extract(
+    api: AgentAPI,
+    project_id: str,
+    item_id: str = "",
+    target: str = "",
+    name: str = "",
+    job_id: str = "",
+    wait_seconds: int = 0,
+) -> dict[str, Any]:
+    """Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback. To finish an earlier extraction that returned filing 'pending' or 'failed', pass its job_id instead of item_id and target; that never generates again."""
+    budget = min(max(wait_seconds, 0), 120)
+    job_id = job_id.strip()
+    item_id = item_id.strip()
+    target = target.strip()
+    name = name.strip()
+    if job_id:
+        reference = await api.job(job_id)
+        if (
+            reference.get("source") != "studio-extract"
+            or reference.get("project_id") != project_id
+        ):
+            raise AgentToolError(
+                "That job is not a Studio extraction of this project."
+            )
+    else:
+        if not item_id or not target:
+            raise AgentToolError(
+                "Provide item_id and target, or job_id to finish an extraction."
+            )
+        payload: dict[str, Any] = {"target": target}
+        if name:
+            payload["name"] = name
+        reference = await api.call(
+            "POST",
+            f"/api/studio/projects/{project_id}/items/{item_id}/extract",
+            json=payload,
+        )
+    finished = await api.finish(reference, budget)
+    status = finished.get("status")
+    if status in {"queued", "running"}:
+        return {
+            **finished,
+            "filing": "pending",
+            "note": "Call kiyora_studio_extract again with job_id to file it when done.",
+        }
+    if status != "succeeded":
+        return {**finished, "filing": "skipped"}
+    try:
+        detail = await api.call(
+            "POST",
+            f"/api/studio/projects/{project_id}/assets",
+            json={"job_id": finished["id"]},
+        )
+    except AgentToolError as exc:
+        return {
+            **finished,
+            "filing": "failed",
+            "error": str(exc),
+            "note": "Call kiyora_studio_extract again with job_id to retry filing.",
+        }
+    assets = detail.get("assets") if isinstance(detail, dict) else []
+    asset = next(
+        (
+            item for item in assets or []
+            if item.get("source_job_id") == finished["id"]
+        ),
+        None,
+    )
+    if asset:
+        return {
+            **finished,
+            "asset": {"id": asset.get("id"), "name": asset.get("name")},
+        }
+    extractions = detail.get("extractions") if isinstance(detail, dict) else []
+    entry = next(
+        (
+            item for item in extractions or []
+            if item.get("job_id") == finished["id"]
+        ),
+        None,
+    )
+    if entry and entry.get("filed"):
+        return {**finished, "filing": "done"}
+    return {
+        **finished,
+        "filing": "failed",
+        "error": "The cut-out was not filed.",
+        "note": "Call kiyora_studio_extract again with job_id to retry filing.",
+    }
