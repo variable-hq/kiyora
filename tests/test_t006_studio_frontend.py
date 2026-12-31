@@ -218,3 +218,17 @@ def test_studio_recipe_shows_style_rows_and_style_help():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "Studio recipe style fixture: PASS" in result.stdout
+
+
+def test_studio_extract_controls_are_wired():
+    js = (ROOT / "static/studio.js").read_text()
+    css = (ROOT / "static/app.css").read_text()
+    for marker in ("function renderStudioExtract", "function runStudioExtract",
+                   "function fileStudioExtractions", "studio-extract-target",
+                   "data-studio-extract", "/extract", "studio-cast-thumb"):
+        assert marker in js
+    assert ".studio-cast-thumb" in css and ".studio-extract" in css
+    assert "Extracting… it joins the cast when done." in js
+    assert "Not in cast yet" in js and "Removed from cast" in js
+    assert "Extract failed ·" in js
+    assert "STUDIO.extractFiling" in js
