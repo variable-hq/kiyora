@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
@@ -817,6 +818,12 @@ def list_uploads(limit: int = 30) -> list[dict[str, Any]]:
         ).fetchall()]
 
 
+def delete_upload(upload_id: str) -> bool:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM uploads WHERE id = ?", (upload_id,))
+        return cur.rowcount > 0
+
+
 def get_setting(key: str, default: str = "") -> str:
     with connect() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -1253,6 +1260,62 @@ def unfiled_extractions(project_id: str) -> list[dict[str, Any]]:
             (project_id,),
         ).fetchall()
     return [_decode(row) for row in rows]  # type: ignore[misc]
+
+
+def file_extraction_once(
+    project_id: str, job_id: str, **fields: Any,
+) -> dict[str, Any] | None:
+    """Insert an extraction's cast member and mark the job filed atomically."""
+    now = now_iso()
+    asset = {
+        "id": str(fields.get("id") or uuid.uuid4().hex),
+        "project_id": project_id,
+        "name": str(fields.get("name") or ""),
+        "role": str(fields.get("role") or "prop"),
+        "prompt": str(fields.get("prompt") or ""),
+        "negative": str(fields.get("negative") or ""),
+        "upload_id": fields.get("upload_id"),
+        "source_job_id": job_id,
+        "created_at": now,
+        "updated_at": now,
+    }
+    columns = [
+        "id", "project_id", "name", "role", "prompt", "negative", "upload_id",
+        "source_job_id", "created_at", "updated_at",
+    ]
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        project = conn.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if project is None:
+            raise LookupError(project_id)
+        row = conn.execute(
+            "SELECT params, project_id FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        if row is None or row["project_id"] != project_id:
+            raise LookupError(job_id)
+        params = _load_json(row["params"], {})
+        if not isinstance(params, dict):
+            params = {}
+        extract = params.get("extract")
+        if not isinstance(extract, dict):
+            extract = {}
+        if extract.get("filed_asset_id"):
+            return None
+        conn.execute(
+            f"INSERT INTO project_assets ({', '.join(columns)}) "
+            f"VALUES ({', '.join('?' for _ in columns)})",
+            [asset.get(column) for column in columns],
+        )
+        extract["filed_asset_id"] = asset["id"]
+        extract["filed_at"] = now
+        params["extract"] = extract
+        conn.execute(
+            "UPDATE jobs SET params = ? WHERE id = ?",
+            (json.dumps(params), job_id),
+        )
+    return asset
 
 
 def next_item_position(project_id: str) -> int:

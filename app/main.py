@@ -8348,21 +8348,78 @@ async def studio_delete_item(project_id: str, item_id: str):
     return {"deleted": item_id}
 
 
+def _discard_registered_upload(upload: dict) -> None:
+    path = Path(str(upload.get("path") or ""))
+    try:
+        if path.is_file():
+            path.unlink()
+    except OSError as exc:
+        log.warning("upload_cleanup_failed upload=%s error=%s", upload.get("id"), exc)
+    db.delete_upload(str(upload.get("id") or ""))
+
+
+def _file_studio_extraction(
+    project_id: str, job: dict, extract: dict, data: dict,
+) -> dict:
+    if extract.get("filed_asset_id"):
+        return _studio_detail(project_id)
+    existing = [asset["name"] for asset in db.list_project_assets(project_id)]
+    raw_name = str(data.get("name") or "").strip()
+    default_name = str(extract.get("name") or extract.get("target") or "Extraction")
+    name = raw_name[:60] if raw_name else studio_extract.cast_name(default_name, existing)
+    raw_role = str(data.get("role") or "").strip().lower()
+    role = raw_role or "prop"
+    if role not in studio.ASSET_ROLES:
+        raise HTTPException(
+            400, f"role must be one of {', '.join(sorted(studio.ASSET_ROLES))}"
+        )
+    prompt = (
+        str(data.get("prompt"))[:2000]
+        if data.get("prompt") is not None
+        else str(extract.get("target") or "")[:2000]
+    )
+    negative = str(data.get("negative") or "")[:1000]
+    upload = _studio_output_upload(None, job)
+    try:
+        asset = db.file_extraction_once(
+            project_id,
+            job["id"],
+            id=uuid.uuid4().hex,
+            name=name,
+            role=role,
+            prompt=prompt,
+            negative=negative,
+            upload_id=upload["id"],
+        )
+    except LookupError as exc:
+        _discard_registered_upload(upload)
+        raise HTTPException(404, "Project not found") from exc
+    except Exception:
+        _discard_registered_upload(upload)
+        raise
+    if asset is None:
+        _discard_registered_upload(upload)
+        return _studio_detail(project_id)
+    db.touch_project(project_id)
+    event(
+        "studio_extract_filed",
+        project=project_id,
+        job_id=job["id"],
+        asset=asset["id"],
+        asset_name=asset["name"],
+        role=asset["role"],
+    )
+    return _studio_detail(project_id)
+
+
 @app.post("/api/studio/projects/{project_id}/assets")
 async def studio_create_asset(project_id: str, payload: dict | None = None):
     """Name a cast member from a take, the lock, an upload, or prompt only."""
     _require_studio_project(project_id)
     data = payload or {}
-    name = str(data.get("name") or "").strip()[:60]
-    if not name:
-        raise HTTPException(400, "Give the cast member a name")
-    role = str(data.get("role") or "character").lower()
-    if role not in studio.ASSET_ROLES:
-        raise HTTPException(
-            400, f"role must be one of {', '.join(sorted(studio.ASSET_ROLES))}"
-        )
     upload_id = str(data.get("upload_id") or "").strip() or None
     job_id = str(data.get("job_id") or "").strip() or None
+    job = None
     if job_id:
         job = db.get_job(job_id)
         if (
@@ -8373,6 +8430,18 @@ async def studio_create_asset(project_id: str, payload: dict | None = None):
             raise HTTPException(404, "That take is not part of this project")
         if job.get("status") != "succeeded" or not job.get("outputs"):
             raise HTTPException(400, "Use a finished take as a reference")
+        extract = (job.get("params") or {}).get("extract")
+        if isinstance(extract, dict) and extract:
+            return _file_studio_extraction(project_id, job, extract, data)
+    name = str(data.get("name") or "").strip()[:60]
+    if not name:
+        raise HTTPException(400, "Give the cast member a name")
+    role = str(data.get("role") or "character").lower()
+    if role not in studio.ASSET_ROLES:
+        raise HTTPException(
+            400, f"role must be one of {', '.join(sorted(studio.ASSET_ROLES))}"
+        )
+    if job_id:
         # Reuse the upload if this take already backs a cast member, so a
         # character and a style from the same frame share one file.
         existing = next(
