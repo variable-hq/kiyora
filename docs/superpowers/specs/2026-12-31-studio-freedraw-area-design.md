@@ -17,7 +17,7 @@ the shape the operator drew, so only the tree changes.
 - Stored on the item as
   `region = {shape: "lasso", points: [[x, y], …], x, y, w, h, source}`,
   all values 0–1 fractions. `x/y/w/h` is the bounding box, derived by the server.
-- Edits outside the drawn shape are discarded; the boundary is feathered.
+- Edits outside the drawn shape are discarded: pixels outside the outline stay identical to the source. The feather runs inward from the outline (capped at 4 px), never outward.
 - Works wherever Area exists today (Canvas, Image Series, Batch Edit).
 
 ## Included fix
@@ -39,8 +39,8 @@ the shape the operator drew, so only the tree changes.
 
 ## Anti-goals
 
-- Rectangle output changing in any way. Rectangle composites must stay
-  byte-identical to today.
+- Rectangle output changing in any way. Rectangle composites must decode to
+  the same pixels as today, including the existing symmetric feather.
 - A lasso that silently falls back to the whole image or to the bounding box.
 
 ## Constraints

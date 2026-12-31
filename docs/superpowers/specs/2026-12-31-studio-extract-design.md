@@ -26,7 +26,8 @@ Driven by a prompt, with no layer editor.
 ## Anti-goals
 
 - An extraction must never change the source item: not its takes, its accepted take, its pending state, or its Area.
-- A missing `rembg` must never cost a GPU run. Check before queueing.
+- A missing or unusable `rembg` must never cost a GPU run. Make sure it is ready (session created) before queueing.
+- Extract never spends Paid budget. It is Local only (user decision): the route refuses a paid-tier backend before anything is reserved.
 
 ## Constraints
 
@@ -50,40 +51,43 @@ Option A was chosen because it keeps the source item untouched, keeps the one jo
 - **Route:** `POST /api/studio/projects/{project_id}/items/{item_id}/extract`, body `{target: str, name?: str, profile?: str}`.
   - 400 if `target` is empty or longer than 200 characters.
   - 400 if the item has no `params.region`.
-  - 400 if background removal is unavailable (checked before queueing).
+  - 400 if the resolved backend is paid-tier.
+  - 400 if background removal is not ready (checked before queueing).
   - Profile, backend and spend rules come from `_studio_job`.
 - **Job:**
   - Prompt: `studio_extract.instruction(target)`, then the area hint for extraction. The item prompt, cast snippets and revision are not used.
-  - LoRAs off. Look negative kept. Random seed.
+  - LoRAs off. Look negative kept. Fresh random seed even if the item has a fixed one. The item's style and palette are not applied, and no grade runs.
   - `params.region_edit` comes from the region prep. `params.extract = {target, name, item_id}`.
   - `project_id` set, `item_id = None`, `parent_id` = the item's accepted take, `source = "studio-extract"`.
   - Item status is not touched.
 - **Cut-out** (`app/studio_extract.cut_out`):
-  1. Resize the generated crop to the area box.
+  1. Resize the generated crop (not a pasted-back image) to the area box.
   2. Run rembg.
   3. If PR 3's shape mask is present, gate the alpha with the shape dilated by the padding.
   4. Refuse if fewer than 0.5 % of pixels are visible.
   5. Fill fully transparent pixels with neutral grey (`128,128,128`), so a consumer that drops alpha sees the object on grey, not black.
   6. Trim to the visible bounding box plus a 4 px margin.
   7. Return RGBA PNG bytes.
-- **Writers:** the ComfyUI output writer (`_save_outputs`) and the sd.cpp writer (`_write_sdcpp_outputs`) both call `JobManager._extract_output(job, payload)` when `params.extract` is set. In `_save_outputs` that replaces the area paste-back.
+- **Writers:** the ComfyUI output writer (`_save_outputs`) and the sd.cpp writer (`_write_sdcpp_outputs`) both call `JobManager._extract_output(job, payload)` on the generated crop when `params.extract` is set, and skip the area paste-back and palette grading. Ordinary area edits composite once, as today.
 - **Filing:** `POST …/assets` with `job_id` of an extraction job:
   - `name` defaults to `params.extract.name`, made unique.
   - `role` defaults to `prop`. `prompt` defaults to the target.
   - Allowed with `item_id = None`.
-  - If an asset already has `source_job_id == job_id`, the call is a no-op and returns the detail.
-- **Project detail:** gains `extractions`, the last 20 `studio-extract` jobs: `{job_id, item_id, target, name, status, error, output_url, asset_id}`.
+  - Atomic: check and insert run in one transaction, so concurrent Kira and UI calls create one asset. If an asset already has `source_job_id == job_id`, the call is a no-op and returns the detail.
+  - A failed filing leaves the job succeeded and unfiled; filing can be retried without regenerating.
+- **Project detail:** gains `extractions`, the last 20 `studio-extract` jobs plus every older unfiled success: `{job_id, item_id, target, name, status, error, output_url, asset_id}`.
+- **Queue:** extraction jobs are project jobs: batch pause holds them, resume releases them, batch cancel cancels them, and active counts include them.
 - **UI:**
   - The Area section gets an Extract row: target input and **Extract to cast** button, with a per-item status line.
   - The Cast row shows a 32 px thumbnail on a checkerboard when the asset has a reference.
-  - On refresh, succeeded unfiled extractions are filed once.
+  - When a project opens and on each refresh, succeeded unfiled extractions are filed. A filing that fails shows **Retry**.
 
 ## Kira
 
 - New write tool `kiyora_studio_extract(project_id, item_id, target, name?, wait_seconds?)`, shared with MCP and hidden in read-only mode.
 - It uses the item's saved area (rectangle or lasso). With no area it gets the same 400 as the UI, and Kira gives the user the area steps.
-- If the job finishes within the wait, the tool files it into Cast itself. Otherwise the UI files it on the next refresh.
-- Paid profiles are refused under Kira's agent scope.
+- If the job finishes within the wait (capped at 120 s), the tool files it into Cast itself. Otherwise it returns the job id with `filing: "pending"`, and the next Studio load files it.
+- Paid backends are refused by the route for everyone, Kira included.
 - Kira's Studio snapshot lists the 5 newest extractions as `{target, name, status}`.
 
 ## Dependency on PR 3

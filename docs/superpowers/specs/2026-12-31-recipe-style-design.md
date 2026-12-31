@@ -59,16 +59,14 @@ Adopted from the Fooocus / SDXL Prompt Styler `{prompt}` convention.
   recalled old jobs whose prompt already contains the suffix.
 - `style_negative` merges into the negative with the same dedupe, joined by `", "`.
 
-> ⚠️ RECHECK: The `{prompt}` template convention is cited from memory (Fooocus `sdxl_styles`
-> JSON / twri `sdxl_prompt_styler`, with `prompt` and `negative_prompt` keys). Web search
-> was blocked by corporate restrictions. Verify against those repos' style JSON before
-> finalising the placeholder token and copy.
+- A style that composes to no text of its own (`{prompt}` alone with a blank user
+  prompt) is rejected for prompt-required profiles in Create, Studio and the API.
+  A style with real text and a blank user prompt queues.
 
-> ⚠️ RECHECK: For SDXL, CLIP truncates at 77 tokens per chunk (ComfyUI chunks longer
-> prompts), so a long style placed first can crowd out the user's subject. Default
-> append order puts the user prompt first, and placement is otherwise the author's choice via
-> `{prompt}`. Verify ComfyUI's chunking behaviour for `CLIPTextEncode` on SDXL before adding
-> any guidance copy about length.
+The `{prompt}` convention matches Fooocus (`sdxl_styles/sdxl_styles_fooocus.json`) and
+twri `sdxl_prompt_styler`. ComfyUI batches SDXL prompts longer than 77 tokens into
+chunks (`comfy/sd1_clip.py`), so text past token 77 is not discarded. The docs make no
+claim about length; the user prompt goes first by default.
 
 ## Edit profiles
 

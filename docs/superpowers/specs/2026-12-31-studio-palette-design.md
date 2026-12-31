@@ -78,10 +78,9 @@ inherit, `false` = off for this scene, object = custom for this scene.
 | Neon | `#FF2E88` `#00E5FF` `#7B2FF7` `#2F6BFF` `#0B0B1A` | `#8B5A2B` brown, `#D8C3A5` beige |
 | Pastel | `#F7C6D0` `#BDE7D2` `#D6C8F0` `#F8E7A1` `#BFDDF5` | `#000000` black, `#5A0F2E` deep wine |
 
-> ⚠️ RECHECK: 5 include / 3 avoid and the preset sets come from memory of
-> Adobe Color / Coolors (5-swatch themes) and Ideogram / Recraft palette
-> controls; web search was blocked during planning. Verify against those
-> products' current docs before finalising copy.
+5 include / 3 avoid and the preset sets are Kiyora's own choices, not an
+external standard. For comparison, Ideogram allows up to eight custom hex
+codes (docs.ideogram.ai, image settings).
 
 ## Colour input
 
@@ -90,14 +89,14 @@ inherit, `false` = off for this scene, object = custom for this scene.
 - Invalid input shows "Not a color" and keeps the old value.
 - **Paste** field per list (Use / Avoid): a comma, space or newline separated list fills swatches in order up to 5 / 3. Skipped entries are listed.
 - One parser on the server (`parse_color`, `parse_color_list`), mirrored in the frontend.
-- Why: typing into the native picker differs by browser (Safari opens the macOS picker). ⚠️ RECHECK on Chrome, Safari and Firefox.
+- Why: native colour-picker UI varies by browser (MDN, `<input type="color">`), so input never depends on the picker. Check Chrome, Safari and Firefox once in the manual run.
 
 ## Kira
 
 - `kiyora_image_palette(source, count=5)`, read. Pillow median-cut on a downscaled copy; returns `[{hex, share, name}]` and `suggested_preset`. Exact values rather than visual guesses.
   - `source`: `job:<id>`, `upload:<id>`, or `chat:latest` (the image in the current Kira message).
   - Chat images are saved as plain files, not uploads (`_decode_image`, `app/chat.py:443`). The server resolves `chat:latest` from the action token's turn; no path travels in the request. MCP has no chat, so it gets a clear error.
-  - ⚠️ RECHECK: token-to-attachment binding and file lifetime. If not workable, drop `chat:latest` and Kira estimates by eye.
+  - `chat:latest` is bound server-side to the current turn's attachment only. A pruned file (the newest 20 are kept) returns a clear error; another turn's image is never substituted.
 - `kiyora_studio_set_palette(project_id, palette, item_id=None)`, write. Project, or one scene (`null` = follow project, `false` = None).
 - Kira's Studio snapshot gains the project palette and the selected scene's palette setting.
 - Guidance (`.opencode/skills/style-and-palette/SKILL.md`): measure, name the closest preset, give hexes as one line in a code block ready for Paste, offer to apply, else give the Paste steps.
@@ -106,6 +105,8 @@ inherit, `false` = off for this scene, object = custom for this scene.
 
 - Python 3.12, FastAPI, vanilla JS, no build step, no new dependencies.
 - One GPU job at a time; the grade is CPU work inside the job's save phase.
+- On a Paid backend the grade runs locally after download. Usage settles on render time only; grade time is recorded separately in `metrics.palette_grade.ms` and never billed (user decision).
+- A grade failure on any output keeps every original and removes partial grades. Trash, restore and delete treat the graded file and the original together.
 - `static/palette.js` already exists (command palette), so the new frontend
   file is `static/studio-color-palette.js` and the module `app/color_palette.py`.
 - Update `docs/guides/studio.md`, `docs/assistant-map.md`, `docs/guides/kira.md`, `docs/guides/mcp.md`.

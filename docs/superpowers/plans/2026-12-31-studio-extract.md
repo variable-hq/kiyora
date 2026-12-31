@@ -8,8 +8,9 @@
 
 **Architecture:**
 - A new Studio route builds an extraction job through the existing `_studio_job` helper, with no `item_id`.
-- Both output writers turn the edited crop into a trimmed RGBA cut-out (rembg plus an alpha gate).
-- The existing assets route files the finished job as a `prop` Cast member. The UI triggers filing on success, and project detail lists unfiled extractions.
+- Both output writers send the generated crop straight to the cut-out (rembg plus an optional shape gate), skipping area paste-back and palette grading, and save a trimmed RGBA PNG.
+- The existing assets route files the finished job as a `prop` Cast member, atomically and idempotently. The UI files unfiled successes whenever a project loads or refreshes, project detail lists every unfiled success, and the Kira tool files when its wait covers the job.
+- Extract is Local only: the route refuses a paid-tier backend before anything is reserved or queued.
 
 **Tech Stack:** Python 3.12, FastAPI, Pillow, optional `rembg` (`postprocess` extra), vanilla JS/CSS.
 
@@ -18,7 +19,8 @@
 ## Global Constraints
 
 - Branch `feat/studio-extract` off `develop`. If PR 3 (`feat/studio-freedraw-area`) has merged, branch from the updated `develop`. PR targets `develop` (`gh pr create --base develop`).
-- No new dependencies. `rembg` stays optional. Check `importlib.util.find_spec("rembg")` before queueing.
+- No new dependencies. `rembg` stays optional. Before queueing, the route makes sure background removal is actually ready (runtime importable and a session created, which downloads the model on first use). Package discovery alone is not enough.
+- Local only (user decision): the route resolves the backend the way `_studio_job` does and refuses `backend.tier == "paid"` with 400 before `_studio_job` runs, so no reservation, confirmation or settlement path exists for Extract.
 - Every Studio job goes through `_studio_job` → `_make_runtime_job`. No second job builder.
 - An extraction job has `project_id` set, `item_id = None`, `source = "studio-extract"`, `params.extract = {"target", "name", "item_id"}`, LoRAs `[]`, `lora_mode = "off"`.
 - Constants in `app/studio_extract.py`:
@@ -34,6 +36,8 @@
   - no area: `Mark an area around what to extract first.`
   - rembg missing: `Extract needs background removal. Install the optional postprocess extra (rembg), then restart Kiyora.`
   - nothing isolated: `Nothing was isolated. Draw a tighter area or name the target more precisely.`
+  - not ready: `Background removal could not start: {reason}. Check the postprocess extra and try again.`
+  - paid backend: `Extract runs on local backends only.`
 - `from __future__ import annotations`, type hints, `event()` logging for new actions (`studio_extract_queued`, `studio_extract_filed`).
 - Code comments describe current behaviour only. No internal process names in code or PR text (AGENTS.md).
 - Commits: impersonal imperative, `feat(studio): …`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -46,7 +50,11 @@
 3. **Source item stays untouched.** After extracting, the item's takes, `status`, `chosen_job_id` and `params.region` are unchanged (Task 4 `test_extract_job_leaves_the_item_untouched`).
 4. **Filing twice / duplicate names.** A second `POST …/assets {job_id}` for the same extraction creates nothing. A second extraction of "the red chair" files as `Red chair 2` (Task 5 tests).
 5. **Project deleted while extracting.** Filing a finished extraction whose project is gone returns 404, and the job record is intact (Task 5 `test_filing_extraction_of_deleted_project_is_404`).
-6. **Kira or MCP caller without Studio open.** A finished extraction is still filed into Cast by the tool itself (Task 7 `test_studio_extract_tool_files_finished_extraction`).
+6. **Kira or MCP caller without Studio open.** A finished extraction is still filed into Cast by the tool itself (Task 7 `test_studio_extract_tool_files_finished_extraction`). After a timeout it returns the job id with pending status (Task 7).
+7. **Offset area smaller than the source.** The cut-out comes from the generated crop at the area box, with no paste-back, the subject where the model put it, and no file left on failure (Tasks 2–3).
+8. **Unfiled success older than the newest 20 jobs, or Studio hidden when it finished.** Reopening the project files it (Task 4 `test_project_detail_lists_every_unfiled_extraction`, Task 6).
+9. **Kira and the UI file the same job at once.** Exactly one asset (Task 5 `test_concurrent_filing_creates_one_asset`).
+10. **Batch pause, resume and cancel** hold, release and cancel extraction jobs like any other project job (Task 4).
 
 ---
 
@@ -69,7 +77,7 @@ git commit -m "docs(studio): add extract planning notes" -- docs/superpowers/spe
 - Test: `tests/test_postprocess.py`
 
 **Interfaces:**
-- Produces: `postprocess.cut_out_image(image: Image.Image) -> Image.Image` (RGBA), `postprocess.background_removal_available() -> bool`
+- Produces: `postprocess.cut_out_image(image: Image.Image) -> Image.Image` (RGBA), `postprocess.ensure_background_removal() -> None` (raises `postprocess.PostprocessError(reason)`). It imports `rembg` and `onnxruntime` and creates the cached session (`_session()`), which downloads the U²-Net weights on first use. Called with `asyncio.to_thread` by the route before queueing.
 - `remove_background(src, dst)` keeps its signature and return value and delegates to `cut_out_image`.
 
 - [ ] **Step 1: Write failing tests**
@@ -82,17 +90,22 @@ def test_cut_out_image_returns_rgba_from_rembg(monkeypatch):
     out = postprocess.cut_out_image(Image.new("RGB", (8, 6), (1, 2, 3)))
     assert out.mode == "RGBA" and out.size == (8, 6)
 
-def test_background_removal_available_follows_rembg_presence(monkeypatch):
-    monkeypatch.setattr(postprocess.importlib.util, "find_spec", lambda name: None)
-    assert postprocess.background_removal_available() is False
-    monkeypatch.setattr(postprocess.importlib.util, "find_spec", lambda name: object())
-    assert postprocess.background_removal_available() is True
+def test_ensure_background_removal_reports_missing_runtime(monkeypatch):
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)   # import fails
+    with pytest.raises(postprocess.PostprocessError, match="onnxruntime"):
+        postprocess.ensure_background_removal()
+
+def test_ensure_background_removal_reports_unavailable_weights(monkeypatch):
+    monkeypatch.setitem(sys.modules, "rembg", types.SimpleNamespace(remove=lambda *a, **k: None))
+    monkeypatch.setattr(postprocess, "_session", lambda: (_ for _ in ()).throw(OSError("download failed")))
+    with pytest.raises(postprocess.PostprocessError, match="download failed"):
+        postprocess.ensure_background_removal()
 ```
 
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_postprocess.py`. Expected: FAIL (`cut_out_image` not defined).
-- [ ] **Step 3:** Implement both functions in `app/postprocess.py` (`import importlib.util`). Make `remove_background` call `cut_out_image`.
+- [ ] **Step 3:** Implement both functions in `app/postprocess.py`. Make `remove_background` call `cut_out_image`.
 
-> ⚠️ RECHECK: `find_spec("rembg")` does not prove `onnxruntime` or the U2Net weights are usable. The first real run may download the model (`U2NET_HOME` under `data/models/u2net`). Verify on a clean venv with the extra installed, and time the first and second runs on CPU (the docs claim ~1–5 s, `docs/guides/generation.md:160`).
+> Measured in review (clean Python 3.12, rembg 2.0.100, CPU, synthetic 1024² input): U²-Net download plus session setup took 2.72 s after import; removal then took 1.48 s and 0.44 s. The route-time readiness check therefore costs about 3 s once, then nothing.
 
 - [ ] **Step 4:** Rerun Task 1 tests plus `tests/test_output_capabilities.py tests/test_utility_profiles.py`. Expected: PASS (`remove_background` behaviour unchanged).
 - [ ] **Step 5:** Commit `feat(studio): add in-memory background removal helper`.
@@ -112,7 +125,7 @@ def test_background_removal_available_follows_rembg_presence(monkeypatch):
   - `clean_target(raw: object) -> str`: strips and collapses whitespace. Raises `ExtractError` with the target-missing copy when empty, or `"Keep the target under 200 characters."` when longer than `TARGET_MAX`.
   - `instruction(target: str) -> str`
   - `cast_name(target: str, existing: Iterable[str]) -> str`: drops a leading `the/a/an`, capitalises the first letter, truncates to `NAME_MAX`, and appends ` 2`, ` 3`… while the name collides case-insensitively with `existing`.
-  - `cut_out(generated: bytes, plan: dict[str, Any], *, remove: Callable[[Image.Image], Image.Image] = postprocess.cut_out_image) -> bytes`
+  - `cut_out(generated: bytes, plan: dict[str, Any], *, remove: Callable[[Image.Image], Image.Image] = postprocess.cut_out_image) -> bytes`. Input is the **generated crop** (at `plan["crop_size"]`), never a pasted-back full image. `plan` is what `region_edit.prepare` returns, which has no `region` key; read `plan.get("region") or {}`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -143,6 +156,19 @@ def test_cut_out_trims_to_visible_pixels_and_mattes_transparency():
     assert out.getpixel((0, 0)) == (128, 128, 128, 0)            # matte in transparent area
     assert out.getpixel((14, 14)) == (200, 0, 0, 255)
 
+def test_cut_out_offset_box_smaller_than_source_keeps_subject_location():
+    # Source 400x300, box (120, 60, 280, 180) -> box size 160x120; crop_size 320x240 (scaled up).
+    # remove() puts an opaque blue 20x10 block at (100, 70) of the box-sized image.
+    # Output: size (20+8, 10+8); centre pixel blue; all four corners alpha 0;
+    # no `region` key in the plan (rectangle path).
+    ...
+
+def test_cut_out_lasso_gate_only_when_points_present():
+    # Same plan plus region.points (a triangle covering the left half of the box), when
+    # PR 3's `_polygon_mask` exists; a subject outside the dilated triangle is removed.
+    # Skip with pytest.importorskip-style guard if `region_edit._polygon_mask` is absent.
+    ...
+
 def test_cut_out_rejects_near_empty_alpha():
     plan = {"box": [0, 0, 100, 80], "inner": [10, 10, 90, 70], "crop_size": [100, 80], "source_size": [100, 80]}
     with pytest.raises(studio_extract.ExtractError, match="Nothing was isolated"):
@@ -156,7 +182,7 @@ def test_cut_out_rejects_near_empty_alpha():
   1. Open the bytes (`ExtractError` on a decode failure).
   2. Resize to the box size `(box[2]-box[0], box[3]-box[1])`.
   3. Apply `remove`.
-  4. If `plan["region"].get("points")` is present (PR 3's lasso key), build the shape mask with PR 3's `region_edit._polygon_mask(plan, box_size, feather, reach)`. Dilate it with `ImageFilter.MaxFilter` to the padding width and multiply alpha by it. Otherwise skip the gate.
+  4. If `(plan.get("region") or {}).get("points")` is present and `region_edit` has `_polygon_mask` (PR 3), build the shape mask with it, dilate with `ImageFilter.MaxFilter` to the padding width and multiply alpha by it. Otherwise skip the gate. The rectangle path never depends on PR 3.
   5. Coverage is the count of alpha > `ALPHA_FLOOR` divided by the pixel count. If it's below `MIN_COVERAGE`, raise.
   6. Set RGB to `MATTE` where alpha is 0.
   7. Crop to the alpha bounding box (threshold `ALPHA_FLOOR`) expanded by `TRIM_MARGIN`, clamped to the image.
@@ -172,9 +198,9 @@ INSTRUCTION = (
 )
 ```
 
-> ⚠️ RECHECK: instruction wording and isolation quality on flux3_edit are unproven. Run a manual trial on 5 or more varied images (solid object, person with hair, glass, object touching another, small object) and adjust the wording before review. Record results in the PR description.
+> ⚠️ RECHECK (live run, in the PR): instruction wording and isolation quality on flux3_edit. Run the five cases (solid object, person with hair, glass, object touching another, small object). For each, record the input, the observed result, extraction misses and visible edge damage, and pass/fail or "not run". Tune thresholds only from those records.
 >
-> ⚠️ RECHECK: the names in step 4 follow PR 3's plan (`_polygon_mask`, `region["points"]`). Confirm them against PR 3 as merged, because a private helper may change during review. If PR 3 is not merged, ship without the gate and note it in the PR.
+> The names in step 4 follow PR 3's plan (`_polygon_mask`, `region["points"]`). If PR 3 has merged, confirm them; if not, the gate stays off and the rectangle path ships alone.
 >
 > ⚠️ RECHECK: thresholds (`MIN_COVERAGE` 0.5 %, `ALPHA_FLOOR` 8) are estimates. Tune them from the manual trial.
 
@@ -196,16 +222,16 @@ INSTRUCTION = (
 - [ ] **Step 1: Write failing tests**, modelled on `test_save_outputs_pastes_area_edit_back_into_the_source`:
   - `test_save_outputs_writes_extraction_cut_out`: a job with `params = {"region_edit": plan, "extract": {"target": "x", "name": "X", "item_id": "i"}}`. Monkeypatch `postprocess.cut_out_image` to return an opaque square. Assert the output ends with `.png`, has mode `RGBA`, and its size is smaller than `plan["source_size"]` (not pasted back).
   - `test_save_outputs_fails_extraction_when_nothing_isolated`: `cut_out_image` returns fully transparent. Assert `pytest.raises(studio_extract.ExtractError)` and that no file remains in the job output dir.
-  - `test_sdcpp_writer_applies_extraction_cut_out`: monkeypatch `jobs.decode_media_result` to return one PNG path. Assert the saved file is RGBA.
+  - `test_sdcpp_writer_applies_extraction_cut_out`: monkeypatch `jobs.decode_media_result` to return one crop-sized PNG. Assert the saved file is RGBA, smaller than the source, and that `region_edit.composite` was not called.
+  - `test_extraction_skips_paste_back_and_grade`: on both writers, with `params.region_edit`, `params.extract` and (if PR 2 has merged) `params.palette_grade`, `composite` and the grade are never called. Without `params.extract`, the same area job composites exactly once.
+  - Failure-path variants on both writers: no file remains in the job output dir.
 
-> PR 3 fixes the missing stable-diffusion.cpp paste-back by adding `JobManager._composite_region_edit(job, filename, payload) -> tuple[str, bytes]`, called from both writers. Apply the cut-out right after that call in each writer, so an extraction over an area is cut from the pasted-back result on both engines. For the sd.cpp writer test, follow `test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media` in `tests/test_sdcpp_engine.py` (~line 577).
->
-> ⚠️ RECHECK: confirm the helper's final name and signature against PR 3 as merged.
+> Ordering in both writers: if `params.extract` is set, the generated crop goes straight to `_extract_output` and the area paste-back is skipped (an extraction is not an edit of the source). Otherwise the paste-back runs as today (and, if PR 3 has merged, through its shared `_composite_region_edit`). If PR 2 has merged, `_grade_outputs` also returns early for `params.extract`. For the sd.cpp writer test, follow `test_sdcpp_job_lifecycle_uses_native_adapter_and_saves_media` in `tests/test_sdcpp_engine.py` (~line 577).
 
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_studio.py -k "extraction"`. Expected: FAIL.
 - [ ] **Step 3:**
-  - In `_save_outputs`, branch before the area paste-back: if `params.get("extract")`, set `payload = await self._extract_output(job, payload)` and `filename = f"{Path(filename).stem}.png"`, then skip `region_edit.composite`. Otherwise keep the current paste-back.
-  - In `_write_sdcpp_outputs`, apply `_extract_output` to each payload when `params.extract` is set, and force the `.png` suffix.
+  - In `_save_outputs`, branch before the area paste-back: if `params.get("extract")`, set `payload = await self._extract_output(job, payload)` and `filename = f"{Path(filename).stem}.png"`, and skip the paste-back. Otherwise keep the current paste-back.
+  - In `_write_sdcpp_outputs`, apply the same branch to each payload, before any paste-back, and force the `.png` suffix.
   - Keep the existing cancel checks after the transform.
 - [ ] **Step 4:** Rerun Task 3 tests plus `-k "area or region"`. Expected: PASS (the area paste-back is unchanged).
 - [ ] **Step 5:** Commit `feat(studio): write extraction cut-outs from both engines`.
@@ -222,12 +248,15 @@ INSTRUCTION = (
 **Interfaces:**
 - Produces:
   - `db.project_jobs_by_source(project_id: str, source: str, limit: int = 20) -> list[dict]`, newest first.
+  - `db.unfiled_extractions(project_id: str) -> list[dict]`: every succeeded `studio-extract` job of the project with no `project_assets` row whose `source_job_id` matches (LEFT JOIN), with no limit.
   - `_studio_job(project, item, payload, *, produce: bool, extract: dict | None = None) -> dict`
   - `_studio_region_inputs(profile, region, prompt, refs, *, extract: bool = False)`. When `extract` is true, the hint reads: `"The first image is a crop of the whole picture shown in the second image. Work only from the first image."` (single-image variant: `"This image is a crop of a larger picture."`).
   - Route `POST /api/studio/projects/{project_id}/items/{item_id}/extract`, body `{target, name?, profile?}`, returns the job dict.
-  - `_studio_detail(...)["extractions"]`: a list of `{job_id, item_id, target, name, status, error, output_url, asset_id}`.
+  - `_studio_detail(...)["extractions"]`: a list of `{job_id, item_id, target, name, status, error, output_url, asset_id}`: the newest 20 `studio-extract` jobs, plus every older unfiled success from `db.unfiled_extractions`, de-duplicated.
 - With `extract` set, `_studio_job` must:
-  - use `prompt = studio_extract.instruction(target)` and ignore `revision`;
+  - use `prompt = studio_extract.instruction(target)` plus the extract area hint, and ignore `revision`, the item prompt and cast snippets;
+  - drop the item's style (`style`, `style_negative`, PR 1) and palette (`palette`, no `palette_grade`, PR 2) from the resolved generation, keeping only the look negative;
+  - use a fresh random seed even when the item has a fixed seed;
   - return 400 with the "no area" copy if `region` is missing;
   - set `params["extract"] = {"target", "name", "item_id": item["id"]}`;
   - pass `loras=[]`, `lora_mode="off"`, `item_id=None`, `source="studio-extract"`;
@@ -235,21 +264,24 @@ INSTRUCTION = (
 - The route:
   1. Runs `_require_studio_project` and `_studio_require_item`.
   2. Runs `studio_extract.clean_target`; an `ExtractError` becomes a 400.
-  3. Checks `postprocess.background_removal_available()`; if false, returns 400 with the exact copy.
-  4. Sets `name = studio_extract.cast_name(payload.get("name") or target, [a["name"] for a in db.list_project_assets(project_id)])`.
-  5. Runs `async with _agent_admission(): await _studio_job(project, item, {"profile": payload.get("profile")}, produce=True, extract={...})`.
-  6. Emits `event("studio_extract_queued", ...)`.
+  3. Resolves the backend with `_resolve_job_backend(profile, None)` for the item's effective profile; if `backend.tier == "paid"`, returns 400 `Extract runs on local backends only.` before anything else is created.
+  4. Runs `await asyncio.to_thread(postprocess.ensure_background_removal)`; a missing package returns 400 with the rembg copy, any other `PostprocessError` returns 400 with the not-ready copy.
+  5. Sets `name = studio_extract.cast_name(payload.get("name") or target, [a["name"] for a in db.list_project_assets(project_id)])`.
+  6. Runs `async with _agent_admission(): await _studio_job(project, item, {"profile": payload.get("profile")}, produce=True, extract={...})`.
+  7. Emits `event("studio_extract_queued", ...)`.
 
-- [ ] **Step 1: Write failing API tests** (reuse the setup of `test_area_generate…` near `tests/test_studio.py:2480`: `edit` template, `batch-edit` item on `flux3_edit`, region on `upload:area-src`, and monkeypatch `postprocess.background_removal_available` to return `True`):
+- [ ] **Step 1: Write failing API tests** (reuse the setup of `test_area_generate…` near `tests/test_studio.py:2480`: `edit` template, `batch-edit` item on `flux3_edit`, region on `upload:area-src`, and monkeypatch `postprocess.ensure_background_removal` to a no-op):
   - `test_extract_queues_project_job_with_extract_params`: status 200. The job has `source == "studio-extract"`, `item_id is None`, `project_id` set, `params["extract"]["name"] == "Red chair"`, `params["region_edit"]` present, `loras == []`, `"Isolate the red chair" in job["prompt"]`, and the item prompt text is absent.
   - `test_extract_job_leaves_the_item_untouched`: the item's `status`, `chosen_job_id` and `params.region` are equal before and after, and `db.jobs_for_item(item_id)` is empty.
-  - `test_extract_refuses_without_background_removal`: with the check returning `False`, status is 400, the detail matches the rembg copy, and the job count is unchanged.
+  - `test_extract_refuses_without_background_removal`: with `ensure_background_removal` raising for a missing runtime, and separately for unavailable weights, status is 400 with the matching copy and the job count is unchanged.
+  - `test_extract_job_ignores_item_style_seed_and_palette`: an item with a fixed seed, `style`, `style_negative`, `palette` and LoRAs (include whichever of PR 1 / PR 2 has merged). The job prompt is the instruction plus the area hint, the seed differs from the item's, the negative is the look negative only, there is no `params.style`, `palette_grade` or LoRA, and the item is unchanged.
+  - `test_extract_refuses_paid_backend`: (a) the item on a fake paid-tier edit profile, (b) a local edit profile with `backends.json` default set to an enabled paid-tier remote. Both return 400 `Extract runs on local backends only.`, create no job and leave `paid.for_job` empty for every job. Repeat both under `X-Kiyora-Agent-Scope: local`.
+  - `test_extraction_follows_batch_pause_and_cancel`: with the project's batch paused, a queued extraction is not claimed (`db.claim_next_job` skips it) and resumes when unpaused; `cancel_queued_project_jobs` cancels it; `count_active_project_jobs` counts it. Document this in `docs/guides/studio.md`.
+  - `test_project_detail_lists_every_unfiled_extraction`: 25 newer finished jobs plus one older unfiled extraction success; `extractions` still contains the older one.
   - `test_extract_needs_target_area_and_edit_profile`: a blank target returns 400 (target copy). No region returns 400 (area copy). `profile="sdxl_fast"` returns 400.
   - `test_project_detail_lists_extractions`: after queueing, `GET` detail has `extractions[0]` with `status == "queued"`, `target`, `name`, `item_id`, and `asset_id is None`.
 
-> ⚠️ RECHECK: the spend rules when a Paid edit profile is picked. `_studio_job` resolves the backend and `_make_runtime_job` applies spend and the agent scope, but the Paid confirmation prompt is client-side (`static/studio.js` ~1653 labels Paid generate). Verify the Extract button goes through the same confirmation path as Studio Generate, and that the reservation is released if the job fails in the cut-out step (`paid.settle` runs before the post-success code). Test by hand against a Paid backend stub or by reading `paid.reserve/settle`.
->
-> ⚠️ RECHECK: project-level jobs with `item_id = None`. Grep for consumers that assume Studio jobs have an item: `count_active_project_jobs`, the batch pause hold (`cancel_queued_project_jobs`), History grouping, Kira's Studio snapshot (`_studio_ui_snapshot`). Confirm a paused batch holding an extraction is acceptable, or exclude `source = "studio-extract"` from the hold.
+> ⚠️ RECHECK: other consumers that may assume Studio jobs have an item (History grouping, `_studio_ui_snapshot`). Grep `item_id` reads on project jobs and add a test for any that would break on `None`.
 
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_studio.py -k extract`. Expected: FAIL.
 - [ ] **Step 3:** Implement `db.project_jobs_by_source`, the `_studio_job` and `_studio_region_inputs` changes, the route and the `extractions` field. `asset_id` comes from the first project asset with `source_job_id == job_id`. `output_url` is built like the other job snapshots (`_job_snapshot`).
@@ -269,18 +301,23 @@ INSTRUCTION = (
 - Behaviour, when `job_id` refers to a job whose `params.extract` is set:
   - `name` is optional and defaults to `params.extract.name`, re-run through `cast_name` against current names.
   - `role` defaults to `"prop"`. `prompt` defaults to `params.extract.target`.
-  - If an asset with `source_job_id == job_id` already exists, return `_studio_detail(project_id)` without creating a row.
+  - Filing is atomic: `db.create_project_asset_once(project_id, source_job_id, **fields) -> tuple[dict, bool]` checks for an existing asset with that `source_job_id` and inserts inside one `BEGIN IMMEDIATE` transaction. If one exists, the route returns `_studio_detail(project_id)` without creating a row.
+  - A filing failure (for example the output file is missing) returns an error and leaves the job succeeded and unfiled, so a later call retries without regenerating.
   - Emit `event("studio_extract_filed", ...)`.
   - All other `job_id` and `upload_id` paths are unchanged.
 
 - [ ] **Step 1: Write failing tests**
   - `test_filing_extraction_creates_prop_cast_member`: make an extraction job with `status = "succeeded"` and an RGBA output file under `config.OUTPUT_DIR`, then `POST …/assets {"job_id": id}`. Assert one asset with `role == "prop"`, `name == "Red chair"`, `prompt == "the red chair"`, `upload_id` set, and the upload file opens as `RGBA`.
   - `test_filing_extraction_twice_is_a_no_op`: a second POST leaves the asset count at 1.
+  - `test_concurrent_filing_creates_one_asset`: two `POST …/assets {job_id}` run concurrently (`asyncio.gather` on the ASGI client); exactly one asset exists.
+  - `test_failed_filing_can_retry`: the first POST fails with the upload registration monkeypatched to raise; the job stays succeeded and appears in `db.unfiled_extractions`; a second POST files it.
   - `test_second_extraction_of_same_target_gets_unique_name`: the second job files as `"Red chair 2"`.
   - `test_filing_extraction_of_deleted_project_is_404`: after `DELETE /api/studio/projects/{id}`, the POST returns 404 and `db.get_job(id)` is still present.
   - `test_asset_saved_from_a_take_reuses_its_upload` still passes unchanged.
 
-> ⚠️ RECHECK: confirm RGBA survives end to end. `_register_output_as_upload` copies bytes (good). Then check the Cast reference path into ComfyUI `LoadImage` and the sd.cpp sidecar: `LoadImage` drops alpha into a separate MASK, and the RGB under alpha is what the model sees. The `MATTE` grey fill is meant to make that a neutral grey, not black. Verify with one real flux3_edit run using the cut-out as Ref 2 ("place the chair from the second image…").
+  - `test_filed_cut_out_keeps_grey_under_zero_alpha`: the registered upload's transparent pixels read `(128, 128, 128, 0)`, and the bytes sent as a reference to the backend are the file's bytes unchanged. ComfyUI `LoadImage` separates RGB and alpha, so the model sees that grey.
+
+> ⚠️ RECHECK (live run, in the PR): one real flux3_edit run using the cut-out as Ref 2 ("place the chair from the second image…"). Record input, result and pass/fail, or "not run".
 
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_studio.py -k "filing or asset"`. Expected: the new tests FAIL.
 - [ ] **Step 3:** Implement in `studio_create_asset`. Check for an extraction job before the existing `name` 400.
@@ -301,15 +338,16 @@ INSTRUCTION = (
 - Produces (JS):
   - `renderStudioExtract(item, profile) -> HTMLElement`, appended inside `renderStudioRegion` only when a region and a source exist.
   - `runStudioExtract(item, target) -> Promise<void>`
-  - `fileStudioExtractions(project) -> Promise<void>`, run once per job via `STUDIO.extractFiled: Set<string>`.
+  - `fileStudioExtractions(project) -> Promise<void>`: files every `extractions` entry with `status == "succeeded"` and `asset_id == null`. Runs when a project opens and after each refresh, not only from the poller (which stops while Studio is hidden). `STUDIO.extractFiling: Set<string>` only prevents overlapping calls; a failed call is removed from the set so the next load retries.
 - DOM (exact hooks): wrapper `.studio-extract`; input `.studio-extract-target` (placeholder `the red chair`, maxlength 200); button `[data-studio-extract]` labelled `Extract to cast`; status list `.studio-extract-status`.
   - The button is disabled when the target is empty, there is no region, or the profile can't take an image (same test as `canEdit` in `renderStudioRegion`).
 - Status lines per item (from `project.extractions` filtered by `item_id`):
   - queued or running: `Extracting {target}…`
   - succeeded and filed: `In cast · {name}`
+  - succeeded, not filed: `Not in cast yet` with a `Retry` button (`[data-studio-extract-file]`) that calls the assets route
   - failed: `Extract failed · {error}`
 - The Cast row adds `<img class="studio-cast-thumb">` from `/media/inputs/{upload_id}` when `asset.upload_id` is set. `.studio-cast-thumb` is 32×32, `object-fit: contain`, on a checkerboard drawn with `conic-gradient` using `--line` and `--inset`.
-- Paid: before posting, reuse the same Paid confirmation helper Studio Generate uses (see the Task 4 RECHECK).
+- No Paid confirmation: the route refuses paid backends (Task 4). The button shows the route's 400 as a toast.
 
 - [ ] **Step 1: Write a failing contract test** in the style of the existing ones:
 
@@ -327,7 +365,7 @@ def test_studio_extract_controls_are_wired():
 - [ ] **Step 2:** `.venv/bin/pytest -q tests/test_t006_studio_frontend.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement the JS and CSS to the mock. Toast on queue: `Extracting… it joins the cast when done.` Call `fileStudioExtractions` at the end of the Studio refresh, then refresh once more if anything was filed.
 
-> ⚠️ RECHECK: confirm Studio refreshes when a project-level job finishes. SSE refresh may be keyed on item jobs. If it isn't triggered for `item_id = None`, add the extraction job ids to whatever the Studio poller watches.
+> The poller (`studioStartPolling`, `static/studio.js` ~198) refreshes the project every 1.5 s while Studio is visible and the project is active, and stops when Studio is hidden. Filing on project open covers anything that finished while hidden.
 
 - [ ] **Step 4:** Rerun the test, then check by hand: `kiyora start`, open an image project, mark an area, extract, and watch the status, then the Cast thumbnail. Light and dark themes. Phone width (the inspector sheet).
 - [ ] **Step 5:** Commit `feat(studio): add extract controls and cast thumbnails`.
@@ -347,15 +385,16 @@ The UI files finished extractions into Cast on refresh. A Kira or MCP caller may
 **Interfaces:**
 - Consumes: the Task 4 route, Task 4 `db.project_jobs_by_source`, and Task 5 idempotent filing.
 - Produces:
-  - `@_tool(writes=True) async def kiyora_studio_extract(api: AgentAPI, project_id: str, item_id: str, target: str, name: str = "", wait_seconds: int = 0) -> dict[str, Any]`. Docstring: "Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback." It POSTs `…/items/{item_id}/extract` with `{target, name?}`, then calls `api.finish(job, wait_seconds)`. If the job succeeded, it POSTs `…/assets {job_id}` and returns `{**job, "asset": {"id", "name"}}`. Otherwise it returns the job, and the UI files it later.
+  - `@_tool(writes=True) async def kiyora_studio_extract(api: AgentAPI, project_id: str, item_id: str, target: str, name: str = "", wait_seconds: int = 0) -> dict[str, Any]`. Docstring: "Cut an object out of a board item's marked area as a transparent Cast member. The user marks the area first; there is no whole-image fallback." It POSTs `…/items/{item_id}/extract` with `{target, name?}`, then calls `api.finish(job, wait_seconds)` (waits are capped at 120 s). If the job succeeded, it POSTs `…/assets {job_id}` and returns `{**job, "asset": {"id", "name"}}`. If it is still queued or running, it returns `{**job, "filing": "pending"}` with the job id, and the next Studio load or a later call files it. If filing fails, it returns `{**job, "filing": "failed", "error": …}`; calling the tool's filing again does not regenerate.
   - `snapshot["extractions"]`: up to 5 newest `{target, name, status}` from `project_jobs_by_source(project_id, "studio-extract")`.
-- No `profile` argument; the item's own profile is used. Paid is refused by the server: `_studio_job` runs under the agent scope header (`X-Kiyora-Agent-Scope: local`) set by `AgentAPI._policy_headers`.
+- No `profile` argument; the item's own profile is used. Paid backends are refused by the route itself (Task 4), for the UI and agents alike.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_studio_extract_tool_files_finished_extraction` (`tests/test_agent_tools.py`, using the existing fake API pattern): the extract POST returns a succeeded job. Assert the assets POST was called with `{"job_id": …}` and the result carries `asset.name == "Red chair"`.
-  - `test_studio_extract_tool_returns_queued_job_without_filing`: with `wait_seconds=0` and a queued job, assert there is no assets POST.
+  - `test_studio_extract_tool_returns_queued_job_without_filing`: with `wait_seconds=0` and a queued job, assert there is no assets POST and the result has the job id and `filing == "pending"`.
+  - `test_studio_extract_tool_timeout_returns_pending`: `api.wait` times out at the cap; the result keeps the job id, `status` queued/running and `filing == "pending"`.
   - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_studio_extract` is in the Kira set and absent from the read-only set.
-  - `test_extract_refuses_paid_profile_under_agent_scope` (`tests/test_studio.py`): with the header `X-Kiyora-Agent-Scope: local` and the item on a Paid edit profile, assert status 4xx and that no job is created.
+  - The agent-scope Paid cases are in Task 4 (`test_extract_refuses_paid_backend`).
   - `test_studio_ui_snapshot_lists_recent_extractions`: assert `extractions[0] == {"target": "the red chair", "name": "Red chair", "status": "queued"}`.
   - `test_guide_permissions_and_plugin_cover_every_studio_tool` (`tests/test_chat_actions.py`) then fails until the guide lists the tool.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_agent_tools.py tests/test_chat_actions.py tests/test_studio.py -k "extract or registry or guide_permissions"`. Expected: FAIL.
@@ -363,9 +402,7 @@ The UI files finished extractions into Cast on refresh. A Kira or MCP caller may
 - [ ] **Step 4:** Rerun the Step 2 command. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(studio): let the assistant extract to cast`.
 
-> ⚠️ RECHECK: confirm the Paid refusal reaches the extract route. `_agent_admission()` and the scope header must apply to `/extract` the same way they apply to `/generate`. Pin this with the test above rather than assuming it.
->
-> ⚠️ RECHECK: Kira's waits are capped at 120 s. A cold run (rembg's first model download) may exceed that, so the tool returns the queued job and filing falls to the UI. Confirm the snapshot's `extractions` status lets Kira report it as pending rather than lost.
+
 
 ---
 
@@ -390,7 +427,7 @@ The UI files finished extractions into Cast on refresh. A Kira or MCP caller may
 
 - [ ] **Step 1:** `.venv/bin/ruff check .`. Expected: no errors.
 - [ ] **Step 2:** `.venv/bin/pytest -q -n auto -m critical`. Expected: all pass.
-- [ ] **Step 3:** Clear the RECHECK items in Tasks 1–7 (manual flux3_edit trials, Paid path, RGBA as a reference). Put the results in the PR description under "Manual checks". Mark anything not run as **not run**.
+- [ ] **Step 3:** Clear the RECHECK items in Tasks 2–5 (the five flux3_edit cases, Ref 2 reuse). Put the results in the PR description under "Manual checks" with inputs, observed results and pass/fail. Mark anything not run as **not run**.
 - [ ] **Step 4:** Open the PR to `develop`. The body ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Request independent review (the authoring session does not review its own work).
 
 ---

@@ -18,7 +18,7 @@
 
 - Branch `feat/studio-freedraw-area` from `develop`; PR into `develop` (`gh pr create --base develop`).
 - No new dependencies; no frontend build step; `from __future__ import annotations`, type hints.
-- Rectangle regions keep today's shape (`shape: "rect"`) and today's composite bytes.
+- Rectangle regions keep today's shape (`shape: "rect"`) and decode to the same composite pixels as today.
 - Lasso region: `{"shape": "lasso", "points": [[x, y], ...], "x", "y", "w", "h", "source"}`. All values are fractions in 0–1, rounded to 4 dp.
 - Server accepts 3–256 points. The client thins points closer than 0.005, caps at 200, and needs a bbox ≥ 0.02 on both sides (`MIN`).
 - Server rejects a polygon area below 0.0001 (shoelace, in fraction units) or a bbox side below 0.01. This matches the rectangle rule.
@@ -33,6 +33,8 @@
 3. **Shape touching the image edge** must reach the edge at full strength, with no fade at the border. Pinned in Task 2 (`test_region_edit_lasso_touching_edge_reaches_border`).
 4. **Source image changed after drawing** must show the stale warning and keep the "select it again" 400, the same as a rectangle. Pinned in Task 3 (`test_studio_job_with_stale_lasso_source_is_rejected`).
 5. **Oversized or malformed point lists from API or agent callers** must return a fast 400, never a slow composite. Pinned in Task 1 (`test_normalize_region_rejects_bad_lasso`, 257 points case).
+6. **Pixels just outside the drawn outline** must decode identical to the source; the feather runs inward only. A symmetric blur leaks outward (a radius-4 blur gave mask value 116 one pixel outside a bow-tie edge on Pillow 13). Pinned in Task 2 (`test_region_edit_lasso_feather_stays_inside_outline`, including a thin shape and border contact).
+7. **Output dimensions** equal the source on both engines. Pinned in Task 2 (ComfyUI writer) and Task 4 (stable-diffusion.cpp writer).
 
 ---
 
@@ -132,9 +134,7 @@ def test_region_edit_rect_composite_bytes_are_unchanged(tmp_path):
     assert hashlib.sha256(out_bytes).hexdigest() == RECT_COMPOSITE_SHA256
 ```
 
-Build a 400×300 source with a horizontal gradient (`Image.linear_gradient("L").resize(...)` merged to RGB), and a solid generated crop. Run once on unmodified code, paste the digest into the constant `RECT_COMPOSITE_SHA256`, and commit it with this task.
-
-> ⚠️ RECHECK: PNG byte output depends on the Pillow/zlib build. If CI's Pillow differs from local, compare decoded pixel data (`out.tobytes()`) instead of the PNG bytes. Verify by running the test in CI on the first push.
+Build a 400×300 source with a horizontal gradient (`Image.linear_gradient("L").resize(...)` merged to RGB), and a solid generated crop. Run once on unmodified code and record the digest of the **decoded pixels** (`hashlib.sha256(Image.open(io.BytesIO(out_bytes)).tobytes())`), not the PNG bytes, which depend on the zlib build. Paste it into `RECT_COMPOSITE_SHA256` and commit it with this task. The rectangle path keeps its existing symmetric feather unchanged.
 
 - [ ] **Step 2: Write the failing lasso tests**
 
@@ -151,7 +151,18 @@ def test_region_edit_lasso_touching_edge_reaches_border(tmp_path):
     assert out.getpixel((0, 150)) == (250, 10, 10)
 
 def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
-    # figure-8 points; assert composite returns a PNG of the source size
+    # bow-tie points; assert composite returns a PNG of the source size,
+    # both lobes and the crossing changed, the side gaps unchanged
+
+def test_region_edit_lasso_feather_stays_inside_outline(tmp_path):
+    # Decoded pixels, solid source vs solid generated crop:
+    # - 1 px outside each polygon edge == source (a pentagon, and a thin 16 px-wide bar)
+    # - deep inside the pentagon == generated
+    # - centre line of the 16 px bar == generated (the inward feather does not wash it out)
+    # - a shape on the image border: the border pixel inside the shape == generated
+
+def test_save_outputs_area_edit_returns_source_dimensions(tmp_path):
+    # ComfyUI writer: rect and lasso plans on a 64x48 source; saved file is 64x48
 ```
 
 - [ ] **Step 3:** Run `.venv/bin/pytest -q tests/test_studio.py -k region_edit`. Expected: the lasso tests FAIL (the rectangle is filled), and the bytes test PASSES.
@@ -159,12 +170,13 @@ def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
 - [ ] **Step 4: Implement `_polygon_mask`.**
   - Convert fraction points to box-local pixels: `px = x * source_w - left`, `py = y * source_h - top`.
   - Push points on the image border outward by `reach`: x ≤ 0.001 → `-reach`, x ≥ 0.999 → `box_w + reach`, and the same for y.
-  - Draw with `ImageDraw.Draw(mask).polygon(pts, fill=255)`, then `GaussianBlur(feather)`.
+  - Draw the hard mask with `ImageDraw.Draw(hard).polygon(pts, fill=255)`.
+  - Feather inward only: `mask = ImageChops.darker(hard.filter(ImageFilter.GaussianBlur(lasso_feather)), hard)`. Everything outside the outline stays 0, so those pixels are the source's.
+  - `lasso_feather = min(feather, LASSO_FEATHER_MAX)` with `LASSO_FEATHER_MAX = 4`, so a 16 px-wide shape is still fully replaced along its centre line.
   - In `composite`, compute `feather` and `reach` exactly as today. Choose the polygon or the rectangle mask based on `points`.
+  - Fill rule: on Pillow 13 a self-intersecting bow-tie fills both lobes and the crossing, and leaves the side gaps empty. Document that in `docs/guides/studio.md`.
 
-> ⚠️ RECHECK: feather sizing. The rectangle heuristic (`min(24, inner_side*0.04, padding/3)`) assumes the mask edge sits on the inner box. A lasso edge can sit anywhere inside the bbox, and a blur that big may soften thin parts of the shape (a tree trunk). Verify with a manual run on a thin, irregular target. If thin parts wash out, cap the lasso feather lower (for example `min(feather, 8)`).
-
-> ⚠️ RECHECK: Pillow's polygon fill rule for self-intersecting outlines (even-odd vs non-zero) decides whether the overlap of a figure-8 is filled. Verify by rendering the figure-8 test mask once and looking at it. Either result is acceptable; document what happens in `docs/guides/studio.md`.
+> ⚠️ RECHECK: `LASSO_FEATHER_MAX = 4` against a visible seam on a real edit. With the feather inside the outline, a hard edge can show where the model shifted colour. If a manual run shows a seam, raise the cap and widen the thin-shape fixture to match, never feather outward.
 
 - [ ] **Step 5:** Run the Step 3 command. Expected: all PASS.
 
@@ -214,7 +226,7 @@ def test_region_edit_lasso_self_intersecting_does_not_crash(tmp_path):
 - Produces: `JobManager._composite_region_edit(self, job: dict[str, Any], filename: str, payload: bytes) -> tuple[str, bytes]`. It returns `(filename, payload)` unchanged when `job["params"].get("region_edit")` is absent. Otherwise it returns `(f"{stem}.png", composited_bytes)`. A missing source upload raises `ComfyError("Area edit source upload disappeared during execution")`, and a `RegionEditError` raises `ComfyError(f"Area edit could not be composited: {exc}")`. Both are the current messages. Cancellation checks stay in each caller. Later PRs that add per-output steps to both writers (palette grade, extract cut-out) follow this same shared-method pattern.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_sdcpp_writer_composites_area_edit`: a job whose `params.region_edit` is the plan from `region_edit.prepare()` on a 64×48 source upload, with `decode_media_result` monkeypatched to return one crop-sized PNG. Assert the saved file has the source's full size (64×48), and that pixels outside `plan["inner"]` equal the source.
+  - `test_sdcpp_writer_composites_area_edit`: a job whose `params.region_edit` is the plan from `region_edit.prepare()` on a 64×48 source upload, with `decode_media_result` monkeypatched to return one crop-sized PNG. Assert the saved file has the source's full size (64×48), and that decoded pixels outside the feathered rectangle equal the source (same comparison as the Task 2 baseline).
   - `test_sdcpp_writer_composites_lasso_area_edit`: same, with `plan["region"]["points"]` set to a triangle. Assert a pixel inside the bbox but outside the triangle equals the source.
   - `test_sdcpp_writer_area_edit_missing_source_fails_job`: delete the source upload before writing. Assert the job fails with "Area edit source upload disappeared".
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_sdcpp_engine.py -k area_edit`. Expected: FAIL (the saved file is crop-sized).

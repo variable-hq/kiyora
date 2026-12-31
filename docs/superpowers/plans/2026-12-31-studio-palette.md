@@ -36,6 +36,9 @@
 3. **ffmpeg missing or failing on a video take:** the job still succeeds with the ungraded file, and the take shows "Grade skipped". Covered in Task 6.
 4. **Transparent, greyscale and tiny images** (Remove background PNGs, `L`/`LA`/`P` modes, 1×1): the grade keeps alpha and never crashes on mode; `dominant_colors` ignores transparent pixels and returns fewer colours rather than failing. Covered in Tasks 2 and 9.
 5. **Pasted lists with junk or too many entries** (`#fff, banana, rgb(300,0,0), #000, …`): valid entries fill in order up to the limit, invalid ones are listed in a short note, and nothing already set is lost. Covered in Task 8. (Retry of a graded take stays covered in Task 6.)
+6. **Hidden RGB under transparent pixels** must not leak into measured colours. Quantizing first and filtering by alpha afterwards returned `#817F7F` for 10×10 opaque red over transparent grey (Pillow 13). Covered in Task 9 (`test_dominant_colors_ignores_hidden_rgb_under_alpha`).
+7. **A grade that fails on the second of several outputs** leaves every original in place and no partial `_graded` file. Covered in Task 6.
+8. **Paid video takes** settle on render time only; the local grade is recorded separately and never billed. Covered in Task 6.
 
 ---
 
@@ -123,10 +126,11 @@ def test_negative_fragment_lists_avoid_names():
 - [ ] **Step 4:** Re-run. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(studio): add colour palette model and prompt fragments`
 
-> ⚠️ RECHECK: whether FLUX-family encoders follow hex codes better than names
-> is unverified (web search was blocked). Verify with an A/B run on
-> `flux3_klein`: the same seed with and without `(#hex)`. If hex adds nothing,
-> drop the manifest flag in Task 3 and keep names only.
+> ⚠️ RECHECK (live run, in the PR): whether FLUX-family encoders follow hex
+> codes better than names. A/B on `flux3_klein` at matched seeds (at least 3
+> seeds per preset), with and without `(#hex)`. Set `prompt_hex_colors` on a
+> profile only when the hex version is repeatably closer; otherwise ship names
+> only. Record inputs, observed results and pass/fail, or "not run".
 
 ---
 
@@ -169,6 +173,14 @@ def test_grade_keeps_alpha_and_accepts_modes(tmp_path, mode):
     out = Image.open(tmp_path / "b.png")
     assert ("A" in out.getbands()) == ("A" in Image.open(src).getbands())
 
+def test_grade_preserves_alpha_exactly(tmp_path):
+    # RGBA gradient alpha (0..255), and an indexed PNG with tRNS transparency
+    # (P mode, transparency=0). Graded alpha channel bytes equal the source's
+    # (P is compared after convert("RGBA")).
+
+def test_empty_avoid_changes_nothing_extra(tmp_path):
+    # Same include list and strength with avoid=[] vs avoid absent: identical output.
+
 def test_write_cube_header_and_rows(tmp_path):
     lut = cp.build_lut(cp.normalize({"preset": "rustic"}))
     cp.write_cube(lut, tmp_path / "p.cube")
@@ -199,7 +211,7 @@ P = include colours in OKLab; dom_i = 1 - 0.1*i
 w_i = dom_i * exp(-dist_ab(lab, P_i)^2 / SIGMA^2)      SIGMA = 0.08
 target_ab = Σ w_i·ab_i / Σ w_i   (nearest P_i if Σ w_i < 1e-6)
 keep = clamp(chroma(lab) / NEUTRAL_C, 0.25, 1)           NEUTRAL_C = 0.04  (protects greys/whites)
-k = max over avoid a of max(0, 1 - dist_ab(lab, a)/AVOID_R)   AVOID_R = 0.12
+k = max over avoid a of max(0, 1 - dist_ab(lab, a)/AVOID_R)   AVOID_R = 0.12; k = 0 when avoid is empty
 t = min(1, s*keep + k*s)
 ab' = lerp(lab.ab, target_ab, t) * (1 - 0.5*k*s)
 L'  = lerp(lab.L, nearest_P.L, 0.2*s)
@@ -207,7 +219,7 @@ return srgb(clamp(L', ab'))
 ```
 
   - `write_cube`: `TITLE "Kiyora palette"`, `LUT_3D_SIZE 17`, `DOMAIN_MIN 0 0 0`, `DOMAIN_MAX 1 1 1`, then `f"{r:.6f} {g:.6f} {b:.6f}"` rows in Pillow table order (red fastest).
-  - `grade_image`: `ImageOps.exif_transpose`, split alpha if present, `convert("RGB").filter(lut)`, re-attach alpha, save PNG.
+  - `grade_image`: `ImageOps.exif_transpose`; `P`/`PA` with transparency and `LA` convert to `RGBA` first; split alpha if present, `convert("RGB").filter(lut)`, re-attach the original alpha band untouched, save PNG.
   - `grade_video`: write `palette.cube` next to `dst`, then run with `cwd=dst.parent`: `[FFMPEG, "-y", "-i", str(src), "-vf", "lut3d=palette.cube:interp=tetrahedral", "-map", "0:v", "-map", "0:a?", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(dst)]`. On `FileNotFoundError`, non-zero exit or missing `dst`: delete `dst` and raise `PaletteError(f"ffmpeg failed: {stderr[-400:]}")`. Always delete the `.cube` afterwards.
 - [ ] **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(studio): grade images and videos with a palette LUT`
@@ -218,18 +230,21 @@ return srgb(clamp(L', ab'))
 > how the 35% default looks. Run a throwaway visual spike on 3–4 real takes
 > per preset at 20/35/60% before merging. Tune the constants only.
 
-> ⚠️ RECHECK: Pillow `Color3DLUT` table order (red fastest) must match the
-> `.cube` convention, or video and image grades will differ. Verify by grading
-> one frame both ways and diffing.
+> Verified in review: Pillow `Color3DLUT` and FFmpeg `lut3d` both read
+> red-fastest order. A 17³ channel-permutation LUT mapped RGB (32,96,192) to
+> (192,32,96) in both. Add `test_write_cube_matches_pillow_order`: write a
+> permutation LUT, parse the `.cube` rows back, and assert row
+> `r + g*17 + b*17*17` holds the permuted value.
 
 > ⚠️ RECHECK: ffmpeg `lut3d` availability in the ffmpeg shipped or expected on
 > the target host (WSL/Linux). It wasn't checked: ffmpeg isn't installed on the
 > planning machine. Run `ffmpeg -hide_banner -filters | grep lut3d` on the host,
 > and add a line to `kiyora doctor` only if it is commonly missing.
 
-> ⚠️ RECHECK: Pillow LUT cost on large images. On the planning machine a
-> 2048² image took about 45 ms with a trivial LUT. Measure 4K and a real
-> palette LUT build (17³ Python callbacks), and record the numbers in the PR.
+> Measured in review: a prototype Nordic 35% LUT took 19–20 ms to build and
+> 71–73 ms to filter 3840×2160 RGB (three local runs, excluding I/O). No
+> further image timing is needed; video timing on the target host stays open
+> (below).
 
 > ⚠️ RECHECK: video grade time. A libx264 re-encode at CRF 18 for a typical
 > Wan clip adds wall time inside the job. Measure on a real clip; if it
@@ -246,19 +261,18 @@ return srgb(clamp(L', ab'))
 - Test: `tests/test_workflows.py`, `tests/test_color_palette.py`
 
 **Interfaces:**
-- Produces: `uses_negative(profile: Profile, params: dict[str, Any]) -> bool`. True when `"negative" in profile.params` and the effective cfg is > 1.0. Effective cfg is `params["cfg"]`, else `profile.defaults["cfg"]`; when neither exists, treat it as unknown → True.
+- Produces: `uses_negative(profile: Profile, params: dict[str, Any]) -> bool`. True when `"negative" in profile.params` and the effective cfg is > 1.0. Effective cfg is `params["cfg"]` when the profile maps `cfg`, else `profile.defaults["cfg"]`, else the KSampler `cfg` in the profile's workflow graph; when none is found, treat it as unknown → True.
 
 - [ ] **Step 1: Failing tests**
   - `test_flux3_profiles_declare_hex_palette_support`: the registry loads `flux3_klein` and `flux3_edit` with `prompt_hex_colors is True`, and `sdxl_photo` with `False`.
-  - `test_uses_negative_follows_cfg_and_mapping`: parametrize over real manifests: `sdxl_photo` → True, `flux3_klein` → False (cfg 1.0), `flux3_edit` → False (no negative mapping), `wan_t2v` → True, `wan_t2v_paid_fast` → False, and `flux3_klein` with `{"cfg": 3.5}` → True.
+  - `test_uses_negative_follows_cfg_and_mapping`: parametrize over real manifests: `sdxl_photo` → True, `flux3_klein` → False (cfg 1.0), `flux3_edit` → False (no negative mapping), `sdxl_fast` → False and `sdxl_lightning_mac` → False (workflow CFG 1), `wan_t2v` → True, `wan_t2v_paid_fast` → False, and `flux3_klein` with `{"cfg": 3.5}` → True. A `cfg` override counts only where the profile maps `cfg` (`"cfg" in profile.params`); otherwise the default stands.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(workflows): declare hex colour prompting for FLUX 3 profiles`
 
-> ⚠️ RECHECK: `sdxl_fast` and `sdxl_lightning_mac` have no `defaults.cfg`, so
-> they are treated as negative-capable. Read their workflow KSampler cfg; if
-> it is ≤ 1.0, add `defaults.cfg` or accept a harmless no-op negative.
+> Verified in review: both SDXL fast/lightning workflows set CFG 1, so the
+> workflow-graph fallback above returns False for them.
 
 ---
 
@@ -324,8 +338,8 @@ return srgb(clamp(L', ab'))
 **Interfaces:**
 - Consumes: `params["palette_grade"]`, `color_palette.grade_image`, `grade_video`, `PaletteError`, `media.classify`.
 - Produces:
-  - `async def _grade_outputs(self, job_id: str, outputs: list[str]) -> tuple[list[str], dict | None]`. It returns `(outputs, None)` when the job has no `palette_grade` or has `region_edit`. Otherwise each image/video output gets a graded sibling `<stem>_graded.png` / `<stem>_graded.mp4` in the same folder. The function returns the graded relative paths (in place of the originals) and `{"originals": [...], "strength": int, "ms": int}`. On `PaletteError` or any exception: originals are returned unchanged with `{"error": str(exc)[:300]}`, plus `event("palette_grade_failed", job_id=…)`. Non-media outputs pass through ungraded.
-  - The caller sets `metrics["palette_grade"] = meta` before `_merge_metrics`.
+  - `async def _grade_outputs(self, job_id: str, outputs: list[str]) -> tuple[list[str], dict | None]`. It returns `(outputs, None)` when the job has no `palette_grade` or has `region_edit`. Otherwise each image/video output gets a graded sibling `<stem>_graded.png` / `<stem>_graded.mp4` in the same folder. The function returns the graded relative paths (in place of the originals) and `{"originals": [...], "strength": int, "ms": int}`. On `PaletteError` or any exception: every `_graded` file already written for this job is deleted, all originals are returned unchanged with `{"error": str(exc)[:300], "ms": int}`, plus `event("palette_grade_failed", job_id=…)`. Non-media outputs pass through ungraded.
+  - The caller sets `metrics["palette_grade"] = meta` before `_merge_metrics`, and settles Paid usage on render time only: `paid.settle(job_id, elapsed_ms=metrics["total_ms"] - meta.get("ms", 0), …)`. The local grade time stays in `metrics["palette_grade"]["ms"]`.
   - Graded files are registered in `self._owned_outputs[job_id]` so cancel/policy cleanup removes them. Check `_job_cancelled` between files, like `_save_outputs`.
   - `snapshot(job)` gains `"original_outputs"` (the same entry shape as `outputs`, built from `metrics.palette_grade.originals`) and `"palette_grade_error"` (`str | None`).
 
@@ -334,23 +348,24 @@ return srgb(clamp(L', ab'))
   - `test_area_edit_jobs_are_not_graded`: with `region_edit` plus `palette_grade`, the outputs are unchanged and `metrics` has no `palette_grade`.
   - `test_video_grade_failure_keeps_job_succeeded`: monkeypatch `color_palette.grade_video` to raise `PaletteError("ffmpeg failed")`. The status is `succeeded`, outputs are the originals, and `snapshot(job)["palette_grade_error"]` starts with `"ffmpeg failed"`.
   - `test_cancel_during_grade_removes_graded_files`: cancel between files and confirm no `_graded` file remains.
+  - `test_second_output_grade_failure_keeps_all_originals`: two PNG outputs, `grade_image` raises on the second. Outputs are both originals, no `_graded` file exists, the error is recorded.
+  - `test_paid_settle_excludes_grade_time`: a paid-tier backend stub with `hourly_usd > 0` and a grade that takes a monkeypatched 5 s. `paid.settle` receives `elapsed_ms` without the grade time, and `metrics["palette_grade"]["ms"]` holds it.
+  - `test_trash_restore_and_delete_cover_graded_and_original`: gallery trash then restore keeps both files and both snapshot lists; `DELETE /api/jobs/{id}` removes both; `DELETE …?keep_files=true` keeps both.
   - `test_retry_keeps_palette_grade_params`: retry a graded take through the existing retry endpoint/helper (`grep -n "def .*retry" app/main.py`) and assert the new job's `params["palette_grade"]` equals the original's.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_job_runtime.py -k "grade or graded"`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Images: `await asyncio.to_thread(color_palette.grade_image, …)`. Videos: `await color_palette.grade_video(…)`.
 - [ ] **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(jobs): grade Studio outputs with the take's palette`
 
-> Decision (planner's call): Create has no palette controls in this PR, so the
-> Create job builder strips `palette_grade` from carried-over params. Grading
-> never runs on a Create job the user can't see a palette on. Add
-> `test_create_rerun_strips_palette_grade` alongside this task's tests.
->
-> ⚠️ RECHECK: confirm which Create path copies params on rerun ("rerun with
-> these settings") and put the strip there.
-
-> ⚠️ RECHECK: confirm job deletion and gallery trash remove the `_graded`
-> siblings and originals. They share the job folder, so deleting the folder
-> should cover both; verify `_job_output_dir` deletion in `app/main.py`.
+> Decision (planner's call): Create has no palette controls in this PR. Fresh
+> Create jobs (`collectParams()` → `POST /api/jobs`) never carry a grade: the
+> `POST /api/jobs` handler drops `params.palette_grade`, because only
+> `_studio_job` may set it. Retry (`/api/jobs/{id}/retry`, `app/main.py`
+> ~5163) copies the stored params, so retrying a graded Studio take keeps its
+> grade. Test the two paths separately:
+> `test_create_job_drops_palette_grade_param` (POST with
+> `params.palette_grade` → stored job has none) and the existing
+> `test_retry_keeps_palette_grade_params`.
 
 ---
 
@@ -450,29 +465,32 @@ def test_parse_color_list_fills_in_order_and_reports_rest():
 
 **Interfaces:**
 - Produces:
-  - `dominant_colors(image: Image.Image, count: int = 5) -> list[dict]`: `[{"hex": "#RRGGBB", "share": float, "name": str}]` sorted by share (descending), share rounded to 3 dp over visible pixels. Method: `ImageOps.exif_transpose`, `thumbnail((256, 256))`, keep alpha if present, `convert("RGB").quantize(colors=count, method=Image.Quantize.MEDIANCUT)`, then count palette indices only where alpha ≥ 128. Merge entries that map to the same hex. `count` is clamped to 1–8. Raises `PaletteError("Image has no visible pixels")` when nothing is opaque.
+  - `dominant_colors(image: Image.Image, count: int = 5) -> list[dict]`: `[{"hex": "#RRGGBB", "share": float, "name": str}]` sorted by share (descending), share rounded to 3 dp over visible pixels. Method: `ImageOps.exif_transpose`, `thumbnail((256, 256))`, `convert("RGBA")` (this applies indexed-PNG `tRNS` transparency), then keep only pixels with alpha ≥ 128 **before** quantizing: put them in a new `1×N` RGB image and `quantize(colors=count, method=Image.Quantize.MEDIANCUT)` that. Hidden RGB under transparent pixels never enters the quantizer. Merge entries that map to the same hex. `count` is clamped to 1–8. Raises `PaletteError("Image has no visible pixels")` when nothing is opaque.
   - `nearest_preset(colors: list[dict]) -> str | None`: for each preset, a share-weighted mean of each measured colour's OKLab distance to the preset's nearest include colour. Returns the lowest preset id when that score is below `NEAREST_MAX = 0.12`, else `None`.
   - `measure(path: str | Path, count: int = 5) -> dict`: `{"colors": dominant_colors(...), "suggested_preset": nearest_preset(...)}`.
   - `GET /api/studio/palettes/measure?source=job:<id>|upload:<id>&count=5` → `measure(...)` on the job's first image output or the upload's file. 404 for an unknown id, 400 for non-image media or a bad `source`.
   - `@_tool() async def kiyora_image_palette(api, source: str, count: int = 5) -> dict`: calls the endpoint. For `source == "chat:latest"` it raises `AgentToolError("chat:latest is only available in Kira chat")`, because MCP has no chat.
-  - `ActionContext.attachments: tuple[str, ...] = ()`. `actions.issue(..., attachments=...)` is called from `chat.py` with the turn's decoded image paths (`_decode_image`, `app/chat.py:443`, which runs before `actions.issue` at ~969).
-  - In `chat_action`, when `op == "kiyora_image_palette"` and `args.get("source") == "chat:latest"`: return `color_palette.measure(context.attachments[-1], count)` directly (no public API, no path in the request). With no attachment, respond 400 "No image in this message".
+  - `ActionContext.attachments: tuple[str, ...] = ()`. `actions.issue(..., attachments=...)` is called from `chat.py` with **this turn's** decoded image paths only (`_decode_image`, `app/chat.py:443`, called ~880, before `actions.issue` ~969). Each turn's token is bound server-side to its own attachments.
+  - In `chat_action`, when `op == "kiyora_image_palette"` and `args.get("source") == "chat:latest"`: measure `context.attachments[-1]` directly (no public API, no path in the request). With no attachment in this turn: 400 "No image in this message". If the file is gone (`_prune_screens` keeps the newest 20, `SCREEN_KEEP`): 410 "That image is no longer available. Attach it again." Never fall back to another turn's image.
 - Docstring (the model reads it): "Measure an image's main colors. source: 'chat:latest' (image in this message), 'job:<id>' or 'upload:<id>'. Returns hex codes, how much of the image each covers, a color name and the closest preset."
 
 - [ ] **Step 1: Failing tests**
   - `test_dominant_colors_two_block_image`: a 100×100 image, left 70 px `#2E3440`, right 30 px `#F4F6F8`. Expect two entries; the first is `#2E3440` with share 0.7 (±0.02).
   - `test_dominant_colors_ignores_transparent_and_handles_modes`: RGBA with a transparent half reports only the opaque colour; `L`, `P` and a 1×1 image return at least one entry and do not raise; a fully transparent image raises `PaletteError`.
+  - `test_dominant_colors_ignores_hidden_rgb_under_alpha`: 100×100, a 10×10 opaque `#FF0000` block over transparent `(128,128,128,0)`. Expect exactly `[{"hex": "#FF0000", "share": 1.0, …}]`. Repeat with the hidden RGB set to white and to black: same result.
+  - `test_dominant_colors_reads_indexed_png_transparency`: a `P` image saved with `transparency=0`, where index 0 is green and covers most pixels. Green is absent from the result.
   - `test_nearest_preset_finds_nordic_and_none_for_far`: the Nordic include colours at equal share → `"nordic"`; pure `#00FF00` → `None`.
   - `test_measure_endpoint_job_and_upload`: a fake succeeded job with a PNG output and an upload → 200 with `colors`; `source=video` job → 400; `source=bad` → 400.
   - `test_image_palette_tool_rejects_chat_latest_outside_chat` in `tests/test_agent_tools.py`.
   - `test_chat_action_image_palette_reads_turn_attachment` in `tests/test_chat_actions.py`: issue a token with `attachments=(str(png),)`, POST `{op: "kiyora_image_palette", args: {source: "chat:latest"}}` → 200 with `colors`; a token without attachments → 400.
+  - `test_chat_latest_is_bound_to_its_own_turn`: two overlapping turns with tokens A (red image) and B (blue image). A's call measures red, B's measures blue, regardless of issue order.
+  - `test_chat_latest_pruned_file_is_410`: delete A's file, then A's call → 410, and it does not return B's colours.
+  - `test_image_palette_tool_rejects_chat_latest_outside_chat` (above) covers the MCP refusal.
 - [ ] **Step 2:** Run those tests. Expected: FAIL.
 - [ ] **Step 3:** Implement. Add `- action: kiyora_image_palette` to `kira-guide.md` permissions.
 - [ ] **Step 4:** Run, plus `tests/test_chat_actions.py::test_guide_permissions_and_plugin_cover_every_studio_tool`. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(kira): measure image colors for palettes`
 
-> ⚠️ RECHECK: `chat:latest` relies on the action token carrying the turn's attachment paths. Confirm that the attachment is still on disk when the tool runs (`_prune_screens` deletes old screens), and that the sandboxed Guide agent never needs the path itself (the server resolves it). If either fails, drop `chat:latest`; Kira then estimates colours by eye and says so.
->
 > ⚠️ RECHECK: `NEAREST_MAX = 0.12` and the 256 px downscale are estimates. Tune them on 5–10 real images per preset.
 
 ---

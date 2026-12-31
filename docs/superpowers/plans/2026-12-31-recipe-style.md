@@ -34,6 +34,8 @@
 5. **Legacy `recipes.json` with only `prompt_suffix`** must apply identically after upgrade, in both Create and Studio (Task 2 `test_legacy_prompt_suffix_reads_as_style`, Task 4 `test_legacy_item_prompt_suffix_still_applies`).
 6. **Kira updating an existing recipe** must keep its LoRAs, presets, params, references and starter prompt. `recipes.upsert` replaces every cleaned field, so a partial payload would wipe them (Task 7 `test_save_recipe_tool_update_keeps_unpassed_fields`).
 7. **Kira applying a recipe whose profile is Paid** may set the item's profile but must not queue anything (Task 7 `test_apply_recipe_tool_never_queues_a_job`).
+8. **A style that composes to nothing** (`{prompt}` alone, or only separators, with a blank user prompt) is rejected for prompt-required profiles in Create, Studio and the API, while a meaningful style-only input queues in both entry points (Task 3 `test_style_that_composes_to_nothing_is_rejected`, Task 4 `test_studio_style_only_item_generates`, Task 5 fixture).
+9. **The new skill reaches the Guide sandbox** on a fresh and on a refreshed runtime (Task 8 `test_guide_runtime_stages_style_and_palette_skill`).
 
 ---
 
@@ -65,6 +67,7 @@ git commit -m "docs(recipes): add style planning notes" -- docs/superpowers/spec
   - `compose_prompt(user_prompt: str, style: str) -> str`
   - `merge_negative(negative: str, style_negative: str) -> str`
   - `style_record(user_prompt: str, user_negative: str, style: str, style_negative: str) -> dict[str, str] | None`. Returns `{"text", "negative", "user_prompt", "user_negative"}` (all stripped), or `None` when both style fields are blank.
+  - `is_blank(text: str) -> bool`: True when `text` has no letter or digit after stripping separators (`, ; . -` and whitespace). Used on the composed prompt everywhere a prompt is required.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_prompt_style.py`
 
@@ -97,6 +100,11 @@ def test_merge_negative_dedupes_and_joins():
     assert ps.merge_negative("blurry, photo, 3d", "photo, 3d") == "blurry, photo, 3d"
     assert ps.merge_negative("", "photo") == "photo"
     assert ps.merge_negative("blurry", "") == "blurry"
+
+def test_placeholder_alone_composes_to_blank():
+    assert ps.is_blank(ps.compose_prompt("", "{prompt}"))
+    assert ps.is_blank(ps.compose_prompt("", "{prompt}, , ."))
+    assert not ps.is_blank(ps.compose_prompt("", "anime key visual"))
 
 def test_style_record_none_when_blank():
     assert ps.style_record("a", "b", " ", "") is None
@@ -161,6 +169,7 @@ follows that rule. Adjust the assertion only if the rule changes.
   - `JobCreate.style: str = Field(default="", max_length=2000)`
   - `JobCreate.style_negative: str = Field(default="", max_length=1000)`
   - A `model_validator(mode="after")` that raises `ValueError("prompt is required")` when both `prompt` and `style` are blank. This keeps the 422 for plain empty prompts.
+  - In `_make_job`, after composing: when `prompt_style.is_blank(prompt)` and the profile is not `prompt_optional`, raise `WorkflowError("The style has no text of its own. Add a prompt or edit the style.")` (400). The schema check alone can't see this, because `{prompt}` passes it.
   - A job created with a style has `job["params"]["style"]` set to the `style_record(...)` dict; `job["prompt"]` is composed and `job["negative"]` merged.
 
 - [ ] **Step 1: Write failing tests** in `tests/test_api.py`:
@@ -168,9 +177,11 @@ follows that rule. Adjust the assertion only if the rule changes.
   - `test_job_style_negative_merges`: `negative="blurry"`, `style="anime"`, `style_negative="photo"` give `negative == "blurry, photo"` and `params["style"]["user_negative"] == "blurry"`.
   - `test_empty_prompt_allowed_with_style`: `prompt=""`, `style="anime key visual"` gives 200 and `prompt == "anime key visual"`.
   - `test_empty_prompt_rejected_without_style`: `prompt=""` gives 422.
+  - `test_style_that_composes_to_nothing_is_rejected`: `prompt=""`, `style="{prompt}"` on `sdxl_fast` gives 400 with "no text of its own"; on a `prompt_optional` profile it queues.
   - `test_composed_prompt_over_limit_rejected`: `prompt="a"*7990`, `style="{prompt} and more words"` gives 400 with `"too long"` in the detail.
   - `test_job_without_style_has_no_style_record`: `"style" not in params`.
   - `test_retry_applies_style_once`: after a styled job, POST `/api/jobs/{id}/retry`. The new job's `prompt` equals the original composed prompt and `params["style"]` matches.
+  - `test_recall_then_generate_composes_once`: POST a job built from a styled job's `params.style.user_prompt` plus the same style (what Create sends after recall). `prompt` equals the original composed prompt, not the style applied twice.
   - `test_retry_revision_appends_to_user_prompt`: retry with `{"revision": "more neon"}` on `prompt="a fox"`, `style="anime {prompt}"` gives `prompt == "anime a fox\n\nAdditional direction: more neon"`.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_api.py -k "style"`. Expected: FAIL.
 - [ ] **Step 3:** Implement the changes:
@@ -206,6 +217,7 @@ follows that rule. Adjust the assertion only if the rule changes.
   - `test_legacy_item_prompt_suffix_still_applies`: item params `{"prompt_suffix": "soft light"}` (no `style`) gives `resolved["style"] == "soft light"`.
   - `test_anchor_from_styled_job_keeps_user_prompt`: `anchor_from_job` on a job whose `params.style.user_prompt == "a fox"` stores `anchor["prompt"] == "a fox"`.
   - `test_studio_generate_sends_style_to_job`: generating a styled item gives a job with `params["style"]["text"]` equal to the item style.
+  - `test_studio_style_only_item_generates`: empty item prompt with `style="anime key visual"` → 200; with `style="{prompt}"` → 400.
   - In `tests/test_t006_studio_frontend.py` `test_studio_collect_params_preserves_recipe_look_keys`, add `"style"` and `"style_negative"` to the asserted keys.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_studio.py -k "style or recipe" tests/test_t006_studio_frontend.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement the changes:
@@ -213,6 +225,7 @@ follows that rule. Adjust the assertion only if the rule changes.
   - `resolve_generation` pops `style`, `style_negative` and legacy `prompt_suffix` from item params. The item style is `style` if present, else the legacy item `prompt_suffix`. Append the project suffix to the prompt only when neither item key was present (today's override rule). Return the new keys.
   - `anchor_from_job` uses `params["style"]["user_prompt"]` when present.
   - `_studio_job` passes `style=resolved["style"]`, `style_negative=resolved["style_negative"]`. The region hint and the revision keep modifying the user prompt only.
+  - `_studio_job`'s blank check (~7177, "Give this item a prompt or lock a direction first") runs on `compose_prompt(prompt, resolved["style"])` instead of the bare item prompt, using `prompt_style.is_blank`. A style-only item generates; a `{prompt}`-only style with an empty item still gets the 400.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q tests/test_studio.py tests/test_t006_studio_frontend.py`. Expected: PASS.
 - [ ] **Step 5:** Run ruff and the critical tier, then commit `feat(studio): apply recipe style through the job composer`.
 
@@ -228,6 +241,7 @@ follows that rule. Adjust the assertion only if the rule changes.
   - `deselectRecipe` ~8038: clear the box only when it equals the starter prompt, and drop the suffix string surgery.
   - `renderRecipes` ~8000: add the Style preview under the chip.
   - Generate payload ~5045: add `style` / `style_negative` from `activeRecipe()`, and use `prompt: prompt || (activeRecipe()?.style ? "" : profile.name)`.
+  - The blank check in `generate()` (~5010, "Write a prompt first.") passes when the active recipe's style has text of its own (a JS mirror of `is_blank` on the style with `{prompt}` removed). A `{prompt}`-only style with an empty box still shows the toast.
   - Recall from job ~9080–9092: the box uses `job.params?.style?.user_prompt ?? job.prompt`, and `#negative` uses `user_negative` when present.
   - Save-result-as-recipe ~8297: prompt from `user_prompt` when present.
   - Recipe form / view / import keys ~8316, 8368, 8401, 8421, 8804, 8819, 8869, 8997: `prompt_suffix` → `style`, plus `style_negative`.
@@ -242,7 +256,7 @@ follows that rule. Adjust the assertion only if the rule changes.
 - Produces: DOM ids `#recipe-style`, `#recipe-style-negative`, `#recipe-style-preview`. Form placeholder for `#recipe-style`: `anime key visual of {prompt}, cel shading, vibrant`, or, when `selectedProfile()?.input_kind === "image"`, `Restyle this image as a cel-shaded anime frame. {prompt}`.
 
 - [ ] **Step 1: Write failing tests:**
-  - `tests/recipe-apply-fixture.js`: add a case where applying `{style: "anime {prompt}", prompt: ""}` leaves `#prompt` empty, and the captured `/api/jobs` body has `style === "anime {prompt}"` and `prompt === ""`. Add a case where deselect with user-typed text leaves the text untouched. Update the `recipe(...)` helper to accept `style`.
+  - `tests/recipe-apply-fixture.js`: add a case where applying `{style: "anime {prompt}", prompt: ""}` leaves `#prompt` empty, and the captured `/api/jobs` body has `style === "anime {prompt}"` and `prompt === ""`. Add a case where `{style: "{prompt}"}` with an empty box makes no `/api/jobs` call and shows the "Write a prompt first." toast. Add a case where deselect with user-typed text leaves the text untouched. Update the `recipe(...)` helper to accept `style`.
   - `tests/test_t004_frontend.py`, `test_recipe_prompt_is_a_field_and_stays_out_of_recipe_list_labels`: replace `'"prompt", "prompt_suffix"'` with `'"prompt", "style", "style_negative"'`. Assert `id="recipe-style"`, `id="recipe-style-negative"`, `id="recipe-style-preview"` and `appendRecipeViewRow(grid, "Starter prompt", recipe.prompt)`. Assert `"prompt_suffix"` does not appear in `applyRecipe`'s body.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_t004_frontend.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement the `static/app.js` and `templates/index.html` changes listed above. The preview text is `Style · ${style}`, truncated to 80 chars, with the full text in `title`. It is hidden when the style is blank.
@@ -282,16 +296,17 @@ follows that rule. Adjust the assertion only if the rule changes.
 - Consumes: `GET /api/recipes` (already filtered by `_allowed_recipes()`), `POST /api/recipes`, `POST /api/studio/projects/{project_id}/items/{item_id}/recipe`; recipe fields from Task 2.
 - Produces:
   - `@_tool()` `async def kiyora_list_recipes(api: AgentAPI) -> dict[str, Any]` returning `{"recipes": [{"id", "name", "description", "profile", "style", "style_negative", "has_starter_prompt": bool}]}`. `style` is cut to 400 chars, `style_negative` to 200.
-  - `@_tool(writes=True)` `async def kiyora_save_recipe(api: AgentAPI, name: str, profile: str, style: str, style_negative: str = "", description: str = "", recipe_id: str | None = None) -> dict[str, Any]`. On update it first reads the recipe from `GET /api/recipes`, merges only the passed fields onto it, then posts the whole record. It returns the same slim shape. An unknown `recipe_id` raises `AgentToolError("Recipe not found")`.
+  - `@_tool(writes=True)` `async def kiyora_save_recipe(api: AgentAPI, name: str | None = None, profile: str | None = None, style: str | None = None, style_negative: str | None = None, description: str | None = None, recipe_id: str | None = None) -> dict[str, Any]`. `None` means "leave as is"; `""` means "clear". On create, `name`, `profile` and `style` are required (`AgentToolError` otherwise). On update it first reads the recipe from `GET /api/recipes`, merges only the non-`None` fields onto it, then posts the whole record. It returns the same slim shape. An unknown `recipe_id` raises `AgentToolError("Recipe not found")`.
   - `@_tool(writes=True)` `async def kiyora_studio_apply_recipe(api: AgentAPI, project_id: str, item_id: str, recipe_id: str) -> dict[str, Any]` returning `slim_project(...)` of the updated project.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_agent_tools.py`, using the file's existing fake-API pattern:
   - `test_list_recipes_tool_returns_slim_style_fields`: one recipe with a 900-char style gives `len(result["recipes"][0]["style"]) == 400` and `has_starter_prompt is False` when `prompt == ""`.
   - `test_save_recipe_tool_creates_with_style`: the posted body has `style`, `style_negative` and `profile`, and has no `prompt_suffix`.
-  - `test_save_recipe_tool_update_keeps_unpassed_fields`: an existing recipe with `loras`, `presets`, `prompt="a fox"`. Saving with a new `style` posts a body with the same `loras`, `presets` and `prompt`.
+  - `test_save_recipe_tool_update_keeps_unpassed_fields`: an existing recipe with `loras`, `presets`, `prompt="a fox"`, `description="d"`, `style_negative="photo"`. Saving with only a new `style` posts a body with the same `loras`, `presets`, `prompt`, `description` and `style_negative`.
+  - `test_save_recipe_tool_empty_string_clears`: `style_negative=""` on update posts `style_negative == ""`; `description` (omitted) is unchanged.
   - `test_save_recipe_tool_unknown_id_errors`: raises `AgentToolError` matching "Recipe not found".
   - `test_apply_recipe_tool_never_queues_a_job`: the only calls made are the recipe POST and no `/api/jobs` call.
-  - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_list_recipes` is in the read-only set; `kiyora_save_recipe` and `kiyora_studio_apply_recipe` are not.
+  - Extend `test_registry_leaves_out_destructive_actions_and_honours_read_only`: `kiyora_list_recipes` is in the read-only set; `kiyora_save_recipe` and `kiyora_studio_apply_recipe` are not. Kira and MCP both derive their tool lists from this registry (`app/mcp_server.py` ~108); add one assertion that the MCP list in read-only mode omits the two writes.
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_agent_tools.py -k recipe`. Expected: FAIL (unknown tools).
 - [ ] **Step 3:** Implement the three tools with one-line docstrings Kira reads as the tool description, e.g. "Save a recipe with a Style template; use {prompt} where the user's text goes." Add the three `- action:` permission entries to `kira-guide.md`, and add the names to its "Studio" tool line.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q tests/test_agent_tools.py tests/test_chat_actions.py tests/test_agent_policy.py`. Expected: PASS, including `test_guide_permissions_and_plugin_cover_every_studio_tool`.
@@ -299,7 +314,7 @@ follows that rule. Adjust the assertion only if the rule changes.
 
 > ⚠️ RECHECK: `tests/test_agent_policy.py` may assert a fixed tool list or per-tool limits (queue cap, waits). Confirm the new writes need no extra policy entry. Grep `AGENT_OPS` and `KIRA_TOOL_SETTINGS` usages.
 >
-> ⚠️ RECHECK: the MCP server registers tools from the same registry (`app/mcp_server.py` ~108). Confirm there is no separate allow-list to update, and that the SDK-gated MCP tests still pass (`.venv/bin/pytest -q tests -k mcp`).
+> Kira and MCP both derive tools from the `app/agent_tools.py` registry; run the SDK-gated MCP tests too (`.venv/bin/pytest -q tests -k mcp`).
 
 ---
 
@@ -309,6 +324,9 @@ follows that rule. Adjust the assertion only if the rule changes.
 - Modify: `static/app.js` `chatUiSnapshot()` ~11105: add `recipe_id: state.activeRecipeId || null`.
 - Modify: `app/main.py` `_assistant_browser_state` ~3784: resolve `recipe_id` against `_allowed_recipes()` into `state["recipe"] = {"id", "name", "style": style[:300]}`; drop it when unknown or not allowed. In `_studio_ui_snapshot` ~3770, add `"style": (params.get("style") or "")[:300]` to `selected_item` when the item has one.
 - Create: `.opencode/skills/style-and-palette/SKILL.md` (Style part; PR 2 adds the palette part).
+- Modify: `.opencode/agents/kira-guide.md`: add a `- action: skill` / `resource: "style-and-palette"` / `effect: allow` entry beside the other skills (~23–32), and the name to the project skills line (~192).
+- Modify: `app/sandbox.py`: Guide staging lists skills by name twice. Replace both lists with one module tuple `GUIDE_SKILLS` (including `"style-and-palette"`) used by `_guide_sources()` (~301, which also drives `_guide_stamp` cache invalidation) and the copy loop in `_copy_guide_runtime` (~335).
+- Modify: `tests/test_chat_phase1.py` (`test_project_skills_are_available` ~609: add the skill), `tests/test_sandbox.py`.
 - Modify: `docs/guides/kira.md` (tool list ~82 and snapshot paragraph ~138), `docs/guides/mcp.md` (tool list ~67).
 - Test: `tests/test_studio.py`, `tests/test_api.py` (or wherever `_assistant_browser_state` is already tested), `tests/test_chat_phase1.py` if it lists skills.
 
@@ -319,6 +337,7 @@ follows that rule. Adjust the assertion only if the rule changes.
 - [ ] **Step 1: Write the failing tests:**
   - `test_browser_state_resolves_active_recipe_style`: with a saved recipe `{id: "r1", name: "Anime-mize", style: "anime {prompt}"}`, `main._assistant_browser_state({"recipe_id": "r1"})["recipe"] == {"id": "r1", "name": "Anime-mize", "style": "anime {prompt}"}`.
   - `test_browser_state_drops_unknown_recipe`: `{"recipe_id": "nope"}` gives no `recipe` key.
+  - `test_guide_runtime_stages_style_and_palette_skill` (`tests/test_sandbox.py`, modelled on `test_guide_runtime_is_repository_free` ~180): a fresh `ensure_guide_root` copies `.opencode/skills/style-and-palette/SKILL.md`; touching that file and calling it again refreshes the staged copy.
   - `test_studio_ui_snapshot_includes_selected_item_style`, modelled on `test_studio_ui_snapshot_describes_the_open_project` (~1663): item params `{"style": "anime {prompt}"}` give `snapshot["selected_item"]["style"] == "anime {prompt}"`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3:** Implement the snapshot changes. Write the skill with this content (exact copy, keep it short):
@@ -346,8 +365,6 @@ description: Suggest a recipe Style (and later a colour palette) from an image o
 - [ ] **Step 4:** Run the Step 1 tests, `.venv/bin/pytest -q tests/test_chat_phase1.py tests/test_chat_actions.py`, ruff and the critical tier. Expected: PASS.
 - [ ] **Step 5:** Commit `feat(kira): show recipe style in the assistant snapshot`.
 
-> ⚠️ RECHECK: confirm skills under `.opencode/skills/` are picked up without registration (compare `prompt-craft`), and whether the Guide sandbox stages skills by name or by directory (`docs/guides/kira.md`, sandbox section).
->
 > ⚠️ RECHECK: Kira's vision depends on the selected chat model (`KIYORA_CHAT_VISION_MODEL` fallback). Check that a turn with an attached image and these tools works on the default model, or say in the skill that Kira asks for a description when no vision model is set.
 
 ---
