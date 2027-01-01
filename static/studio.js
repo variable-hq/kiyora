@@ -548,6 +548,10 @@ async function refreshStudioProject({ quiet = false } = {}) {
     const project = await api("/api/studio/projects/" + encodeURIComponent(projectId));
     if (STUDIO.project?.id !== projectId) return;
     STUDIO.project = project;
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
+    if (pendingPalette) {
+      reconcileStudioProjectSetting(projectId, "palette", pendingPalette.palette || null);
+    }
     if (!(project.items || []).some(
       (item) => item.id === STUDIO.selectedItemId,
     )) {
@@ -1102,6 +1106,16 @@ function renderStudioBriefPalette(project) {
   });
 }
 
+function reconcileStudioProjectSetting(projectId, key, value) {
+  if (STUDIO.project?.id !== projectId) return;
+  const settings = { ...(STUDIO.project.settings || {}) };
+  if (value === null || value === undefined) delete settings[key];
+  else settings[key] = value;
+  STUDIO.project.settings = settings;
+  const summary = $("#studio-brief-summary");
+  if (summary) summary.textContent = studioBriefSummaryText(STUDIO.project);
+}
+
 function saveStudioProjectPalette(palette) {
   const project = STUDIO.project;
   if (!project) return;
@@ -1132,11 +1146,12 @@ function saveStudioProjectPalette(palette) {
               entry.timer = null;
             }
             const revision = entry.revision;
+            const palette = entry.palette;
             const base = STUDIO.project?.id === entry.projectId
               ? (STUDIO.project.settings || {})
               : (entry.settings || {});
             const settings = { ...base };
-            if (entry.palette) settings.palette = entry.palette;
+            if (palette) settings.palette = palette;
             else delete settings.palette;
             entry.settings = settings;
             entry.dirty = false;
@@ -1151,7 +1166,11 @@ function saveStudioProjectPalette(palette) {
               entry.dirty = true;
               throw error;
             }
-            if (entry.revision !== revision) entry.dirty = true;
+            if (entry.revision === revision) {
+              reconcileStudioProjectSetting(entry.projectId, "palette", palette || null);
+            } else {
+              entry.dirty = true;
+            }
           }
           if (entry.timer) {
             clearTimeout(entry.timer);
@@ -1191,9 +1210,10 @@ function saveStudioProjectPalette(palette) {
 async function saveStudioDescription() {
   const project = STUDIO.project;
   if (!project) return;
+  const projectId = project.id;
   const value = $("#studio-project-description")?.value.trim() || "";
   const settings = { ...(project.settings || {}), description: value };
-  const pendingPalette = STUDIO.paletteProjectSaves?.get(project.id);
+  const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
   if (pendingPalette) {
     project.settings = settings;
     pendingPalette.settings = settings;
@@ -1202,19 +1222,20 @@ async function saveStudioDescription() {
     pendingPalette.error = null;
     try {
       await pendingPalette.flush();
+      reconcileStudioProjectSetting(projectId, "description", value);
     } catch (error) {
-      toast(error.message, "error");
+      if (STUDIO.project?.id === projectId) toast(error.message, "error");
     }
     return;
   }
   try {
-    await api("/api/studio/projects/" + encodeURIComponent(project.id), {
+    await api("/api/studio/projects/" + encodeURIComponent(projectId), {
       method: "PATCH",
       json: { settings },
     });
-    project.settings = settings;
+    reconcileStudioProjectSetting(projectId, "description", value);
   } catch (error) {
-    toast(error.message, "error");
+    if (STUDIO.project?.id === projectId) toast(error.message, "error");
   }
 }
 
