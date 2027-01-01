@@ -445,11 +445,211 @@ async function testRapidEditsAndInFlightFollowUpUseLatestSnapshot() {
   assert(harness.timers.size === 0, "follow-up PATCH left a timer pending");
 }
 
+async function testDescriptionSaveKeepsRefreshedPalette() {
+  for (const refreshedPalette of [palette("pastel"), null]) {
+    const harness = createHarness();
+    harness.STUDIO.project = {
+      id: "project-d",
+      settings: { description: "before", produce_profile: "sdxl_photo" },
+      pins: [],
+    };
+    harness.setApi(() => Promise.resolve({}));
+
+    harness.controls.saveStudioProjectPalette(palette("neon"));
+    harness.fireAllTimers();
+    await settle();
+    assert(
+      harness.calls.length === 1 && harness.calls[0].method === "PATCH",
+      "completed palette save did not send one PATCH",
+    );
+    assert(
+      harness.calls[0].body.settings.palette.preset === "neon",
+      "initial palette PATCH payload mismatch",
+    );
+    assert(
+      harness.STUDIO.paletteProjectSaves.size === 0,
+      "completed palette save entry was not retired",
+    );
+
+    const refreshedSettings = {
+      description: "before",
+      produce_profile: "sdxl_photo",
+    };
+    if (refreshedPalette) refreshedSettings.palette = refreshedPalette;
+    harness.STUDIO.project = {
+      id: "project-d",
+      settings: refreshedSettings,
+      pins: [],
+    };
+    harness.elements["#studio-project-description"].value = "after";
+    await harness.controls.saveStudioDescription();
+
+    assert(harness.calls.length === 2, "description save did not send one PATCH");
+    const latest = harness.calls[1].body.settings;
+    assert(latest.description === "after", "description PATCH lost the description");
+    if (refreshedPalette) {
+      assert(
+        latest.palette && latest.palette.preset === "pastel",
+        "description PATCH overwrote the refreshed Pastel palette",
+      );
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(latest, "palette"),
+        "description PATCH recreated a cleared palette",
+      );
+    }
+    assert(
+      harness.STUDIO.paletteProjectSaves.size === 0,
+      "description save left a completed palette entry",
+    );
+  }
+}
+
+async function testFailedPaletteSaveRetriesOnNextGenerate() {
+  const harness = createHarness();
+  const neon = palette("neon");
+  harness.STUDIO.project = {
+    id: "project-r",
+    settings: { description: "retry" },
+    pins: [],
+  };
+  harness.setApi((call) => {
+    if (call.method === "PATCH") {
+      return Promise.reject(new Error("Palette save failed"));
+    }
+    return Promise.resolve({});
+  });
+
+  harness.controls.saveStudioProjectPalette(neon);
+  const item = {
+    id: "item-r",
+    prompt: "a harbour",
+    label: "Harbour",
+    params: { palette: neon },
+  };
+  await harness.controls.generateStudioItem(item);
+  assert(
+    harness.calls.length === 1 && harness.calls[0].method === "PATCH",
+    "first failed save did not attempt one PATCH",
+  );
+  assert(
+    !harness.calls.some((call) => call.method === "POST"),
+    "failed palette save still queued the item",
+  );
+  assert(
+    harness.toasts.filter((entry) => entry.type === "error").length === 1,
+    "failed palette save did not surface one error",
+  );
+  assert(harness.timers.size === 0, "failed save scheduled an unbounded retry");
+  assert(
+    harness.STUDIO.paletteProjectSaves.size === 1,
+    "failed pending palette save was dropped",
+  );
+
+  harness.setApi(() => Promise.resolve({}));
+  await harness.controls.generateStudioItem(item);
+  await settle();
+
+  assert(
+    harness.calls.length === 4,
+    "explicit retry did not send one PATCH then item save and Generate",
+  );
+  assert(harness.calls[1].method === "PATCH", "retry: second call was not the palette PATCH");
+  assert(
+    harness.calls[1].body.settings.palette.preset === "neon",
+    "retry PATCH lost the pending palette",
+  );
+  assert(
+    harness.calls[2].method === "POST"
+      && harness.calls[2].url === "/api/studio/projects/project-r/items/item-r",
+    "retry: item save order or URL mismatch",
+  );
+  assert(
+    harness.calls[3].method === "POST"
+      && harness.calls[3].url === "/api/studio/projects/project-r/items/item-r/generate",
+    "retry: Generate was not sent after item save",
+  );
+  assert(
+    harness.toasts.filter((entry) => entry.type === "error").length === 1,
+    "successful retry surfaced another save error",
+  );
+  assert(
+    harness.toasts.some((entry) => entry.type === "ok" && entry.message === "Queued"),
+    "successful retry did not confirm queueing",
+  );
+  assert(
+    harness.STUDIO.paletteProjectSaves.size === 0,
+    "successful retry did not retire the palette entry",
+  );
+}
+
+async function testGenerateStaysBoundToInitiatingProject() {
+  const harness = createHarness();
+  const pendingPatch = deferred();
+  harness.STUDIO.project = {
+    id: "project-a",
+    settings: { description: "A starts" },
+    pins: [],
+  };
+  harness.setApi((call) => {
+    if (call.method === "PATCH" && call.url === "/api/studio/projects/project-a") {
+      return pendingPatch.promise;
+    }
+    return Promise.resolve({});
+  });
+
+  harness.controls.saveStudioProjectPalette(palette("nordic"));
+  const generating = harness.controls.generateStudioItem({
+    id: "item-a",
+    prompt: "A item",
+    label: "A",
+    params: {},
+  });
+  await settle();
+  assert(
+    harness.calls.length === 1
+      && harness.calls[0].method === "PATCH"
+      && harness.calls[0].url === "/api/studio/projects/project-a",
+    "project A palette save did not start before Generate",
+  );
+
+  const projectB = {
+    id: "project-b",
+    settings: { description: "B stays", palette: palette("pastel") },
+    pins: [],
+  };
+  harness.STUDIO.project = projectB;
+  const beforeB = JSON.stringify(projectB.settings);
+  pendingPatch.resolve({});
+  await settle();
+  await generating;
+
+  assert(harness.calls.length === 1, "switching projects still sent item requests");
+  assert(
+    harness.calls.every((call) => !call.url.includes("/project-b/")),
+    "item A request went to project B",
+  );
+  assert(harness.toasts.length === 0, "switching projects changed project B UI with a toast");
+  assert(harness.refreshes.length === 0, "switching projects refreshed project B");
+  assert(
+    JSON.stringify(harness.STUDIO.project.settings) === beforeB,
+    "project B settings were modified",
+  );
+  assert(harness.STUDIO.project.id === "project-b", "active project did not stay on B");
+  assert(
+    harness.STUDIO.paletteProjectSaves.size === 0,
+    "project A palette entry was not retired",
+  );
+}
+
 (async () => {
   await testGenerateWaitsForDelayedPaletteSave();
   await testBatchWaitsForDelayedSaveAndFailuresBlockSubmission();
   await testPerProjectPendingSavesPersistIndependently();
   await testRapidEditsAndInFlightFollowUpUseLatestSnapshot();
+  await testDescriptionSaveKeepsRefreshedPalette();
+  await testFailedPaletteSaveRetriesOnNextGenerate();
+  await testGenerateStaysBoundToInitiatingProject();
   console.log("Studio palette persistence fixture: PASS");
 })().catch((error) => {
   console.error(error);

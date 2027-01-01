@@ -1127,6 +1127,10 @@ function saveStudioProjectPalette(palette) {
       if (!entry.promise) {
         entry.promise = (async () => {
           while (entry.dirty) {
+            if (entry.timer) {
+              clearTimeout(entry.timer);
+              entry.timer = null;
+            }
             const revision = entry.revision;
             const base = STUDIO.project?.id === entry.projectId
               ? (STUDIO.project.settings || {})
@@ -1144,11 +1148,18 @@ function saveStudioProjectPalette(palette) {
               entry.error = null;
             } catch (error) {
               entry.error = error;
-              if (!entry.dirty) throw error;
+              entry.dirty = true;
+              throw error;
             }
             if (entry.revision !== revision) entry.dirty = true;
           }
-          if (entry.error) throw entry.error;
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = null;
+          }
+          if (STUDIO.paletteProjectSaves?.get(entry.projectId) === entry) {
+            STUDIO.paletteProjectSaves.delete(entry.projectId);
+          }
         })().finally(() => {
           entry.promise = null;
         });
@@ -3258,6 +3269,8 @@ function studioProfile(profileId) {
 }
 
 async function generateStudioItem(item) {
+  if (!STUDIO.project) return;
+  const projectId = STUDIO.project.id;
   const prompt = $("#studio-item-prompt")?.value ?? item.prompt;
   const label = $("#studio-item-label")?.value ?? item.label;
   const profile = $("#studio-item-profile")?.value || null;
@@ -3266,27 +3279,30 @@ async function generateStudioItem(item) {
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
-    const pendingPalette = STUDIO.paletteProjectSaves?.get(STUDIO.project.id);
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
     if (pendingPalette) await pendingPalette.flush();
+    if (STUDIO.project?.id !== projectId) return;
     const body = { prompt, label, params };
     if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
     if (assets) body.asset_ids = assets;
     await api(
-      "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
+      "/api/studio/projects/" + encodeURIComponent(projectId) +
       "/items/" + encodeURIComponent(item.id),
       { method: "POST", json: body },
     );
+    if (STUDIO.project?.id !== projectId) return;
     await api(
-      "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
+      "/api/studio/projects/" + encodeURIComponent(projectId) +
       "/items/" + encodeURIComponent(item.id) + "/generate",
       { method: "POST", json: chosenProfile ? { profile: chosenProfile } : {} },
     );
+    if (STUDIO.project?.id !== projectId) return;
     delete STUDIO.itemProfiles[item.id];
     toast("Queued", "ok");
     await refreshStudioProject();
   } catch (error) {
-    toast(error.message, "error");
+    if (STUDIO.project?.id === projectId) toast(error.message, "error");
   }
 }
 
