@@ -2008,19 +2008,10 @@ def test_comfy_client_posts_model_unload():
     assert result.freed_bytes == 200 * 1024 * 1024
 
 
-@pytest.mark.parametrize(
-    ("stats", "expected"),
-    [
-        ("unavailable", "unavailable"),
-        ("unchanged", "unchanged"),
-    ],
-)
-def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
+def test_comfy_client_reports_unavailable_vram_telemetry_truthfully():
     def handler(request):
         if request.url.path == "/system_stats":
-            if stats == "unavailable":
-                return httpx.Response(503, text="no telemetry")
-            return httpx.Response(200, json={"devices": [{"vram_free": 100}]})
+            return httpx.Response(503, text="no telemetry")
         return httpx.Response(200, json={"ok": True})
 
     async def run():
@@ -2032,8 +2023,8 @@ def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
         )
         try:
             return await client.free_models(
-                deadline_s=0.1,
-                request_timeout_s=0.05,
+                deadline_s=0.5,
+                request_timeout_s=0.5,
                 poll_interval_s=0.01,
             )
         finally:
@@ -2041,7 +2032,43 @@ def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
 
     result = asyncio.run(run())
     assert result.accepted is True
-    assert result.outcome == expected
+    assert result.outcome == "unavailable"
+    assert result.warning
+
+
+def test_comfy_client_reports_unchanged_vram_truthfully():
+    calls: list[str] = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    async def vram_free(*, timeout_s):
+        return 100
+
+    async def run():
+        client = ComfyClient(base_url="https://gpu.example")
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(
+            base_url="https://gpu.example",
+            transport=httpx.MockTransport(handler),
+        )
+        client._vram_free = vram_free
+        try:
+            return await client.free_models(
+                deadline_s=0.05,
+                request_timeout_s=0.05,
+                poll_interval_s=0.01,
+            )
+        finally:
+            await client.close()
+
+    result = asyncio.run(run())
+    assert calls == ["/free"]
+    assert result.accepted is True
+    assert result.outcome == "unchanged"
+    assert result.vram_free_before == 100
+    assert result.vram_free_after == 100
     assert result.warning
 
 
@@ -2056,8 +2083,26 @@ def test_comfy_client_reports_unverifiable_unload_truthfully(stats, expected):
         (1, 200 * 1024 * 1024, "released"),
     ],
 )
-def test_comfy_client_tolerates_a_failed_unload_poll(good_readings, later, expected):
+def test_comfy_client_tolerates_a_failed_unload_poll(
+    good_readings,
+    later,
+    expected,
+    monkeypatch,
+):
+    import app.comfy as comfy
+
     polls = {"count": 0}
+    clock = {"now": 100.0}
+
+    async def fake_sleep(delay):
+        clock["now"] += max(0.0, delay)
+
+    monkeypatch.setattr(comfy, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(
+        comfy,
+        "asyncio",
+        SimpleNamespace(sleep=fake_sleep, timeout=asyncio.timeout),
+    )
 
     async def run():
         client = ComfyClient(base_url="https://gpu.example")
@@ -2456,10 +2501,19 @@ async def test_stall_watchdog_ignores_slow_but_progressing_job(
     client = FakeComfyClient(calls)
     worker = _manager(monkeypatch, main, FakeBackend(client), provider)
     monkeypatch.setattr(worker, "_monitor", JobManager._monitor.__get__(worker, JobManager))
-    monkeypatch.setattr(jobs.config, "JOB_STALL_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(jobs.config, "JOB_QUEUE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(jobs.config, "JOB_STALL_TIMEOUT_S", 0.04)
+    monkeypatch.setattr(jobs.config, "JOB_QUEUE_TIMEOUT_S", 0.04)
     monkeypatch.setattr(jobs.config, "JOB_INTERRUPT_TIMEOUT_S", 0.05)
-    started = time.monotonic()
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        jobs,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
+    tick = asyncio.Event()
+    acked = asyncio.Event()
+    history_calls = 0
 
     async def submit(workflow, client_id):
         calls.append("comfy:submit")
@@ -2468,15 +2522,23 @@ async def test_stall_watchdog_ignores_slow_but_progressing_job(
         return "prompt-1"
 
     async def history(prompt_id):
-        if time.monotonic() - started >= 0.5:
+        nonlocal history_calls
+        history_calls += 1
+        if history_calls > 5:
             return {"prompt-1": {"outputs": {}}}
+        clock["now"] += 0.02
+        tick.set()
+        await acked.wait()
+        acked.clear()
         return {}
 
     async def progressing_ws(job_id, client_id, prompt_id, backend, timings, *, watch=None):
         assert watch is not None
-        for step in range(1, 26):
-            watch.mark_progress(time.monotonic(), 1 + (step % 4), 8)
-            await asyncio.sleep(0.02)
+        for step in range(5):
+            await tick.wait()
+            tick.clear()
+            watch.mark_progress(clock["now"], 1 + (step % 4), 8)
+            acked.set()
 
     monkeypatch.setattr(client, "submit", submit)
     monkeypatch.setattr(client, "history", history)
@@ -2487,6 +2549,8 @@ async def test_stall_watchdog_ignores_slow_but_progressing_job(
 
     saved = temp_db_for_api.get_job(job["id"])
     assert saved["status"] == "succeeded"
+    assert history_calls == 6
+    assert clock["now"] - 100.0 > jobs.config.JOB_STALL_TIMEOUT_S
     assert "stall" not in saved["metrics"]
     assert "comfy:interrupt-prompt:prompt-1" not in calls
     assert "comfy:interrupt" not in calls

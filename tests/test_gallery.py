@@ -9,6 +9,12 @@ from fastapi.testclient import TestClient
 FIXTURE = Path(__file__).parent / "fixtures" / "gallery_api_contract.json"
 
 
+def _registry_profile(main, profile_id: str):
+    if profile_id not in main.registry.profiles:
+        main.registry.reload()
+    return main.registry.profiles[profile_id]
+
+
 def _job(
     job_id: str,
     *,
@@ -395,7 +401,7 @@ def test_gallery_bulk_reports_partial_failures_without_crossing_scope(
     from app import db
 
     rated = replace(
-        main.registry.profiles["sdxl_fast"],
+        _registry_profile(main, "sdxl_fast"),
         id="rated-gallery",
         rating="nsfw",
         origin="overlay",
@@ -496,7 +502,7 @@ def test_gallery_favorites_toggle_filter_bulk_scope_and_trash(temp_db_for_api, m
     from app import db
 
     rated = replace(
-        main.registry.profiles["sdxl_fast"],
+        _registry_profile(main, "sdxl_fast"),
         id="rated-favorites",
         rating="nsfw",
         origin="overlay",
