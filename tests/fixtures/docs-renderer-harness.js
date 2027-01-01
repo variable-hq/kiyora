@@ -26,6 +26,22 @@ assert.equal((table.match(/<th>/g) || []).length, 2);
 assert.equal((table.match(/<td>/g) || []).length, 2);
 assert.ok(table.includes("[ui|comfy]"));
 
+// Recipe compatibility notes stay outside the API reference table rows.
+const apiDoc = fs.readFileSync(
+  path.resolve(path.dirname(path.resolve(process.argv[2])), "..", "docs", "reference", "api.md"),
+  "utf8",
+);
+const apiHtml = render(apiDoc, "docs/reference/api.md");
+for (const row of [
+  "<tr><td>GET</td><td><code>/api/sessions</code></td>",
+  "<tr><td>PATCH</td><td><code>/api/sessions/{name}</code></td>",
+  "<tr><td>DELETE</td><td><code>/api/sessions/{name}</code></td>",
+  "<tr><td>POST</td><td><code>/api/sessions/{name}/stitch</code></td>",
+  "<tr><td>POST</td><td><code>/api/stitch</code></td>",
+]) {
+  assert.ok(apiHtml.includes(row), `API reference row did not render as a table row: ${row}`);
+}
+
 // Relative guide links become in-panel links, resolved against the current page.
 const fromReadme = render("[ops](docs/guides/operations.md#host)", "README.md");
 assert.ok(fromReadme.includes('data-doc="docs/guides/operations.md" data-anchor="host"'));

@@ -114,6 +114,11 @@ set, send it as `X-API-Token`.
 | POST | `/api/recipes` | create/update (`profile` required; optional `prompt` starter, `style` ≤ 2000, `style_negative` ≤ 1000, `negative`, presets, params, LoRAs, references; legacy `prompt_suffix` accepted as a deprecated alias for `style`) |
 | DELETE | `/api/recipes/{id}` | delete |
 | POST | `/api/recipes/from-job/{id}` | save a job as a recipe (uses the job's `params.style` user part when present) |
+| GET | `/api/sessions` | grouped sessions |
+| PATCH | `/api/sessions/{name}` | rename/move the tag: `{"name":"new"}` |
+| DELETE | `/api/sessions/{name}` | remove the tag from its jobs (jobs are kept) |
+| POST | `/api/sessions/{name}/stitch` | stitch a session's clips |
+| POST | `/api/stitch` | stitch explicit `job_ids` |
 
 Recipes store and return canonical `style` and `style_negative` fields.
 `GET /api/recipes`, `POST /api/recipes` and `POST /api/recipes/from-job/{id}`
@@ -125,11 +130,6 @@ create and update recipes, and existing `prompt_suffix` recipe data loads as
 `style` without being rewritten. When both `style` and `prompt_suffix` are sent,
 `style` takes precedence, including an explicitly empty `style` clearing the
 Style. Stored recipe records never contain the duplicate `prompt_suffix` field.
-| GET | `/api/sessions` | grouped sessions |
-| PATCH | `/api/sessions/{name}` | rename/move the tag: `{"name":"new"}` |
-| DELETE | `/api/sessions/{name}` | remove the tag from its jobs (jobs are kept) |
-| POST | `/api/sessions/{name}/stitch` | stitch a session's clips |
-| POST | `/api/stitch` | stitch explicit `job_ids` |
 
 ### Settings and notifications
 

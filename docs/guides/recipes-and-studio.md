@@ -51,13 +51,21 @@ absent. Recipe responses from `GET /api/recipes`, `POST /api/recipes` and
 `style` and `style_negative`. When a request provides both fields, the explicit
 `style` wins; an explicitly empty `style` clears the Style even if
 `prompt_suffix` is present. `prompt_suffix`-only payloads still create and
-update recipes, and legacy recipes keep their original suffix value.
+update recipes, and legacy recipes keep their original suffix value, except for
+a legacy suffix containing the literal text `{prompt}` (see below).
 
 A Style containing `{prompt}` is a template, not an appended suffix, so legacy
 suffix-only consumers cannot reproduce its substitution semantics. Responses
 for such recipes omit `prompt_suffix` instead of returning the template text as
 an equivalent suffix; consumers should read `style` for those recipes. There is
 no automatic migration or rewrite of recipe data.
+
+A v1.1.0 recipe whose saved `prompt_suffix` contained the literal text
+`{prompt}` is now interpreted as a template after loading; for example,
+`literal {prompt}` with the prompt `cat` composes as `literal cat` and the
+recipe response omits `prompt_suffix`. Older clients appended that text
+literally. Check recipes whose saved `prompt_suffix` contains `{prompt}` before
+upgrading.
 
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon
