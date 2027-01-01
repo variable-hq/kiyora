@@ -59,6 +59,7 @@ def test_ensure_background_removal_reports_unavailable_weights(monkeypatch):
     import sys
     import types
 
+    monkeypatch.setitem(sys.modules, "onnxruntime", types.ModuleType("onnxruntime"))
     monkeypatch.setitem(sys.modules, "rembg", types.SimpleNamespace(remove=lambda *a, **k: None))
     monkeypatch.setattr(
         postprocess, "_session",
