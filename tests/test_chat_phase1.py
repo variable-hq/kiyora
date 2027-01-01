@@ -289,7 +289,13 @@ def test_external_chat_attachment_uses_agent_visible_path(tmp_path, monkeypatch,
     monkeypatch.setattr(sandbox, "resolve_policy", lambda **kwargs: policy)
     monkeypatch.setattr(sandbox, "wrap", lambda command, selected: command)
     monkeypatch.setattr(sandbox, "child_env", lambda: {"PATH": "/bin"})
-    monkeypatch.setattr(chat.actions, "issue", lambda **kwargs: "token")
+    issued = {}
+
+    def fake_issue(**kwargs):
+        issued.update(kwargs)
+        return "token"
+
+    monkeypatch.setattr(chat.actions, "issue", fake_issue)
     monkeypatch.setattr(chat.actions, "revoke", lambda token: None)
     written = {}
     monkeypatch.setattr(chat, "write_ui_state", lambda state: written.update(state))
@@ -352,6 +358,7 @@ def test_external_chat_attachment_uses_agent_visible_path(tmp_path, monkeypatch,
         str(visible_chat / "screens" / attachment.name)
     ]
     assert written["catalog"] == str(visible_chat / "catalog.json")
+    assert issued["attachments"] == (str(chat_dir / "screens" / attachment.name),)
 
 
 def test_unsandboxed_admin_prompt_uses_external_chat_path(tmp_path, monkeypatch):

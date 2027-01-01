@@ -3,7 +3,11 @@
   "scope": {
     "query": "mode",
     "default": "local",
-    "values": ["local", "paid", "all"],
+    "values": [
+      "local",
+      "paid",
+      "all"
+    ],
     "invalid_status": 400,
     "foreign_status": 404,
     "policy_hidden_status": 404
@@ -11,7 +15,9 @@
   "job": {
     "metadata": {
       "gallery_folder": "string|null",
-      "gallery_tags": ["string"],
+      "gallery_tags": [
+        "string"
+      ],
       "gallery_trashed_at": "ISO-8601 string|null",
       "favorite": "boolean"
     },
@@ -26,7 +32,15 @@
     {
       "method": "GET",
       "path": "/api/gallery",
-      "query": ["mode", "trashed", "favorites", "folder", "tag", "limit", "offset"],
+      "query": [
+        "mode",
+        "trashed",
+        "favorites",
+        "folder",
+        "tag",
+        "limit",
+        "offset"
+      ],
       "success": 200
     },
     {
@@ -34,7 +48,9 @@
       "path": "/api/gallery/{job_id}",
       "body": {
         "gallery_folder": "Folder name or null",
-        "gallery_tags": ["tag"]
+        "gallery_tags": [
+          "tag"
+        ]
       },
       "success": 200
     },
@@ -51,7 +67,9 @@
     {
       "method": "POST",
       "path": "/api/jobs/{job_id}/favorite",
-      "query": ["mode"],
+      "query": [
+        "mode"
+      ],
       "body": {
         "favorite": "boolean"
       },
@@ -62,9 +80,13 @@
       "path": "/api/gallery/bulk",
       "body": {
         "action": "organize|trash|restore|favorite|unfavorite",
-        "ids": ["job-id"],
+        "ids": [
+          "job-id"
+        ],
         "gallery_folder": "optional for organize",
-        "gallery_tags": ["optional for organize"]
+        "gallery_tags": [
+          "optional for organize"
+        ]
       },
       "success": 200,
       "partial_success": 207
@@ -72,7 +94,9 @@
     {
       "method": "POST",
       "path": "/api/jobs/{job_id}/use-as-input",
-      "query": ["mode"],
+      "query": [
+        "mode"
+      ],
       "success": 200,
       "returns": "normal upload reference"
     }
@@ -146,6 +170,8 @@
               "kind": "image"
             }
           ],
+          "original_outputs": [],
+          "palette_grade_error": null,
           "error": null,
           "error_type": null,
           "metrics": {},
@@ -214,7 +240,9 @@
       "item": {
         "id": "job-id",
         "gallery_folder": "Ideas",
-        "gallery_tags": ["portrait"],
+        "gallery_tags": [
+          "portrait"
+        ],
         "gallery_trashed_at": null,
         "favorite": false
       }
@@ -224,7 +252,9 @@
       "action": "trash",
       "mode": "local",
       "requested": 3,
-      "updated": ["local-job"],
+      "updated": [
+        "local-job"
+      ],
       "unchanged": [],
       "failed": [
         {

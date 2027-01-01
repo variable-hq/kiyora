@@ -972,6 +972,7 @@ class ChatManager:
                 workspace=bool(workspace and admin),
                 session_id=session_id,
                 request_id=handle,
+                attachments=tuple(str(path) for path in attachments),
             )
 
         command = [

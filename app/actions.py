@@ -45,6 +45,7 @@ class ActionContext:
     session_id: str | None
     request_id: str
     created_at: float
+    attachments: tuple[str, ...] = ()
 
 
 def issue(
@@ -54,6 +55,7 @@ def issue(
     workspace: bool,
     session_id: str | None,
     request_id: str,
+    attachments: tuple[str, ...] = (),
 ) -> str:
     token = secrets.token_urlsafe(24)
     context = ActionContext(
@@ -64,6 +66,7 @@ def issue(
         session_id=session_id,
         request_id=request_id,
         created_at=time.time(),
+        attachments=tuple(str(path) for path in attachments),
     )
     with _lock:
         _prune()

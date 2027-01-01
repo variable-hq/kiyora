@@ -48,6 +48,8 @@ async def test_tools_are_registered_with_schemas_and_read_only_hints(make_server
     assert tools["kiyora_get_job"].annotations.read_only_hint is True
     assert tools["kiyora_models_status"].annotations.read_only_hint is True
     assert tools["kiyora_reload_profiles"].annotations.read_only_hint is False
+    assert tools["kiyora_image_palette"].annotations.read_only_hint is True
+    assert tools["kiyora_studio_set_palette"].annotations.read_only_hint is False
     assert "kiyora_get_output" in tools
 
 
@@ -58,9 +60,11 @@ async def test_read_only_mode_hides_every_write_tool(make_server):
     assert "kiyora_models_status" in names
     assert "kiyora_reload_profiles" not in names
     assert "kiyora_list_recipes" in names
+    assert "kiyora_image_palette" in names
     assert not names & {
         "kiyora_generate", "kiyora_cancel_job", "kiyora_studio_draft",
         "kiyora_save_recipe", "kiyora_studio_apply_recipe",
+        "kiyora_studio_set_palette",
     }
 
 

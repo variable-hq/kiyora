@@ -3613,3 +3613,398 @@ async def test_runtime_recovery_events_are_throttled(temp_db_for_api, monkeypatc
     ]
     assert len(recovery_events) == 3
     assert [item["attempts"] for item in recovery_events] == [2, 10, 11]
+
+
+def _palette_plan(**overrides):
+    plan = {
+        "include": ["#F4F6F8", "#C9D1D9", "#A7C4D9", "#5B7083", "#2E3440"],
+        "avoid": ["#E8772E", "#D7263D"],
+        "strength": 35,
+    }
+    plan.update(overrides)
+    return plan
+
+
+def _job_with_palette_grade(
+    temp_db,
+    job_id,
+    *,
+    profile: str = "sdxl_fast",
+    plan=None,
+    extra_params=None,
+):
+    params = dict(extra_params or {})
+    params["palette_grade"] = plan or _palette_plan()
+    return temp_db.create_job({
+        "id": job_id,
+        "profile": profile,
+        "prompt": "test",
+        "backend": "local",
+        "mode": "local",
+        "status": "running",
+        "policy_rating": "public",
+        "policy_origin": "core",
+        "params": params,
+        "started_at": temp_db.now_iso(),
+    })
+
+
+@pytest.mark.asyncio
+async def test_graded_outputs_replace_originals_and_keep_them(
+    temp_db_for_api,
+    monkeypatch,
+):
+    from PIL import Image
+
+    import app.main as main
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    job = _job_with_palette_grade(temp_db_for_api, "graded-keep")
+    output_dir = temp_db_for_api.config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (4, 4), (200, 60, 20)).save(output_dir / "image.png")
+    relative = f"{job['id']}/image.png"
+
+    async def save_outputs(*args, **kwargs):
+        return [relative]
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"][0].endswith("_graded.png")
+    assert (output_dir / "image.png").is_file()
+    snap = __import__("app.jobs", fromlist=["snapshot"]).snapshot(saved)
+    assert snap["original_outputs"][0]["path"] == relative
+    assert saved["metrics"]["palette_grade"]["originals"] == [relative]
+    assert saved["metrics"]["palette_grade"]["strength"] == 35
+
+
+@pytest.mark.asyncio
+async def test_area_edit_jobs_are_not_graded(temp_db_for_api, monkeypatch):
+    import app.main as main
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    job = _job_with_palette_grade(
+        temp_db_for_api,
+        "area-no-grade",
+        extra_params={"region_edit": {"inner": [0, 0, 10, 10]}},
+    )
+    relative = f"{job['id']}/image.png"
+    output_dir = temp_db_for_api.config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "image.png").write_bytes(b"png")
+
+    async def save_outputs(*args, **kwargs):
+        return [relative]
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == [relative]
+    assert "palette_grade" not in saved["metrics"]
+
+
+@pytest.mark.asyncio
+async def test_video_grade_failure_keeps_job_succeeded(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import color_palette
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    job = _job_with_palette_grade(
+        temp_db_for_api,
+        "video-grade-fail",
+        profile="wan_t2v",
+    )
+    relative = f"{job['id']}/clip.mp4"
+    output_dir = temp_db_for_api.config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "clip.mp4").write_bytes(b"mp4")
+
+    async def save_outputs(*args, **kwargs):
+        return [relative]
+
+    async def fail_video(*args, **kwargs):
+        raise color_palette.PaletteError("ffmpeg failed")
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    monkeypatch.setattr(color_palette, "grade_video", fail_video)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == [relative]
+    snap = __import__("app.jobs", fromlist=["snapshot"]).snapshot(saved)
+    assert snap["palette_grade_error"].startswith("ffmpeg failed")
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_grade_removes_graded_files(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import color_palette
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    job = _job_with_palette_grade(temp_db_for_api, "cancel-grade")
+    output_dir = temp_db_for_api.config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("one.png", "two.png"):
+        (output_dir / name).write_bytes(b"png")
+    originals = [f"{job['id']}/one.png", f"{job['id']}/two.png"]
+
+    async def save_outputs(*args, **kwargs):
+        return originals
+
+    graded = {"count": 0}
+
+    def grade(src, dst, palette):
+        graded["count"] += 1
+        Path(dst).write_bytes(b"graded")
+        temp_db_for_api.update_job(job["id"], status="cancelled")
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    monkeypatch.setattr(color_palette, "grade_image", grade)
+    await worker._run(job)
+
+    assert graded["count"] == 1
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "cancelled"
+    assert list(output_dir.glob("*_graded.png")) == []
+
+
+@pytest.mark.asyncio
+async def test_second_output_grade_failure_keeps_all_originals(
+    temp_db_for_api,
+    monkeypatch,
+):
+    import app.main as main
+    from app import color_palette
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    worker = _manager(monkeypatch, main, FakeBackend(client), provider)
+    job = _job_with_palette_grade(temp_db_for_api, "second-grade-fail")
+    output_dir = temp_db_for_api.config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    originals = []
+    for name in ("first.png", "second.png"):
+        (output_dir / name).write_bytes(b"png")
+        originals.append(f"{job['id']}/{name}")
+
+    async def save_outputs(*args, **kwargs):
+        return originals
+
+    graded = {"count": 0}
+
+    def failing_grade(src, dst, palette):
+        graded["count"] += 1
+        if graded["count"] == 2:
+            Path(dst).write_bytes(b"partial")
+            raise color_palette.PaletteError("second output failed")
+        Path(dst).write_bytes(b"graded")
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    monkeypatch.setattr(color_palette, "grade_image", failing_grade)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == originals
+    assert list(output_dir.glob("*_graded.png")) == []
+    assert saved["metrics"]["palette_grade"]["error"].startswith("second output failed")
+    for name in ("first.png", "second.png"):
+        assert (output_dir / name).is_file()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["skipped", "success", "failure"])
+async def test_paid_settle_elapsed_with_and_without_grade(
+    temp_db_for_api,
+    monkeypatch,
+    case,
+):
+    import app.jobs as jobs
+    import app.main as main
+    from app import color_palette, paid
+
+    calls: list[str] = []
+    provider = FakeAssistantProvider(calls)
+    client = FakeComfyClient(calls)
+    backend = FakeBackend(client, local=False)
+    backend.tier = "paid"
+    backend.hourly_usd = 3.6
+    worker = _manager(monkeypatch, main, backend, provider)
+    job_id = f"paid-grade-{case}"
+    if case == "skipped":
+        job = _job(temp_db_for_api, job_id)
+    else:
+        job = _job_with_palette_grade(
+            temp_db_for_api,
+            job_id,
+            plan=None if case == "success" else _palette_plan(),
+        )
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        jobs,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
+
+    async def prepare(*args, **kwargs):
+        clock["now"] += 1.0
+
+    async def save_outputs(*args, **kwargs):
+        clock["now"] += 4.0
+        return [f"{job_id}/out.png"]
+
+    def grade_image(src, dst, palette):
+        clock["now"] += 2.0
+        if case == "failure":
+            raise color_palette.PaletteError("grade failed")
+        Path(dst).write_bytes(b"graded")
+
+    settled: list[dict] = []
+
+    def spy_settle(job_id_arg, **kwargs):
+        settled.append({"job_id": job_id_arg, **kwargs})
+
+    monkeypatch.setattr(worker, "_prepare_runtime", prepare)
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    monkeypatch.setattr(color_palette, "grade_image", grade_image)
+    monkeypatch.setattr(paid, "settle", spy_settle)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job_id)
+    assert saved["status"] == "succeeded"
+    assert len(settled) == 1
+    assert settled[0]["elapsed_ms"] == 5000
+    if case == "skipped":
+        assert "palette_grade" not in saved["metrics"]
+    else:
+        assert saved["metrics"]["palette_grade"]["ms"] == 2000
+
+
+def test_trash_restore_and_delete_cover_graded_and_original(temp_db_for_api):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app import config, db
+
+    job_id = "g" * 32
+    output_dir = config.OUTPUT_DIR / job_id
+    output_dir.mkdir(parents=True)
+    original = output_dir / "image.png"
+    graded = output_dir / "image_graded.png"
+    original.write_bytes(b"original")
+    graded.write_bytes(b"graded")
+    db.create_job({
+        "id": job_id,
+        "profile": "sdxl_fast",
+        "prompt": "x",
+        "status": "succeeded",
+        "mode": "local",
+        "created_at": db.now_iso(),
+    })
+    db.update_job(
+        job_id,
+        outputs=[f"{job_id}/image_graded.png"],
+        metrics={"palette_grade": {"originals": [f"{job_id}/image.png"]}},
+    )
+    with TestClient(main.app) as client:
+        trashed = client.post(f"/api/gallery/{job_id}/trash?mode=local")
+        assert trashed.status_code == 200
+        assert trashed.json()["item"]["original_outputs"][0]["path"] == f"{job_id}/image.png"
+        restored = client.post(f"/api/gallery/{job_id}/restore?mode=local")
+        assert restored.status_code == 200
+        assert original.is_file() and graded.is_file()
+
+        kept = client.delete(f"/api/jobs/{job_id}?keep_files=true")
+        assert kept.status_code == 200
+        assert original.is_file() and graded.is_file()
+        assert db.get_job(job_id) is None
+
+        # Re-create the job for the permanent delete branch.
+        db.create_job({
+            "id": job_id,
+            "profile": "sdxl_fast",
+            "prompt": "x",
+            "status": "succeeded",
+            "mode": "local",
+            "outputs": [f"{job_id}/image_graded.png"],
+            "metrics": {"palette_grade": {"originals": [f"{job_id}/image.png"]}},
+            "created_at": db.now_iso(),
+        })
+        deleted = client.delete(f"/api/jobs/{job_id}")
+        assert deleted.status_code == 200
+        assert not original.exists() and not graded.exists()
+
+
+def test_retry_keeps_palette_grade_params(temp_db_for_api, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app import db
+
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+    with TestClient(main.app) as client:
+        job_id = "r" * 32
+        plan = _palette_plan()
+        db.create_job({
+            "id": job_id,
+            "profile": "sdxl_fast",
+            "prompt": "a harbour",
+            "status": "succeeded",
+            "backend": "local",
+            "mode": "local",
+            "params": {"seed": 7, "palette_grade": plan},
+            "created_at": db.now_iso(),
+        })
+        retried = client.post(f"/api/jobs/{job_id}/retry")
+        assert retried.status_code == 200, retried.text
+        stored = db.get_job(retried.json()["id"])
+        assert stored["params"]["palette_grade"] == plan
+
+
+def test_create_job_drops_palette_grade_param(temp_db_for_api, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app import db
+
+    monkeypatch.setattr(main.manager, "wake", lambda: None)
+    original_get = main.registry.get
+    monkeypatch.setattr(
+        main.registry, "get",
+        lambda profile_id, check_models=True: original_get(profile_id, check_models=False),
+    )
+    with TestClient(main.app) as client:
+        response = client.post("/api/jobs", json={
+            "profile": "sdxl_fast",
+            "prompt": "a harbour",
+            "params": {"seed": 3, "palette_grade": _palette_plan()},
+        })
+        assert response.status_code == 200, response.text
+        stored = db.get_job(response.json()["id"])
+        assert "palette_grade" not in stored["params"]
+        assert stored["params"]["seed"] == 3

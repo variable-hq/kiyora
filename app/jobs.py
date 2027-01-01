@@ -17,6 +17,7 @@ import httpx
 import websockets
 
 from . import (
+    color_palette,
     config,
     db,
     editor_inpaint,
@@ -472,6 +473,7 @@ class JobManager:
         }
         runtime = JobRuntimeState()
         prepared_editor_dir: Path | None = None
+        grade_meta: dict[str, Any] | None = None
         self._owned_outputs[job_id] = set()
         try:
             provenance = rating_policy.job_execution_provenance(
@@ -766,6 +768,9 @@ class JobManager:
                     raise rating_policy.RatingPolicyError(
                         "Job became unavailable under the active content policy"
                     )
+                outputs, grade_meta = await self._grade_outputs(job_id, outputs)
+                if grade_meta is not None:
+                    metrics["palette_grade"] = grade_meta
             if self._job_cancelled(job_id):
                 return
             if not outputs:
@@ -783,9 +788,10 @@ class JobManager:
                 metrics=metrics, queue_position=0,
             )
             self._set_runtime(job_id, phase="complete", completed=True)
+            grade_ms = int((grade_meta or {}).get("ms", 0) or 0)
             paid.settle(
                 job_id,
-                elapsed_ms=metrics.get("total_ms"),
+                elapsed_ms=int(metrics.get("total_ms") or 0) - grade_ms,
                 hourly_usd=getattr(backend, "hourly_usd", 0.0),
             )
             event("job_succeeded", job_id=job_id, **metrics)
@@ -2660,6 +2666,9 @@ class JobManager:
                 media_meta = (db.get_job(job_id) or {}).get("metrics", {}).get("engine_media") or {}
                 if isinstance(media_meta.get("server_duration_ms"), int):
                     metrics["server_duration_ms"] = media_meta["server_duration_ms"]
+                outputs, grade_meta = await self._grade_outputs(job_id, outputs)
+                if grade_meta is not None:
+                    metrics["palette_grade"] = grade_meta
             if self._job_cancelled(job_id):
                 return
             if not outputs:
@@ -3282,6 +3291,88 @@ class JobManager:
             )
         return saved
 
+    async def _grade_outputs(
+        self,
+        job_id: str,
+        outputs: list[str],
+    ) -> tuple[list[str], dict[str, Any] | None]:
+        job = db.get_job(job_id) or {}
+        params = job.get("params") or {}
+        plan = params.get("palette_grade")
+        if not isinstance(plan, dict) or not plan or params.get("region_edit"):
+            return outputs, None
+        try:
+            palette = color_palette.normalize({
+                "preset": "custom",
+                "include": plan.get("include"),
+                "avoid": plan.get("avoid") or [],
+                "strength": plan.get("strength", color_palette.DEFAULT_STRENGTH),
+                "apply": "grade",
+            })
+        except color_palette.PaletteError as exc:
+            event(
+                "palette_grade_failed",
+                job_id=job_id,
+                error=str(exc)[:300],
+            )
+            return outputs, {"error": str(exc)[:300], "ms": 0}
+        if palette is None:
+            return outputs, None
+        started = time.monotonic()
+        created: list[Path] = []
+        graded_outputs: list[str] = []
+        try:
+            for relative in outputs:
+                if self._job_cancelled(job_id):
+                    self._cleanup_outputs(created)
+                    owned = self._owned_outputs.get(job_id)
+                    if owned:
+                        owned.difference_update(created)
+                    return [], None
+                kind = media.classify(None, relative)
+                if kind not in {"image", "video"}:
+                    graded_outputs.append(relative)
+                    continue
+                source = config.OUTPUT_DIR / relative
+                suffix = ".png" if kind == "image" else ".mp4"
+                destination = source.with_name(f"{source.stem}_graded{suffix}")
+                created.append(destination)
+                self._owned_outputs.setdefault(job_id, set()).add(destination)
+                if kind == "image":
+                    await asyncio.to_thread(
+                        color_palette.grade_image,
+                        source,
+                        destination,
+                        palette,
+                    )
+                else:
+                    await color_palette.grade_video(source, destination, palette)
+                graded_outputs.append(str(destination.relative_to(config.OUTPUT_DIR)))
+            elapsed = int((time.monotonic() - started) * 1000)
+            return graded_outputs, {
+                "originals": list(outputs),
+                "strength": int(palette["strength"]),
+                "ms": elapsed,
+            }
+        except Exception as exc:
+            elapsed = int((time.monotonic() - started) * 1000)
+            cleanup_error = self._cleanup_outputs(created)
+            owned = self._owned_outputs.get(job_id)
+            if owned:
+                owned.difference_update(created)
+            if cleanup_error:
+                log.warning(
+                    "palette_grade_cleanup_failed job=%s error=%s",
+                    job_id,
+                    cleanup_error,
+                )
+            event(
+                "palette_grade_failed",
+                job_id=job_id,
+                error=str(exc)[:300],
+            )
+            return list(outputs), {"error": str(exc)[:300], "ms": elapsed}
+
     def _write_owned_file(
         self,
         job_id: str,
@@ -3557,6 +3648,20 @@ def snapshot(
                 job, rel, index=index, total=len(raw_outputs)
             ),
         })
+    palette_meta = (job.get("metrics") or {}).get("palette_grade")
+    if not isinstance(palette_meta, dict):
+        palette_meta = {}
+    raw_originals = palette_meta.get("originals") or []
+    original_outputs = []
+    for index, rel in enumerate(raw_originals):
+        original_outputs.append({
+            "path": rel,
+            "url": f"/media/outputs/{rel}",
+            "kind": media.classify(None, rel),
+            "download_name": naming.download_name(
+                job, rel, index=index, total=len(raw_originals)
+            ),
+        })
     elapsed = None
     if job.get("started_at"):
         end = job.get("completed_at") or db.now_iso()
@@ -3654,6 +3759,8 @@ def snapshot(
         if job.get("progress_max") else None,
         "queue_position": db.queue_position(job),
         "outputs": outputs,
+        "original_outputs": original_outputs,
+        "palette_grade_error": palette_meta.get("error") or None,
         "error": job.get("error"),
         "error_type": job.get("error_type"),
         "metrics": metrics,

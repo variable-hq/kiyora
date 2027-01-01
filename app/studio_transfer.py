@@ -22,7 +22,7 @@ BUNDLE_VERSION = 1
 MANIFEST = "manifest.json"
 MAX_ENTRIES = 400
 MAX_MANIFEST_BYTES = 1024 * 1024
-LOOK_KEYS = ("negative", "prompt_suffix", "presets", "params", "loras", "lora_mode")
+LOOK_KEYS = ("negative", "prompt_suffix", "presets", "params", "loras", "lora_mode", "palette")
 # Failures that mean the zip's own data is bad (zlib.error covers corrupt deflate streams).
 ARCHIVE_DATA_ERRORS = (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError)
 

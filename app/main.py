@@ -52,6 +52,7 @@ from . import (
     agent_tools,
     archive,
     chat,
+    color_palette,
     config,
     db,
     editor_inpaint,
@@ -1581,7 +1582,7 @@ def _mask(value: str) -> str:
 def _asset_version() -> str:
     """A cache-busting stamp that changes when a static asset changes."""
     latest = 0
-    for name in ("app.js", "chat-scope.js", "app.css", "compare.js", "studio.js", "studio-region.js", "palette.js", "panes.js", "tab-icon.js", "outputs.js", "outputs.css", "metrics.css"):
+    for name in ("app.js", "chat-scope.js", "app.css", "compare.js", "studio.js", "studio-region.js", "studio-color-palette.js", "palette.js", "panes.js", "tab-icon.js", "outputs.js", "outputs.css", "metrics.css"):
         with suppress(OSError):
             latest = max(latest, (config.STATIC_DIR / name).stat().st_mtime_ns)
     digest = hashlib.sha256()
@@ -3065,7 +3066,22 @@ async def chat_action(
 
     op = data.op
     try:
-        if op in actions.AGENT_OPS:
+        if op == "kiyora_image_palette" and data.args.get("source") == "chat:latest":
+            if not context.attachments:
+                raise HTTPException(400, "No image in this message")
+            path = Path(context.attachments[-1])
+            if not path.is_file():
+                raise HTTPException(
+                    410, "That image is no longer available. Attach it again.",
+                )
+            raw_count = data.args.get("count", 5)
+            if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+                raise HTTPException(422, "count must be an integer")
+            try:
+                body = await asyncio.to_thread(color_palette.measure, path, raw_count)
+            except color_palette.PaletteError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        elif op in actions.AGENT_OPS:
             body = await _run_agent_tool(op, data.args)
         elif op == "status":
             body = await stack_manager.all_status()
@@ -3778,6 +3794,22 @@ def _studio_area_snapshot(project: dict, item: dict) -> dict[str, Any] | None:
     }
 
 
+def _palette_snapshot(raw: Any) -> dict[str, Any] | None:
+    """A palette's stored fields, bounded for the assistant snapshot."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        palette = color_palette.normalize(raw)
+    except color_palette.PaletteError:
+        return None
+    if palette is None:
+        return None
+    return {
+        key: palette[key]
+        for key in ("preset", "include", "avoid", "strength", "apply")
+    }
+
+
 def _studio_ui_snapshot(ui: dict | None) -> dict | None:
     """The open Studio project, so Kira can answer without reading the page."""
     browser = ui or {}
@@ -3817,6 +3849,7 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
         "kind": project.get("kind"),
         "template": project.get("template"),
         "output_media": studio.output_media(project),
+        "palette": _palette_snapshot((project.get("settings") or {}).get("palette")),
         "item_count": len(items),
         "accepted_count": len(accepted),
         "active_jobs": db.count_active_project_jobs(project["id"]),
@@ -3859,6 +3892,17 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
         }
     if selected:
         selected_view = _studio_item_view(selected)
+        selected_params = selected.get("params") or {}
+        if not isinstance(selected_params, dict):
+            selected_params = {}
+        if "palette" not in selected_params or selected_params.get("palette") is None:
+            selected_palette: Any = "project"
+        elif selected_params.get("palette") is False:
+            selected_palette = "none"
+        else:
+            selected_palette = (
+                _palette_snapshot(selected_params.get("palette")) or "project"
+            )
         snapshot["selected_item"] = {
             "id": selected["id"],
             "label": selected.get("label") or "",
@@ -3870,9 +3914,9 @@ def _studio_ui_snapshot(ui: dict | None) -> dict | None:
                 if asset["id"] in (selected.get("asset_ids") or [])
             ],
             "area": _studio_area_snapshot(project, selected_view),
+            "palette": selected_palette,
         }
-        selected_params = selected.get("params") or {}
-        style = selected_params.get("style") if isinstance(selected_params, dict) else ""
+        style = selected_params.get("style")
         if isinstance(style, str) and style.strip():
             snapshot["selected_item"]["style"] = style[:300]
     return snapshot
@@ -4606,6 +4650,8 @@ async def _preflight_editor_job(data: JobCreate) -> None:
 
 @app.post("/api/jobs")
 async def create_job(data: JobCreate):
+    if isinstance(data.params, dict):
+        data.params.pop("palette_grade", None)
     async with _agent_admission():
         await _preflight_editor_job(data)
         return await _make_runtime_job(data)
@@ -7287,8 +7333,20 @@ async def _studio_job(
         resolved = studio.resolve_generation(project, merged_item, profile, references)
     except studio.StudioError as exc:
         raise HTTPException(400, str(exc)) from exc
+    region = (merged_item.get("params") or {}).get("region")
+    params = resolved["params"]
+    params.pop("palette_grade", None)
+    prompt, negative, grade_plan = color_palette.apply_to_generation(
+        resolved.get("palette"),
+        prompt=resolved["prompt"],
+        negative=resolved["negative"],
+        profile=profile,
+        params=params,
+        area_edit=bool(region),
+    )
+    if grade_plan is not None:
+        params["palette_grade"] = grade_plan
     revision = str(payload.get("revision") or "").strip()
-    prompt = resolved["prompt"]
     if revision:
         if len(revision) > 2000:
             raise HTTPException(400, "Revision is too long (max 2000 characters).")
@@ -7298,7 +7356,6 @@ async def _studio_job(
         raise HTTPException(400, "Give this item a prompt or lock a direction first")
     if len(prompt) > 8000:
         raise HTTPException(400, "Prompt is too long (max 8000 characters).")
-    params = resolved["params"]
     if not produce and payload.get("seed") is None:
         # A draft take needs a real seed in its job params so locking it can
         # reproduce the look later; -1 is resolved inside build_workflow only.
@@ -7307,7 +7364,6 @@ async def _studio_job(
         # Pin produced takes too: every studio job carries the seed it used.
         params["seed"] = random.randint(0, 2**63 - 1)
     refs = resolved["reference_ids"]
-    region = (merged_item.get("params") or {}).get("region")
     if region:
         refs, prompt, plan = await _studio_region_inputs(profile, region, prompt, refs)
         params["region_edit"] = plan
@@ -7316,7 +7372,7 @@ async def _studio_job(
         prompt=prompt,
         style=resolved["style"],
         style_negative=resolved["style_negative"],
-        negative=resolved["negative"],
+        negative=negative,
         params=params,
         presets=resolved["presets"],
         loras=resolved["loras"],
@@ -7341,6 +7397,50 @@ async def _studio_job(
 @app.get("/api/studio/templates")
 async def studio_templates():
     return {"templates": studio.load_templates()}
+
+
+@app.get("/api/studio/palettes")
+async def studio_palettes():
+    return {
+        "presets": color_palette.presets_public(),
+        "limits": {
+            "include": color_palette.MAX_INCLUDE,
+            "avoid": color_palette.MAX_AVOID,
+        },
+        "default_strength": color_palette.DEFAULT_STRENGTH,
+    }
+
+
+@app.get("/api/studio/palettes/measure")
+async def studio_palette_measure(source: str = "", count: int = 5):
+    """Measure the main colors of a job output, an upload or a chat attachment."""
+    prefix, _, identifier = source.partition(":")
+    identifier = identifier.strip()
+    if prefix == "job" and identifier:
+        job = _require_job(identifier)
+        outputs = [str(item) for item in (job.get("outputs") or [])]
+        relative = next(
+            (item for item in outputs if media.classify(None, item) == "image"),
+            None,
+        )
+        if relative is None:
+            raise HTTPException(400, "Job has no image output")
+        path = config.OUTPUT_DIR / relative
+        if not path.is_file():
+            raise HTTPException(404, "Image not found")
+    elif prefix == "upload" and identifier:
+        upload = _require_upload(identifier)
+        if upload.get("kind") != "image":
+            raise HTTPException(400, "Upload is not an image")
+        path = Path(str(upload.get("path") or ""))
+        if not path.is_file():
+            raise HTTPException(404, "Image not found")
+    else:
+        raise HTTPException(400, "source must be job:<id> or upload:<id>")
+    try:
+        return await asyncio.to_thread(color_palette.measure, path, count)
+    except color_palette.PaletteError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/studio/projects")
@@ -7386,6 +7486,19 @@ async def studio_update_project(project_id: str, data: StudioProjectUpdate):
     if "stage" in fields and fields["stage"] not in {"draft", "locked", "producing", "done"}:
         raise HTTPException(400, "stage must be draft, locked, producing or done")
     if "settings" in fields:
+        if not isinstance(fields["settings"], dict):
+            raise HTTPException(400, "settings must be an object")
+        settings = dict(fields["settings"])
+        if "palette" in settings:
+            try:
+                palette = color_palette.normalize(settings["palette"])
+            except color_palette.PaletteError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            if palette is None:
+                settings.pop("palette", None)
+            else:
+                settings["palette"] = palette
+        fields["settings"] = settings
         candidate = {**project, "settings": fields["settings"]}
         if not _studio_project_allowed(candidate):
             raise HTTPException(403, "Project settings contain unavailable rated content")

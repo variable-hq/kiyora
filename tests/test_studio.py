@@ -1846,6 +1846,59 @@ def test_studio_ui_snapshot_includes_selected_item_style(temp_db):
     assert snapshot["selected_item"]["style"] == "anime {prompt}"
 
 
+def test_studio_snapshot_includes_palette(temp_db):
+    from app import main
+
+    project = studio.create_project(
+        "Palette snapshot", "single", {"palette": {"preset": "nordic"}},
+    )
+    item = studio.add_items(project["id"], [{"prompt": "a lantern"}])[0]
+    expected = {
+        "preset": "nordic",
+        "include": studio.color_palette.PRESETS["nordic"]["include"],
+        "avoid": studio.color_palette.PRESETS["nordic"]["avoid"],
+        "strength": 35,
+        "apply": "both",
+    }
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["palette"] == expected
+    assert snapshot["selected_item"]["palette"] == "project"
+
+    db.update_project_item(item["id"], params={"palette": False})
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["palette"] == "none"
+
+    db.update_project_item(
+        item["id"], params={"palette": {"preset": "neon", "strength": 60}},
+    )
+    snapshot = main._studio_ui_snapshot({
+        "project_id": project["id"],
+        "item_id": item["id"],
+    })
+    assert snapshot["selected_item"]["palette"] == {
+        "preset": "neon",
+        "include": studio.color_palette.PRESETS["neon"]["include"],
+        "avoid": studio.color_palette.PRESETS["neon"]["avoid"],
+        "strength": 60,
+        "apply": "both",
+    }
+
+    plain = studio.create_project("No palette", "single")
+    plain_item = studio.add_items(plain["id"], [{"prompt": "a lantern"}])[0]
+    snapshot = main._studio_ui_snapshot({
+        "project_id": plain["id"],
+        "item_id": plain_item["id"],
+    })
+    assert snapshot["palette"] is None
+    assert snapshot["selected_item"]["palette"] == "project"
+
+
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):
     from app import main
 
@@ -3721,3 +3774,236 @@ def test_resume_keeps_each_pending_items_own_profile(
     assert calls["profiles"] == [
         "sdxl_fast", "sdxl_photo", "sdxl_photo", "flux3_klein",
     ]
+
+
+def test_project_palette_is_validated_and_stored(temp_db_for_api):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project = client.post(
+            "/api/studio/projects", json={"name": "Palette", "template": "single"}
+        ).json()
+        url = f"/api/studio/projects/{project['id']}"
+        saved = client.patch(url, json={
+            "settings": {**project["settings"], "palette": {"preset": "rustic"}},
+        })
+        assert saved.status_code == 200, saved.text
+        expected = {
+            "preset": "rustic",
+            "include": [
+                "#F2E6D0", "#C66B3D", "#D98E32", "#6B4226", "#7A7A3A",
+            ],
+            "avoid": ["#00C2D1", "#39FF14"],
+            "strength": 35,
+            "apply": "both",
+        }
+        assert saved.json()["settings"]["palette"] == expected
+
+        bad = client.patch(url, json={
+            "settings": {
+                **saved.json()["settings"],
+                "palette": {"preset": "custom", "include": [f"#00000{i}" for i in range(6)]},
+            },
+        })
+        assert bad.status_code == 400
+
+        cleared = client.patch(url, json={
+            "settings": {**saved.json()["settings"], "palette": None},
+        })
+        assert cleared.status_code == 200
+        assert "palette" not in cleared.json()["settings"]
+
+
+def test_item_palette_override_inherit_off_custom(temp_db_for_api):
+    project = studio.create_project(
+        "Palette precedence", "free", {"palette": {"preset": "nordic"}},
+    )
+    expected_project = {
+        "preset": "nordic",
+        "include": studio.color_palette.PRESETS["nordic"]["include"],
+        "avoid": studio.color_palette.PRESETS["nordic"]["avoid"],
+        "strength": 35,
+        "apply": "both",
+    }
+    inherited = studio.add_items(project["id"], [{
+        "kind": "item", "prompt": "inherit",
+    }])[0]
+    disabled = studio.add_items(project["id"], [{
+        "kind": "item", "prompt": "off", "params": {"palette": False},
+    }])[0]
+    custom = studio.add_items(project["id"], [{
+        "kind": "item", "prompt": "custom",
+        "params": {"palette": {"preset": "neon", "strength": 60}},
+    }])[0]
+    current = db.get_project(project["id"])
+    profile = FakeProfile(max_inputs=0)
+
+    one = studio.resolve_generation(current, inherited, profile)
+    assert one["palette"] == expected_project
+    assert "palette" not in one["params"]
+
+    two = studio.resolve_generation(current, disabled, profile)
+    assert two["palette"] is None
+    assert "palette" not in two["params"]
+
+    three = studio.resolve_generation(current, custom, profile)
+    assert three["palette"]["preset"] == "neon"
+    assert three["palette"]["strength"] == 60
+    assert "palette" not in three["params"]
+
+
+def test_palette_travels_with_look(temp_db_for_api):
+    project = studio.create_project(
+        "Look source", "single", {"palette": {"preset": "pastel"}},
+    )
+    look = studio_transfer.look_of(db.get_project(project["id"]))
+    assert look["palette"]["preset"] == "pastel"
+    target = studio.create_project("Look target", "single")
+    counts = studio_transfer.copy_between(
+        project["id"], target["id"], look=True, allow=lambda upload: True,
+    )
+    assert counts["look"] == 1
+    assert db.get_project(target["id"])["settings"]["palette"]["preset"] == "pastel"
+
+
+def test_palette_presets_endpoint(temp_db_for_api):
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = client.get("/api/studio/palettes")
+    assert response.status_code == 200
+    body = response.json()
+    assert [preset["id"] for preset in body["presets"]] == [
+        "nordic", "rustic", "neon", "pastel",
+    ]
+    assert body["limits"] == {"include": 5, "avoid": 3}
+    assert body["default_strength"] == 35
+    assert body["presets"][0]["label"] == "Nordic"
+
+
+def _palette_studio_profile(monkeypatch):
+    from app import main
+
+    original_get = main.registry.get
+    monkeypatch.setattr(
+        main.registry, "get",
+        lambda profile_id, check_models=True: original_get(profile_id, check_models=False),
+    )
+
+
+def test_studio_take_carries_palette_prompt_negative_and_grade(
+    temp_db_for_api, monkeypatch,
+):
+    from app import main
+
+    _palette_studio_profile(monkeypatch)
+    project = studio.create_project(
+        "Palette take", "single",
+        {"draft_profile": "sdxl_photo", "palette": {"preset": "nordic"}},
+    )
+    item = studio.add_items(project["id"], [{"prompt": "a harbour"}])[0]
+    with TestClient(main.app) as client:
+        made = client.post(
+            f"/api/studio/projects/{project['id']}/items/{item['id']}/generate",
+            json={},
+        )
+    assert made.status_code == 200, made.text
+    job = db.get_job(made.json()["id"])
+    assert job["profile"] == "sdxl_photo"
+    assert "color palette: snow white" in job["prompt"]
+    assert "orange" in job["negative"]
+    assert job["params"]["palette_grade"]["strength"] == 35
+    assert job["params"]["palette_grade"]["include"] == studio.color_palette.PRESETS["nordic"]["include"]
+
+
+def test_palette_prompt_follows_hex_flag(temp_db_for_api, monkeypatch):
+    from dataclasses import replace
+
+    from app import main
+
+    _palette_studio_profile(monkeypatch)
+    projects = {}
+    for flag in (True, False):
+        project = studio.create_project(
+            "Hex flag", "single",
+            {"draft_profile": "flux3_klein", "palette": {"preset": "nordic"}},
+        )
+        item = studio.add_items(project["id"], [{"prompt": "a harbour"}])[0]
+        projects[flag] = (project, item)
+    with TestClient(main.app) as client:
+        base = main.registry.profiles["flux3_klein"]
+        jobs = {}
+        for flag, (project, item) in projects.items():
+            monkeypatch.setitem(
+                main.registry.profiles,
+                "flux3_klein",
+                replace(base, prompt_hex_colors=flag),
+            )
+            made = client.post(
+                f"/api/studio/projects/{project['id']}/items/{item['id']}/generate",
+                json={"profile": "flux3_klein"},
+            )
+            assert made.status_code == 200, made.text
+            jobs[flag] = db.get_job(made.json()["id"])
+
+    with_hex = jobs[True]
+    assert "(#F4F6F8)" in with_hex["prompt"]
+    assert "orange" not in with_hex["negative"]
+
+    without_hex = jobs[False]
+    assert "snow white" in without_hex["prompt"]
+    assert "#" not in without_hex["prompt"]
+    assert "orange" not in without_hex["negative"]
+
+
+def test_area_edit_take_gets_prompt_but_no_grade(temp_db_for_api, monkeypatch):
+    from app import main
+
+    _palette_studio_profile(monkeypatch)
+    _real_png_upload("area-palette-src")
+    project = studio.create_project(
+        "Area palette", "edit",
+        {"draft_profile": "flux3_edit", "palette": {"preset": "nordic"}},
+    )
+    item = studio.add_items(project["id"], [{
+        "kind": "edit",
+        "prompt": "make the sky violet",
+        "profile": "flux3_edit",
+        "reference_ids": ["area-palette-src"],
+        "params": {
+            "region": {
+                "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.3,
+                "source": "upload:area-palette-src",
+            },
+        },
+    }])[0]
+    with TestClient(main.app) as client:
+        made = client.post(
+            f"/api/studio/projects/{project['id']}/items/{item['id']}/generate",
+            json={},
+        )
+    assert made.status_code == 200, made.text
+    job = db.get_job(made.json()["id"])
+    assert "color palette: snow white" in job["prompt"]
+    assert "palette_grade" not in job["params"]
+
+
+def test_apply_prompt_only_has_no_grade_plan():
+    from app import color_palette
+    from app.workflows import ProfileRegistry
+
+    registry = ProfileRegistry()
+    registry.reload()
+    profile = registry.profiles["sdxl_photo"]
+    palette = color_palette.normalize({"preset": "nordic", "apply": "prompt"})
+    prompt, negative, grade = color_palette.apply_to_generation(
+        palette,
+        prompt="a harbour",
+        negative="",
+        profile=profile,
+        params={},
+        area_edit=False,
+    )
+    assert "color palette: snow white" in prompt
+    assert "orange" in negative
+    assert grade is None

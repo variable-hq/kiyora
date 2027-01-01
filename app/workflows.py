@@ -142,6 +142,7 @@ class Profile:
     path: Path | None = None
     utility: str | None = None
     prompt_optional: bool = False
+    prompt_hex_colors: bool = False
     tier: str = "standard"
     default_backend: str | None = None
     estimate_usd: float | None = None
@@ -484,6 +485,7 @@ class Profile:
             "notes": self.notes,
             "utility": self.utility,
             "prompt_optional": self.prompt_optional,
+            "prompt_hex_colors": self.prompt_hex_colors,
             "tier": self.tier,
             "default_backend": self.default_backend,
             "estimate_usd": self.estimate_usd,
@@ -581,6 +583,7 @@ class ProfileRegistry:
                     path=manifest_path.parent,
                     utility=utility,
                     prompt_optional=bool(manifest.get("prompt_optional", False)),
+                    prompt_hex_colors=bool(manifest.get("prompt_hex_colors", False)),
                     tier=tier,
                     modes=modes,
                     default_backend=(str(manifest.get("default_backend")).strip() or None)

@@ -147,6 +147,11 @@ class FakeKiyora:
             return httpx.Response(200, json={"profiles": PROFILES})
         if path == "/api/jobs" and request.method == "POST":
             return httpx.Response(200, json=job())
+        if path == "/api/studio/palettes/measure":
+            return httpx.Response(200, json={
+                "colors": [{"hex": "#2E3440", "share": 1.0, "name": "charcoal"}],
+                "suggested_preset": "nordic",
+            })
         if path == "/api/recipes" and request.method == "GET":
             return httpx.Response(200, json={"recipes": self.recipes})
         if path == "/api/recipes" and request.method == "POST":

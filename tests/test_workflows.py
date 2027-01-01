@@ -544,3 +544,30 @@ def test_paid_profiles_sort_cheapest_first(registry):
     assert [profile.order for profile in local] == sorted(
         profile.order for profile in local
     )
+
+
+HEX_PROFILES_WITH_EVIDENCE: tuple[str, ...] = ()
+
+
+def test_hex_palette_flag_defaults_off_and_loads(registry, tmp_path, monkeypatch):
+    workflows = tmp_path / "workflows"
+    for name, extra in {
+        "with_hex": {"prompt_hex_colors": True},
+        "without_hex": {},
+    }.items():
+        directory = workflows / name
+        directory.mkdir(parents=True)
+        manifest = {"id": name, "name": name, "utility": "remove_bg", **extra}
+        (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(config, "WORKFLOWS_DIR", workflows)
+    reg = ProfileRegistry()
+    reg.reload()
+    assert reg.profiles["with_hex"].prompt_hex_colors is True
+    assert reg.profiles["without_hex"].prompt_hex_colors is False
+
+    enabled = tuple(sorted(
+        profile_id
+        for profile_id, profile in registry.profiles.items()
+        if profile.prompt_hex_colors
+    ))
+    assert enabled == HEX_PROFILES_WITH_EVIDENCE

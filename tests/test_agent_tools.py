@@ -62,7 +62,13 @@ def test_registry_leaves_out_destructive_actions_and_honours_read_only():
     assert "kiyora_find_model_file" in read_only
     assert "kiyora_list_recipes" in read_only
     assert "kiyora_reload_profiles" not in read_only
-    assert not read_only & {"kiyora_save_recipe", "kiyora_studio_apply_recipe"}
+    assert not read_only & {
+        "kiyora_save_recipe", "kiyora_studio_apply_recipe",
+        "kiyora_studio_set_palette",
+    }
+    assert "kiyora_image_palette" in read_only
+    assert "kiyora_studio_set_palette" in everything
+    assert {"kiyora_image_palette", "kiyora_studio_set_palette"} <= kira
     assert "kiyora_reload_profiles" in everything and "kiyora_reload_profiles" in kira
     assert {"kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= everything
     assert {"kiyora_list_recipes", "kiyora_save_recipe", "kiyora_studio_apply_recipe"} <= kira
@@ -353,6 +359,83 @@ async def test_generate_can_wait_for_the_result(monkeypatch, make_api):
 async def test_api_errors_become_tool_errors(make_api):
     with pytest.raises(AgentToolError, match="Job not found"):
         await run(make_api(), "kiyora_get_job", job_id="missing")
+
+
+async def test_image_palette_tool_rejects_chat_latest_outside_chat(fake, make_api):
+    with pytest.raises(AgentToolError, match="only available in Kira chat"):
+        await run(make_api(), "kiyora_image_palette", source="chat:latest")
+    assert not fake.calls
+
+    result = await run(
+        make_api(), "kiyora_image_palette", source="job:j1", count=3,
+    )
+    assert result["colors"][0]["hex"] == "#2E3440"
+    assert fake.calls[-1][0:2] == ("GET", "/api/studio/palettes/measure")
+
+
+async def test_set_palette_tool_project_and_item(temp_db_for_api):
+    import httpx
+
+    import app.main as main
+    from app import db, studio
+
+    project = studio.create_project(
+        "Palette project", "single", {"description": "keep me"},
+    )
+    item = studio.add_items(project["id"], [{
+        "prompt": "scene",
+        "params": {"seed": 42, "negative": "soft light"},
+    }])[0]
+    async with main.app.router.lifespan_context(main.app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=main.app),
+        base_url="http://kiyora.test",
+    ) as http:
+        api = AgentAPI(Settings(url="http://kiyora.test"), http)
+        saved = await run(
+            api,
+            "kiyora_studio_set_palette",
+            project_id=project["id"],
+            palette={"preset": "rustic"},
+        )
+        assert saved["id"] == project["id"]
+        stored = db.get_project(project["id"])
+        assert stored["settings"]["palette"]["preset"] == "rustic"
+        assert stored["settings"]["description"] == "keep me"
+
+        off = await run(
+            api,
+            "kiyora_studio_set_palette",
+            project_id=project["id"],
+            palette=False,
+            item_id=item["id"],
+        )
+        assert off["id"] == project["id"]
+        params = db.get_project_item(item["id"])["params"]
+        assert params["palette"] is False
+        assert params["seed"] == 42
+        assert params["negative"] == "soft light"
+
+        inherited = await run(
+            api,
+            "kiyora_studio_set_palette",
+            project_id=project["id"],
+            palette=None,
+            item_id=item["id"],
+        )
+        assert inherited["id"] == project["id"]
+        params = db.get_project_item(item["id"])["params"]
+        assert "palette" not in params
+        assert params["seed"] == 42
+
+
+async def test_set_palette_tool_is_a_write():
+    read_only = {
+        tool.name for tool in agent_tools.tools(Settings(url="", read_only=True))
+    }
+    everything = {tool.name for tool in agent_tools.tools(Settings(url=""))}
+    assert "kiyora_studio_set_palette" in everything
+    assert "kiyora_studio_set_palette" not in read_only
+    assert "kiyora_image_palette" in read_only
 
 
 async def test_an_accepted_job_keeps_its_id_when_watching_it_fails(fake, make_api):

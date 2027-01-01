@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 from pydantic import TypeAdapter, validate_call
 
-from . import config
+from . import color_palette, config
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 MAX_WAIT_S = 600
@@ -1133,3 +1133,76 @@ async def kiyora_studio_apply_recipe(
         json={"recipe_id": recipe_id},
     )
     return slim_project(project, api.base)
+
+
+@_tool()
+async def kiyora_image_palette(api: AgentAPI, source: str, count: int = 5) -> dict[str, Any]:
+    """Measure an image's main colors. source: 'chat:latest' (image in this message), 'job:<id>' or 'upload:<id>'. Returns hex codes, how much of the image each covers, a color name and the closest preset."""
+    if source == "chat:latest":
+        raise AgentToolError("chat:latest is only available in Kira chat")
+    return await api.call(
+        "GET",
+        "/api/studio/palettes/measure",
+        params={"source": source, "count": count},
+    )
+
+
+@_tool(writes=True)
+async def kiyora_studio_set_palette(
+    api: AgentAPI,
+    project_id: str,
+    palette: dict[str, Any] | bool | None,
+    item_id: str | None = None,
+) -> dict[str, Any]:
+    """Set the color palette for a Studio project, or for one scene with item_id. palette: {preset, include, avoid, strength, apply}, or null to follow the project, or false for no palette. Colors accept #RRGGBB or rgb(r,g,b)."""
+    project = await api.call("GET", f"/api/studio/projects/{project_id}")
+    if item_id is None:
+        settings = dict(project.get("settings") or {})
+        if palette is None or palette is False:
+            settings.pop("palette", None)
+        else:
+            try:
+                normalized = color_palette.normalize(palette)
+            except color_palette.PaletteError as exc:
+                raise AgentToolError(str(exc)) from exc
+            if normalized is None:
+                settings.pop("palette", None)
+            else:
+                settings["palette"] = normalized
+        updated = await api.call(
+            "PATCH",
+            f"/api/studio/projects/{project_id}",
+            json={"settings": settings},
+        )
+        return slim_project(updated, api.base)
+    item = next(
+        (
+            entry
+            for entry in project.get("items") or []
+            if isinstance(entry, dict) and entry.get("id") == item_id
+        ),
+        None,
+    )
+    if item is None:
+        raise AgentToolError("Project item not found")
+    params = dict(item.get("params") or {})
+    if palette is None:
+        params.pop("palette", None)
+    elif palette is False:
+        params["palette"] = False
+    else:
+        try:
+            override = color_palette.normalize_override(palette)
+        except color_palette.PaletteError as exc:
+            raise AgentToolError(str(exc)) from exc
+        if override is None:
+            params.pop("palette", None)
+        else:
+            params["palette"] = override
+    await api.call(
+        "POST",
+        f"/api/studio/projects/{project_id}/items/{item_id}",
+        json={"params": params},
+    )
+    refreshed = await api.call("GET", f"/api/studio/projects/{project_id}")
+    return slim_project(refreshed, api.base)

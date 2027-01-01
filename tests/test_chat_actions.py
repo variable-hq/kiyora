@@ -329,6 +329,68 @@ def test_guide_permissions_and_plugin_cover_every_studio_tool():
     assert "/tools" in plugin and "spec.input_schema" in plugin
 
 
+def _palette_png(path, color):
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), color).save(path)
+    return path
+
+
+def test_chat_action_image_palette_reads_turn_attachment(temp_db_for_api, tmp_path):
+    import app.main as main
+
+    image = _palette_png(tmp_path / "red.png", (255, 0, 0))
+    with_token = _token(attachments=(str(image),))
+    without = _token()
+    with TestClient(main.app) as client:
+        ok = _act(client, with_token, "kiyora_image_palette", source="chat:latest")
+        missing = _act(client, without, "kiyora_image_palette", source="chat:latest")
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["colors"][0]["hex"] == "#FF0000"
+    assert missing.status_code == 400
+    assert missing.json()["detail"] == "No image in this message"
+    actions.revoke(with_token)
+    actions.revoke(without)
+
+
+def test_chat_latest_is_bound_to_its_own_turn(temp_db_for_api, tmp_path):
+    import app.main as main
+
+    red = _palette_png(tmp_path / "red.png", (255, 0, 0))
+    blue = _palette_png(tmp_path / "blue.png", (0, 0, 255))
+    token_a = _token(attachments=(str(red),))
+    token_b = _token(attachments=(str(blue),))
+    with TestClient(main.app) as client:
+        response_b = _act(client, token_b, "kiyora_image_palette", source="chat:latest")
+        response_a = _act(client, token_a, "kiyora_image_palette", source="chat:latest")
+    assert response_a.status_code == 200, response_a.text
+    assert response_b.status_code == 200, response_b.text
+    assert response_a.json()["colors"][0]["hex"] == "#FF0000"
+    assert response_b.json()["colors"][0]["hex"] == "#0000FF"
+    actions.revoke(token_a)
+    actions.revoke(token_b)
+
+
+def test_chat_latest_pruned_file_is_410(temp_db_for_api, tmp_path):
+    import app.main as main
+
+    red = _palette_png(tmp_path / "red.png", (255, 0, 0))
+    blue = _palette_png(tmp_path / "blue.png", (0, 0, 255))
+    token_a = _token(attachments=(str(red),))
+    token_b = _token(attachments=(str(blue),))
+    red.unlink()
+    with TestClient(main.app) as client:
+        pruned = _act(client, token_a, "kiyora_image_palette", source="chat:latest")
+        other = _act(client, token_b, "kiyora_image_palette", source="chat:latest")
+    assert pruned.status_code == 410
+    assert pruned.json()["detail"] == "That image is no longer available. Attach it again."
+    assert "#0000FF" not in pruned.text
+    assert other.status_code == 200, other.text
+    assert other.json()["colors"][0]["hex"] == "#0000FF"
+    actions.revoke(token_a)
+    actions.revoke(token_b)
+
+
 def _failed_job(job_id: str, profile: str, **extra):
     from app import db
 
