@@ -50,6 +50,7 @@ and [kira.md](guides/kira.md).
 | `app/mcp_server.py` | `kiyora mcp`: MCP server for external agents, see `docs/guides/mcp.md` |
 | `app/paid.py` | paid GPU budget ledger and NSFW gate |
 | `app/studio.py` | Studio projects, items, cast, templates, anchor resolution |
+| `app/studio_extract.py` | Extract-to-cast: target/name helpers, shape gate and rembg cut-out |
 | `app/studio_transfer.py` | Cross-project cast/pin/look import and zip bundles |
 | `app/exports.py` | Studio exports: contact sheet, zip, slideshow |
 | `app/config.py` | env-driven paths and settings (`KIYORA_*`) |
@@ -107,8 +108,9 @@ and [kira.md](guides/kira.md).
   `GET /api/studio/palettes/measure`, `GET|POST /api/studio/projects`,
   `GET|PATCH|DELETE /api/studio/projects/{id}`,
   `POST /api/studio/projects/{id}/{draft|lock|unlock|items|batch|batch-pause|stitch|export}`,
-  `POST /api/studio/projects/{id}/items/{item_id}/{generate|accept|retry|revise|recipe}`,
-  `POST /api/studio/projects/{id}/assets`,
+  `POST /api/studio/projects/{id}/items/{item_id}/{generate|accept|retry|revise|recipe|extract}`,
+  `POST /api/studio/projects/{id}/assets` (an extraction `job_id` files the cut-out
+  into Cast and is idempotent),
   `POST|DELETE /api/studio/projects/{id}/assets/{asset_id}`,
   `POST /api/studio/projects/{id}/pins` and
   `DELETE /api/studio/projects/{id}/pins/{upload_id}`,
@@ -272,7 +274,11 @@ and [kira.md](guides/kira.md).
   `#studio-draft` (`#studio-draft-prompt`, `#studio-draft-profile`,
   `#studio-draft-count`, `#studio-continue-mode`, `#btn-studio-draft`),
   `#studio-cast` / `#studio-cast-list` (project cast manager,
-  `#studio-cast-new`, plus the item's `#studio-item-cast-slot`), `#studio-batch`
+  `#studio-cast-new`, plus the item's `#studio-item-cast-slot`), `.studio-extract`
+  in the Area section (`input.studio-extract-target`, `[data-studio-extract]`,
+  `.studio-extract-status` with `[data-studio-extract-file]` for Retry; cast rows
+  show `.studio-cast-thumb` and `fileStudioExtractions()` files finished cuts on
+  open/refresh), `#studio-batch`
   (`#studio-batch-prompts`, `#btn-studio-batch-add`,
   `#btn-studio-batch-generate`), `#studio-item-params` (profile fields and preset
   axes), `#studio-item-recipe` (`#studio-item-recipe-select`,

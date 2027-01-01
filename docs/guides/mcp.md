@@ -53,8 +53,9 @@ Read: `kiyora_status`, `kiyora_list_profiles`, `kiyora_models_status`,
 `kiyora_model_requirements`, `kiyora_find_model_file`, `kiyora_list_jobs`,
 `kiyora_get_job`, `kiyora_wait_for_job`, `kiyora_get_output` (an image,
 downscaled), `kiyora_studio_templates`, `kiyora_studio_list_projects`,
-`kiyora_studio_get_project`, `kiyora_image_palette` (measures dominant colors
-and the closest preset from `job:<id>` or `upload:<id>`).
+`kiyora_studio_get_project` (includes recent `extractions`),
+`kiyora_image_palette` (measures dominant colors and the closest preset from
+`job:<id>` or `upload:<id>`).
 
 Reload profiles: `kiyora_reload_profiles` (marked as a write so read-only mode
 hides it; it only refreshes in-memory profile state and reports availability
@@ -65,7 +66,11 @@ Generate: `kiyora_generate`, `kiyora_revise_job`, `kiyora_use_output_as_input`,
 
 Studio (draft → lock → produce): `kiyora_studio_create_project`,
 `kiyora_studio_add_items`, `kiyora_studio_draft`, `kiyora_studio_lock`,
-`kiyora_studio_generate_item`, `kiyora_studio_accept`.
+`kiyora_studio_generate_item`, `kiyora_studio_accept`, `kiyora_studio_extract`.
+`kiyora_studio_extract` cuts an object from an item's marked area into Cast
+(Local only; wait capped at 120 s). When the wait ends first or filing fails it
+returns the job id with `filing: "pending"` or `"failed"`; a call with `job_id`
+finishes filing without generating again.
 
 Recipes: `kiyora_list_recipes`, `kiyora_save_recipe` (writes; an update keeps
 fields not passed) and `kiyora_studio_apply_recipe` (writes; sets an item's

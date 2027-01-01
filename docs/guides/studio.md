@@ -102,6 +102,31 @@ workflow projects that move through **draft → lock → produce**:
   needs an image-edit profile (a text-only or inpaint-candidate profile gets a
   400, never a silent drop), and `resolve_generation()` drops the raw `region`
   param.
+- **Extract to cast** (`app/studio_extract.py`): the inspector's **Area**
+  section gains an **Extract to cast** row on image items with a marked area.
+  Type what to lift ("the red chair") and
+  `POST /api/studio/projects/{id}/items/{item_id}/extract` queues an image-edit
+  job through `_studio_job()`. It needs an area, an image-edit profile and a
+  working `rembg` runtime from the optional `postprocess` extra
+  (`pip install 'kiyora[postprocess]'`); a missing runtime is reported before
+  anything queues. The prompt describes only the target; the item's prompt,
+  cast, style, palette, LoRAs and grade are ignored and the job uses a fresh
+  seed. Extractions are project jobs, not item takes: the source item keeps its
+  takes, status and area. Both output writers run `studio_extract.cut_out()` on
+  the generated crop (not a pasted-back image), gate the alpha to the marked
+  shape, trim with a small margin and save an RGBA PNG whose transparent pixels
+  carry neutral grey. On success the cut-out is filed into **Cast** as a `prop`
+  member named after the target (made unique) with the target as its prompt;
+  Studio files finished extractions on project open and refresh, and shows
+  **Retry** when filing fails. Filing is idempotent and recorded on the job, so
+  a removed member is never refiled and project detail lists the newest
+  `extractions` (last 20 plus older unfiled successes). Retrying or revising an
+  extraction keeps the marked plan and Local-only checks; the new job starts
+  without the old filing marker and is filed under its own id. Extract is Local
+  only: paid-tier profiles, paid backends and standard remote backends are
+  refused before queueing. Quality is weak on hair, glass, semi-transparent and
+  overlapping objects; `flux3_edit` takes at most two references, so combine
+  three or more pieces step by step.
 - **Exports** (`POST /api/studio/projects/{id}/export`) build a contact sheet,
   a zip of the accepted takes, or a slideshow mp4 from the accepted stills under
   `data/outputs/exports/`. They are artefacts, not jobs: no queue, no premium.
@@ -132,7 +157,9 @@ workflow projects that move through **draft → lock → produce**:
   prompt and fill free reference slots after the item's own continuity, filtered
   by the profile's input kind and capped by `max_inputs()`. Cast members can be
   saved from a finished take, the locked direction, an upload, or prompt-only;
-  one project cannot cast another project's member.
+  one project cannot cast another project's member. Extractions join as `prop`
+  members; the cast list shows a 32 px checkerboard thumbnail for members with
+  reference media.
 - **Compare** opens the shared A/B modal from two takes of the current studio
   item, and the modal gains **Accept A** / **Accept B** buttons for studio
   takes, so the winner can branch the item without leaving the comparison.

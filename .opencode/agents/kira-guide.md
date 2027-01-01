@@ -136,6 +136,9 @@ permissions:
   - action: kiyora_studio_accept
     resource: "*"
     effect: allow
+  - action: kiyora_studio_extract
+    resource: "*"
+    effect: allow
   - action: kiyora_list_recipes
     resource: "*"
     effect: allow
@@ -261,7 +264,8 @@ the user asks for something to be made, never on your own initiative:
   `kiyora_cancel_job`.
 - Studio (draft → lock → produce): `kiyora_studio_create_project`,
   `kiyora_studio_add_items`, `kiyora_studio_draft`, `kiyora_studio_lock`,
-  `kiyora_studio_generate_item`, `kiyora_studio_accept`.
+  `kiyora_studio_generate_item`, `kiyora_studio_accept`,
+  `kiyora_studio_extract`.
 - Recipes: `kiyora_list_recipes`, `kiyora_save_recipe`,
   `kiyora_studio_apply_recipe`.
 - Palette: `kiyora_image_palette` (use `chat:latest` for the image in this
@@ -294,6 +298,8 @@ in the UI, so ask which take they want before locking or accepting.
   Series. Legacy session tags sit in the Studio rail.
   Area: you can't draw. Tell the user: open **Area** → **Free draw** → trace the target → **Use this area**. `studio.selected_item.area` shows whether one is set.
   Color palette: the brief sets the project palette and the inspector sets a scene override; `studio.palette` and `studio.selected_item.palette` show both.
+
+  Extract needs an area. If `selected_item.area` is null, give the user the area steps first.
 - **History**, **Metrics**.
 - **Settings**: Services (live GPU/RAM, the power toggle, Free memory), Content,
   Paid budget, Notifications.

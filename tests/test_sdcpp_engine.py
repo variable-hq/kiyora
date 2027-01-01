@@ -3220,3 +3220,98 @@ def test_setup_rejects_a_model_for_another_engine(
         with pytest.raises(SetupModelError) as exc:
             asyncio.run(call(**kwargs))
         assert exc.value.code == "VARIANT_ENGINE_UNSUPPORTED"
+
+
+async def _sdcpp_write_extract(temp_db_for_api, monkeypatch, job_id, plan, payload):
+    from app.jobs import JobManager
+
+    temp_db_for_api.create_job({
+        "id": job_id,
+        "profile": "flux3_edit",
+        "prompt": "x",
+        "status": "running",
+        "policy_rating": "public",
+        "policy_origin": "core",
+        "backend": "local",
+        "mode": "local",
+        "params": {
+            "region_edit": plan,
+            "extract": {"target": "x", "name": "X", "item_id": "i"},
+        },
+    })
+
+    def fake_decode(completed_job, directory):
+        path = Path(directory) / "gen.png"
+        path.write_bytes(payload)
+        return [path], {}
+
+    monkeypatch.setattr("app.jobs.decode_media_result", fake_decode)
+    worker = JobManager(None, None, None)
+    return await worker._write_sdcpp_outputs(job_id, {"status": "completed"})
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_writer_applies_extraction_cut_out(temp_db_for_api, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from app import postprocess
+    from app import region_edit as edit_module
+
+    plan = {
+        "source_upload_id": "unused",
+        "box": [0, 0, 100, 80],
+        "inner": [10, 10, 90, 70],
+        "crop_size": [200, 160],
+        "source_size": [400, 300],
+    }
+    buffer = io.BytesIO()
+    Image.new("RGB", tuple(plan["crop_size"]), (200, 200, 200)).save(buffer, "PNG")
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (10, 20, 30, 255)),
+    )
+    monkeypatch.setattr(
+        edit_module, "composite",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("composite called")),
+    )
+    outputs = await _sdcpp_write_extract(
+        temp_db_for_api, monkeypatch, "sdcpp-extract", plan, buffer.getvalue()
+    )
+    assert outputs[0].endswith(".png")
+    with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+        assert out.mode == "RGBA"
+        assert out.size == (100, 80)
+        assert out.width * out.height < plan["source_size"][0] * plan["source_size"][1]
+
+
+@pytest.mark.asyncio
+async def test_sdcpp_writer_fails_extraction_when_nothing_isolated(
+    temp_db_for_api, monkeypatch,
+):
+    import io
+
+    from PIL import Image
+
+    from app import postprocess, studio_extract
+
+    plan = {
+        "source_upload_id": "unused",
+        "box": [0, 0, 100, 80],
+        "inner": [10, 10, 90, 70],
+        "crop_size": [200, 160],
+        "source_size": [400, 300],
+    }
+    buffer = io.BytesIO()
+    Image.new("RGB", tuple(plan["crop_size"]), (200, 200, 200)).save(buffer, "PNG")
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (0, 0, 0, 0)),
+    )
+    with pytest.raises(studio_extract.ExtractError, match="Nothing was isolated"):
+        await _sdcpp_write_extract(
+            temp_db_for_api, monkeypatch, "sdcpp-extract-empty", plan, buffer.getvalue()
+        )
+    output_dir = config.OUTPUT_DIR / "sdcpp-extract-empty"
+    assert not list(output_dir.rglob("*")) if output_dir.exists() else True

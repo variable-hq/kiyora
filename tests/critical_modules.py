@@ -16,6 +16,7 @@ CRITICAL_MODULES = frozenset({
     "test_mcp_server", "test_model_catalog", "test_model_downloads", "test_naming",
     "test_output_capabilities", "test_paid", "test_presets", "test_rating_policy",
     "test_prompt_style", "test_recipes", "test_sandbox", "test_scheduler", "test_studio",
+    "test_studio_extract",
     "test_t004_frontend", "test_t006_studio_frontend", "test_t018_frontend",
     "test_t018_runtime_import_api", "test_t021_theme_frontend",
     "test_t024_gallery_frontend", "test_t025_inpaint_frontend", "test_webhooks",

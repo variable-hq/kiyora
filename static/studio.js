@@ -25,6 +25,7 @@ const STUDIO = {
   batchJobs: new Map(),
   batchRequests: new Map(),
   draftRequests: new Set(),
+  extractFiling: new Set(),
   projectRequest: 0,
   resume: new Map(),
   editSources: new Map(),
@@ -525,6 +526,10 @@ async function openStudioProject(projectId) {
     });
     renderStudio();
     studioStartPolling();
+    const filed = await fileStudioExtractions(project);
+    if (filed && STUDIO.project?.id === projectId) {
+      await refreshStudioProject({ quiet: true });
+    }
   } catch (error) {
     if (request !== STUDIO.projectRequest) return;
     toast(error.message, "error");
@@ -537,6 +542,7 @@ async function openStudioProject(projectId) {
 async function refreshStudioProject({ quiet = false } = {}) {
   if (!STUDIO.project || STUDIO.loading) return;
   const projectId = STUDIO.project.id;
+  let filed = false;
   STUDIO.loading = true;
   try {
     const project = await api("/api/studio/projects/" + encodeURIComponent(projectId));
@@ -557,6 +563,7 @@ async function refreshStudioProject({ quiet = false } = {}) {
     renderStudio({ preserveEditor: editing });
     studioStartPolling();
     loadStudioProjects();
+    filed = await fileStudioExtractions(project);
   } catch (error) {
     if (STUDIO.project?.id !== projectId) return;
     if (!quiet) toast(error.message, "error");
@@ -566,6 +573,9 @@ async function refreshStudioProject({ quiet = false } = {}) {
     }
   } finally {
     STUDIO.loading = false;
+  }
+  if (filed && STUDIO.project?.id === projectId) {
+    await refreshStudioProject({ quiet: true });
   }
 }
 
@@ -1952,6 +1962,149 @@ async function saveStudioRegion(item, region) {
   }
 }
 
+function renderStudioExtract(item, profile = null) {
+  const project = STUDIO.project;
+  const wrap = document.createElement("div");
+  wrap.className = "studio-extract";
+  const label = document.createElement("label");
+  label.className = "lbl";
+  const inputId = "studio-extract-target-" + item.id;
+  label.htmlFor = inputId;
+  label.textContent = "Extract to cast";
+  const row = document.createElement("div");
+  row.className = "row wrap";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.id = inputId;
+  input.className = "studio-extract-target";
+  input.placeholder = "the red chair";
+  input.maxLength = 200;
+  input.autocomplete = "off";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary small";
+  button.setAttribute("data-studio-extract", "");
+  button.textContent = "Extract to cast";
+  const region = item.params?.region || null;
+  const canEdit = profile && profile.max_inputs > 0 && profile.requires_input === "image";
+  const syncButton = () => {
+    button.disabled = !input.value.trim() || !region || !canEdit;
+  };
+  syncButton();
+  input.addEventListener("input", syncButton);
+  button.addEventListener("click", () => runStudioExtract(item, input.value));
+  row.append(input, button);
+  const note = document.createElement("p");
+  note.className = "tiny muted";
+  note.textContent = "Saves a transparent cut-out to Cast. Best on solid objects.";
+  const status = document.createElement("ul");
+  status.className = "studio-extract-status";
+  const entries = (project?.extractions || []).filter(
+    (entry) => entry.item_id === item.id,
+  );
+  for (const entry of entries) {
+    const state = entry.status;
+    if (state === "queued" || state === "running") {
+      const line = document.createElement("li");
+      line.className = "run";
+      const spin = document.createElement("span");
+      spin.className = "spin";
+      spin.setAttribute("aria-hidden", "true");
+      line.append(spin, document.createTextNode(`Extracting ${entry.target}…`));
+      status.appendChild(line);
+    } else if (state === "succeeded" && entry.filed) {
+      if (entry.asset_id) {
+        const line = document.createElement("li");
+        line.className = "ok";
+        line.textContent = `In cast · ${entry.name}`;
+        status.appendChild(line);
+      } else {
+        const line = document.createElement("li");
+        line.className = "muted";
+        line.textContent = "Removed from cast";
+        status.appendChild(line);
+      }
+    } else if (state === "succeeded") {
+      const line = document.createElement("li");
+      line.className = "warn";
+      line.append(document.createTextNode("Not in cast yet"));
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "ghost small";
+      retry.setAttribute("data-studio-extract-file", entry.job_id);
+      retry.textContent = "Retry";
+      retry.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        retry.disabled = true;
+        try {
+          await api(
+            "/api/studio/projects/" + encodeURIComponent(project.id) + "/assets",
+            { method: "POST", json: { job_id: entry.job_id } },
+          );
+          await refreshStudioProject({ quiet: false });
+        } catch (error) {
+          toast(error.message, "error");
+          retry.disabled = false;
+        }
+      });
+      line.appendChild(retry);
+      status.appendChild(line);
+    } else if (state === "failed" || state === "cancelled" || state === "interrupted") {
+      const line = document.createElement("li");
+      line.className = "bad";
+      line.textContent = `Extract failed · ${entry.error || state}`;
+      status.appendChild(line);
+    }
+  }
+  wrap.append(label, row, note, status);
+  return wrap;
+}
+
+async function runStudioExtract(item, target) {
+  const value = String(target || "").trim();
+  if (!value || !STUDIO.project) return;
+  const body = { target: value };
+  const profile = $("#studio-item-profile")?.value || "";
+  if (profile) body.profile = profile;
+  try {
+    await api(
+      "/api/studio/projects/" + encodeURIComponent(STUDIO.project.id) +
+      "/items/" + encodeURIComponent(item.id) + "/extract",
+      { method: "POST", json: body },
+    );
+    toast("Extracting… it joins the cast when done.", "ok");
+    await refreshStudioProject({ quiet: false });
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+async function fileStudioExtractions(project = STUDIO.project) {
+  if (!project) return false;
+  const pending = (project.extractions || []).filter(
+    (entry) => entry.status === "succeeded" && !entry.filed && entry.job_id,
+  );
+  if (!pending.length) return false;
+  const results = await Promise.all(pending.map(async (entry) => {
+    if (STUDIO.extractFiling.has(entry.job_id)) return false;
+    STUDIO.extractFiling.add(entry.job_id);
+    try {
+      await api(
+        "/api/studio/projects/" + encodeURIComponent(project.id) + "/assets",
+        { method: "POST", json: { job_id: entry.job_id } },
+      );
+      return true;
+    } catch (error) {
+      console.warn("studio extraction filing failed", error);
+      return false;
+    } finally {
+      STUDIO.extractFiling.delete(entry.job_id);
+    }
+  }));
+  return results.some(Boolean);
+}
+
 function renderStudioRegion(item, profile = null) {
   const box = document.createElement("details");
   box.className = "studio-params studio-region";
@@ -2019,6 +2172,7 @@ function renderStudioRegion(item, profile = null) {
     row.appendChild(clear);
   }
   box.appendChild(row);
+  if (region) box.appendChild(renderStudioExtract(item, profile));
   return box;
 }
 
@@ -2288,7 +2442,19 @@ function renderStudioCast() {
       asset.prompt,
       asset.upload_id ? "reference" : null,
     ].filter(Boolean).join(" · ") || "No prompt yet";
-    open.append(name, detail);
+    const text = document.createElement("span");
+    text.className = "studio-cast-text";
+    text.append(name, detail);
+    if (asset.upload_id) {
+      const thumb = document.createElement("img");
+      thumb.className = "studio-cast-thumb";
+      thumb.src = withToken(`/media/inputs/${asset.upload_id}`);
+      thumb.alt = "";
+      thumb.loading = "lazy";
+      open.append(thumb, text);
+    } else {
+      open.append(text);
+    }
     open.addEventListener("click", () => openStudioCastModal({ asset }));
     row.appendChild(open);
     const remove = document.createElement("button");

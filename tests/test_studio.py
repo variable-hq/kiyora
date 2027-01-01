@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import io
 import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1897,6 +1900,18 @@ def test_studio_snapshot_includes_palette(temp_db):
     })
     assert snapshot["palette"] is None
     assert snapshot["selected_item"]["palette"] == "project"
+
+def test_studio_ui_snapshot_lists_recent_extractions(temp_db):
+    from app import main
+
+    project = studio.create_project("Extraction snapshot", "edit")
+    _extraction_job(project["id"], "recent-extract", status="queued")
+    snapshot = main._studio_ui_snapshot({"project_id": project["id"]})
+    assert snapshot["extractions"][0] == {
+        "target": "the red chair",
+        "name": "Red chair",
+        "status": "queued",
+    }
 
 
 def test_studio_ui_snapshot_falls_back_to_the_latest_project(temp_db):
@@ -4007,3 +4022,947 @@ def test_apply_prompt_only_has_no_grade_plan():
     assert "color palette: snow white" in prompt
     assert "orange" in negative
     assert grade is None
+
+def _extract_plan(size=(400, 300)):
+    from app import region_edit
+
+    path = config.INPUT_DIR / "extract-source.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    from PIL import Image
+
+    Image.new("RGB", size, (20, 90, 160)).save(path)
+    prepared = region_edit.prepare(path, {"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5})
+    return {**prepared.plan, "source_upload_id": "extract-source"}
+
+
+def _extract_png(plan):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", tuple(plan["crop_size"]), (200, 200, 200)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+class _ExtractClient:
+    def __init__(self, payload):
+        self.payload = payload
+
+    async def view(self, filename, subfolder="", type_="output"):
+        return self.payload
+
+
+class _ExtractBackend:
+    id = "local"
+    is_local = True
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def client(self):
+        return _ExtractClient(self.payload)
+
+
+@pytest.mark.asyncio
+async def test_save_outputs_writes_extraction_cut_out(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    import app.main as main
+    from app import postprocess
+    from app.jobs import JobManager
+
+    plan = _extract_plan()
+    job = db.create_job({
+        "id": "extract-save", "profile": "flux3_edit", "prompt": "x", "status": "running",
+        "policy_rating": "public", "policy_origin": "core", "backend": "local",
+        "mode": "local",
+        "params": {
+            "region_edit": plan,
+            "extract": {"target": "x", "name": "X", "item_id": "i"},
+        },
+    })
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (10, 20, 30, 255)),
+    )
+    monkeypatch.setattr(
+        main.region_edit, "composite",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("composite called")),
+    )
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker._owned_outputs[job["id"]] = set()
+    entry = {"outputs": {"9": {"images": [
+        {"filename": "gen.jpg", "subfolder": "", "type": "output"}
+    ]}}}
+    outputs = await worker._save_outputs(job["id"], entry, _ExtractBackend(_extract_png(plan)))
+    assert outputs[0].endswith(".png")
+    with Image.open(config.OUTPUT_DIR / outputs[0]) as out:
+        assert out.mode == "RGBA"
+        expected = (plan["box"][2] - plan["box"][0], plan["box"][3] - plan["box"][1])
+        assert out.size == expected
+        assert out.width * out.height < plan["source_size"][0] * plan["source_size"][1]
+
+
+@pytest.mark.asyncio
+async def test_save_outputs_fails_extraction_when_nothing_isolated(temp_db_for_api, monkeypatch):
+    from PIL import Image
+
+    import app.main as main
+    from app import postprocess, studio_extract
+    from app.jobs import JobManager
+
+    plan = _extract_plan()
+    job = db.create_job({
+        "id": "extract-empty", "profile": "flux3_edit", "prompt": "x", "status": "running",
+        "policy_rating": "public", "policy_origin": "core", "backend": "local",
+        "mode": "local",
+        "params": {
+            "region_edit": plan,
+            "extract": {"target": "x", "name": "X", "item_id": "i"},
+        },
+    })
+    monkeypatch.setattr(
+        postprocess, "cut_out_image",
+        lambda image: Image.new("RGBA", image.size, (0, 0, 0, 0)),
+    )
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    worker._owned_outputs[job["id"]] = set()
+    entry = {"outputs": {"9": {"images": [
+        {"filename": "gen.jpg", "subfolder": "", "type": "output"}
+    ]}}}
+    with pytest.raises(studio_extract.ExtractError, match="Nothing was isolated"):
+        await worker._save_outputs(job["id"], entry, _ExtractBackend(_extract_png(plan)))
+    output_dir = config.OUTPUT_DIR / job["id"]
+    assert not list(output_dir.rglob("*")) if output_dir.exists() else True
+
+
+@pytest.mark.asyncio
+async def test_extract_output_requires_area_plan(temp_db_for_api):
+    import app.main as main
+    from app import studio_extract
+    from app.jobs import JobManager
+
+    worker = JobManager(main.registry, main.backends, main.lora_registry)
+    with pytest.raises(studio_extract.ExtractError, match="lost its area plan"):
+        await worker._extract_output({"params": {"extract": {"target": "x"}}}, b"")
+
+
+def _extract_case(client, monkeypatch, *, profile="flux3_edit", region=True,
+                  name="area-src", params=None):
+    from app import main
+
+    _unlocked_profiles(monkeypatch)
+    monkeypatch.setattr(main.postprocess, "ensure_background_removal", lambda: None)
+    _real_png_upload(name)
+    project = client.post("/api/studio/projects", json={
+        "name": "Extract", "template": "edit",
+    }).json()
+    base = f"/api/studio/projects/{project['id']}"
+    item_payload = {
+        "upload_ids": [name],
+        "prompt": "a red chair on a rug",
+        "profile": profile,
+        "params": params or {},
+    }
+    item = client.post(f"{base}/batch-edit", json=item_payload).json()["items"][0]
+    if region:
+        current = db.get_project_item(item["id"])["params"]
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {
+            **current,
+            "region": {
+                "shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4,
+                "source": f"upload:{name}",
+            },
+        }})
+        assert saved.status_code == 200, saved.text
+    return project, item, base
+
+
+def test_extract_queues_project_job_with_extract_params(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["source"] == "studio-extract"
+        assert job["item_id"] is None
+        assert job["project_id"] == project["id"]
+        assert job["params"]["extract"]["name"] == "Red chair"
+        assert job["params"]["extract"]["target"] == "the red chair"
+        assert job["params"]["extract"]["item_id"] == item["id"]
+        assert job["params"]["region_edit"]
+        assert job["params"]["loras"] == []
+        assert job["params"]["lora_mode"] == "off"
+        assert "Isolate the red chair" in job["prompt"]
+        assert "a red chair on a rug" not in job["prompt"]
+        assert "Work only from the first image" in job["prompt"]
+
+        detail = client.get(base).json()
+        assert detail["extractions"][0]["job_id"] == job["id"]
+        assert detail["extractions"][0]["status"] == "queued"
+        assert detail["extractions"][0]["target"] == "the red chair"
+        assert detail["extractions"][0]["name"] == "Red chair"
+        assert detail["extractions"][0]["item_id"] == item["id"]
+        assert detail["extractions"][0]["asset_id"] is None
+        assert detail["extractions"][0]["filed"] is False
+
+
+def test_extract_job_leaves_the_item_untouched(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.get_project_item(item["id"])
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        after = db.get_project_item(item["id"])
+        for key in ("status", "chosen_job_id", "chosen_upload_id"):
+            assert after[key] == before[key]
+        assert after["params"] == before["params"]
+        assert db.jobs_for_item(item["id"]) == []
+
+
+def test_extract_refuses_without_background_removal(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.count_jobs()
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal",
+            lambda: (_ for _ in ()).throw(main.postprocess.BackgroundRemovalMissing("missing")),
+        )
+        missing = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert missing.status_code == 400
+        assert "Install the optional postprocess extra" in missing.text
+        assert db.count_jobs() == before
+
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal",
+            lambda: (_ for _ in ()).throw(
+                main.postprocess.PostprocessError("download failed")
+            ),
+        )
+        unready = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert unready.status_code == 400
+        assert "Background removal could not start: download failed" in unready.text
+        assert db.count_jobs() == before
+
+
+def test_extract_job_ignores_item_style_seed_and_palette(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    params = {
+        "seed": 7,
+        "negative": "blurry",
+        "style": "noir",
+        "style_negative": "soft focus",
+        "palette": {"preset": "nordic"},
+        "palette_grade": {"lut": "warm"},
+        "loras": [{"id": "style-a", "weight": 0.7}],
+        "lora_mode": "manual",
+    }
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch, params=params)
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["prompt"].startswith("Isolate the red chair")
+        assert "a red chair on a rug" not in job["prompt"]
+        assert job["negative"] == "blurry"
+        assert job["params"]["seed"] != 7
+        assert "style" not in job["params"]
+        assert "style_negative" not in job["params"]
+        assert "palette" not in job["params"]
+        assert "palette_grade" not in job["params"]
+        assert job["params"]["loras"] == []
+        assert job["params"]["lora_mode"] == "off"
+        assert db.get_project_item(item["id"])["params"]["seed"] == 7
+
+
+def test_styled_area_item_keeps_style_on_edit_and_omits_it_on_extract(
+    temp_db_for_api, monkeypatch,
+):
+    from app.main import app
+
+    params = {
+        "style": "moody noir {prompt}",
+        "style_negative": "soft focus, plastic",
+    }
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch, params=params)
+        studio.set_batch_paused(project["id"], True)
+        area_edit = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert area_edit.status_code == 200, area_edit.text
+        edit_job = db.get_job(area_edit.json()["id"])
+        assert "moody noir" in edit_job["prompt"]
+        assert "a red chair on a rug" in edit_job["prompt"]
+        assert edit_job["params"]["style"]["text"] == "moody noir {prompt}"
+        assert "soft focus" in edit_job["negative"]
+
+        extracted = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert extracted.status_code == 200, extracted.text
+        extract_job = db.get_job(extracted.json()["id"])
+        assert extract_job["prompt"].startswith("Isolate the red chair")
+        assert "moody noir" not in extract_job["prompt"]
+        assert "style" not in extract_job["params"]
+        assert "style_negative" not in extract_job["params"]
+        assert "soft focus" not in extract_job["negative"]
+
+
+@pytest.mark.parametrize("revision", ["", "warmer light"], ids=["retry", "revise"])
+def test_retry_extraction_keeps_plan_and_files_once_under_new_job(
+    temp_db_for_api, monkeypatch, revision,
+):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        queued = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert queued.status_code == 200, queued.text
+        original_id = queued.json()["id"]
+        _complete_extraction_job(original_id)
+        filed = client.post(f"{base}/assets", json={"job_id": original_id})
+        assert filed.status_code == 200, filed.text
+        original_asset = next(
+            asset for asset in filed.json()["assets"]
+            if asset["source_job_id"] == original_id
+        )
+        original_before = db.get_job(original_id)
+
+        retried = client.post(
+            f"/api/jobs/{original_id}/retry",
+            json={"revision": revision} if revision else {},
+        )
+        assert retried.status_code == 200, retried.text
+        new_id = retried.json()["id"]
+        new_job = db.get_job(new_id)
+        assert new_job["source"] == "studio-extract"
+        assert new_job["project_id"] == project["id"] and new_job["item_id"] is None
+        assert new_job["profile"] == "flux3_edit" and new_job["backend"] == "local"
+        assert (
+            new_job["params"]["region_edit"]
+            == original_before["params"]["region_edit"]
+        )
+        extract = new_job["params"]["extract"]
+        assert extract["target"] == "the red chair"
+        assert extract["name"] == "Red chair" and extract["item_id"] == item["id"]
+        assert "filed_asset_id" not in extract and "filed_at" not in extract
+        assert "style" not in new_job["params"]
+        if revision:
+            assert f"Additional direction: {revision}" in new_job["prompt"]
+        else:
+            assert new_job["prompt"] == original_before["prompt"]
+        original_after = db.get_job(original_id)
+        assert (
+            original_after["params"]["extract"]
+            == original_before["params"]["extract"]
+        )
+        assert (
+            original_after["params"]["extract"]["filed_asset_id"]
+            == original_asset["id"]
+        )
+
+        detail = client.get(base).json()
+        assert detail["extractions"][0]["job_id"] == new_id
+        assert detail["extractions"][0]["filed"] is False
+
+        _complete_extraction_job(new_id)
+        new_filed = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert new_filed.status_code == 200, new_filed.text
+        new_assets = [
+            asset for asset in new_filed.json()["assets"]
+            if asset["source_job_id"] == new_id
+        ]
+        assert len(new_assets) == 1 and new_assets[0]["name"] == "Red chair 2"
+        again = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert again.status_code == 200
+        assert len([
+            asset for asset in again.json()["assets"]
+            if asset["source_job_id"] == new_id
+        ]) == 1
+        assert client.delete(
+            f"{base}/assets/{new_assets[0]['id']}",
+        ).status_code == 200
+        after_delete = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert after_delete.status_code == 200
+        assert [
+            asset["id"] for asset in after_delete.json()["assets"]
+        ] == [original_asset["id"]]
+        assert db.unfiled_extractions(project["id"]) == []
+
+
+def test_retry_extraction_refuses_non_local_backend(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+
+    _unlocked_profiles(monkeypatch)
+    project = studio.create_project("Retry remote extraction", "edit")
+    job = _extraction_job(
+        project["id"], "retry-remote-extract", backend="remote-std",
+    )
+    before = db.count_jobs()
+    with TestClient(app) as client:
+        remote = Backend(
+            id="remote-std", label="remote", url="http://127.0.0.1:9999",
+            kind="remote", tier="standard", enabled=True, check_models=False,
+            rating="public", origin="core",
+        )
+        monkeypatch.setitem(main.backends.backends, "remote-std", remote)
+        refused = client.post(f"/api/jobs/{job['id']}/retry", json={})
+    assert refused.status_code == 400
+    assert "Extract runs on local backends only." in refused.text
+    assert db.count_jobs() == before
+    assert db.get_job(job["id"])["params"]["extract"] == job["params"]["extract"]
+
+
+LOCAL_ONLY = {"X-Kiyora-Agent-Scope": "local"}
+
+
+@pytest.mark.parametrize("headers", [None, LOCAL_ONLY], ids=["ui", "agent"])
+def test_extract_refuses_non_local_targets(temp_db_for_api, monkeypatch, headers):
+    import copy
+
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        before = db.count_jobs()
+        path = f"{base}/items/{item['id']}/extract"
+
+        paid_profile = copy.copy(main.registry.profiles["flux3_edit"])
+        paid_profile.id = "flux3_edit_paid_test"
+        paid_profile.tier = "paid"
+        paid_profile.default_backend = None
+        monkeypatch.setitem(main.registry.profiles, paid_profile.id, paid_profile)
+        refused = client.post(path, json={
+            "target": "the red chair", "profile": paid_profile.id,
+        }, headers=headers)
+        assert refused.status_code == 400
+        assert "Extract runs on local backends only." in refused.text
+        assert db.count_jobs() == before
+        assert db.paid_recent(10) == []
+
+        for backend_id, tier in (("remote-paid", "paid"), ("remote-std", "standard")):
+            remote = Backend(
+                id=backend_id, label=backend_id, url="http://127.0.0.1:9999",
+                kind="remote", tier=tier, enabled=True, check_models=False,
+                rating="public", origin="core",
+            )
+            monkeypatch.setitem(main.backends.backends, backend_id, remote)
+            monkeypatch.setattr(main.backends, "default_id", backend_id)
+            refused = client.post(path, json={"target": "the red chair"}, headers=headers)
+            assert refused.status_code == 400
+            assert "Extract runs on local backends only." in refused.text
+            assert db.count_jobs() == before
+            assert db.paid_recent(10) == []
+
+        monkeypatch.setattr(main.backends, "default_id", "local")
+        allowed = client.post(path, json={"target": "the red chair"}, headers=headers)
+        assert allowed.status_code == 200, allowed.text
+        job = db.get_job(allowed.json()["id"])
+        assert job["backend"] == "local" and job["mode"] == "local"
+        assert db.count_jobs() == before + 1
+
+
+def test_extract_backend_is_pinned_after_readiness_wait(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+    from app.schemas import JobCreate
+    from app.workflows import WorkflowError
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch)
+        remote = Backend(
+            id="remote-std", label="remote", url="http://127.0.0.1:9999",
+            kind="remote", tier="standard", enabled=True, check_models=False,
+            rating="public", origin="core",
+        )
+        monkeypatch.setitem(main.backends.backends, "remote-std", remote)
+
+        def switch_default():
+            main.backends.default_id = "remote-std"
+
+        monkeypatch.setattr(
+            main.postprocess, "ensure_background_removal", switch_default,
+        )
+        made = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert made.status_code == 200, made.text
+        job = db.get_job(made.json()["id"])
+        assert job["backend"] == "local"
+        assert main.backends.default_id == "remote-std"
+
+        before = db.count_jobs()
+        with pytest.raises(WorkflowError, match="Extract runs on local backends only"):
+            main._make_job(JobCreate(
+                profile="flux3_edit",
+                prompt="Isolate x",
+                params={"extract": {"target": "x", "name": "X", "item_id": "i"}},
+                backend="remote-std",
+            ))
+        assert db.count_jobs() == before
+
+
+def test_extraction_follows_batch_pause_and_cancel(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        first = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert first.status_code == 200, first.text
+        first_id = first.json()["id"]
+        assert db.count_active_project_jobs(project["id"]) == 1
+        assert db.claim_next_job() is None
+        assert db.get_job(first_id)["status"] == "queued"
+
+        studio.set_batch_paused(project["id"], False)
+        claimed = db.claim_next_job()
+        assert claimed and claimed["id"] == first_id
+        assert claimed["status"] == "running"
+
+        studio.set_batch_paused(project["id"], True)
+        second = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        second_id = second.json()["id"]
+        assert db.count_active_project_jobs(project["id"]) == 2
+        cancelled = db.cancel_queued_project_jobs(project["id"])
+        assert cancelled == [second_id]
+        assert db.get_job(second_id)["status"] == "cancelled"
+        assert db.get_job(first_id)["status"] == "running"
+        assert db.count_active_project_jobs(project["id"]) == 1
+
+
+def test_project_detail_lists_every_unfiled_extraction(temp_db_for_api):
+    from app import main
+
+    project = studio.create_project("Extraction archive", "edit")
+    base_time = "2026-01-01T00:"
+    for index in range(25):
+        job_id = f"new{index:02d}" + "0" * 27
+        db.create_job({
+            "id": job_id,
+            "profile": "flux3_edit",
+            "prompt": "Isolate x",
+            "status": "succeeded",
+            "source": "studio-extract",
+            "project_id": project["id"],
+            "params": {"extract": {
+                "target": f"new {index}", "name": f"New {index}", "item_id": "item",
+                "filed_asset_id": f"asset-{index}",
+            }},
+            "created_at": f"{base_time}{index:02d}:00.000+00:00",
+        })
+    older_id = "older-unfiled" + "0" * 19
+    db.create_job({
+        "id": older_id,
+        "profile": "flux3_edit",
+        "prompt": "Isolate x",
+        "status": "succeeded",
+        "source": "studio-extract",
+        "project_id": project["id"],
+        "params": {"extract": {
+            "target": "older", "name": "Older", "item_id": "item",
+        }},
+        "created_at": "2025-01-01T00:00:00.000+00:00",
+    })
+    db.update_job(older_id, outputs=[f"{older_id}/cut.png"])
+    filed_id = "older-filed" + "0" * 21
+    db.create_job({
+        "id": filed_id,
+        "profile": "flux3_edit",
+        "prompt": "Isolate x",
+        "status": "succeeded",
+        "source": "studio-extract",
+        "project_id": project["id"],
+        "params": {"extract": {
+            "target": "filed", "name": "Filed", "item_id": "item",
+            "filed_asset_id": "asset-1",
+        }},
+        "created_at": "2024-01-01T00:00:00.000+00:00",
+    })
+
+    entries = main._studio_detail(project["id"])["extractions"]
+    by_id = {entry["job_id"]: entry for entry in entries}
+    assert len(entries) == 21
+    assert by_id[older_id]["filed"] is False
+    assert by_id[older_id]["output_url"] == f"/media/outputs/{older_id}/cut.png"
+    assert filed_id not in by_id
+    assert [job["id"] for job in db.unfiled_extractions(project["id"])] == [older_id]
+
+
+def test_extract_needs_target_area_and_edit_profile(temp_db_for_api, monkeypatch):
+    from app.main import app
+
+    with TestClient(app) as client:
+        _project, item, base = _extract_case(client, monkeypatch, region=False)
+        path = f"{base}/items/{item['id']}/extract"
+        blank = client.post(path, json={"target": "   "})
+        assert blank.status_code == 400
+        assert blank.json()["detail"] == (
+            'Name what to extract, for example "the red chair".'
+        )
+        no_area = client.post(path, json={"target": "the red chair"})
+        assert no_area.status_code == 400
+        assert "Mark an area around what to extract first." in no_area.text
+
+        saved = client.post(f"{base}/items/{item['id']}", json={"params": {
+            "region": {
+                "shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4,
+                "source": "upload:area-src",
+            },
+        }})
+        assert saved.status_code == 200
+        wrong_profile = client.post(path, json={
+            "target": "the red chair", "profile": "sdxl_fast",
+        })
+        assert wrong_profile.status_code == 400
+        assert "image-edit profile" in wrong_profile.text
+        assert db.count_jobs() == 0
+
+
+def _extraction_job(
+    project_id: str,
+    job_id: str,
+    *,
+    target: str = "the red chair",
+    name: str = "Red chair",
+    status: str = "succeeded",
+    output: bytes | None = None,
+    created_at: str | None = None,
+    backend: str = "local",
+):
+    from app import config
+
+    db.create_job({
+        "id": job_id,
+        "profile": "flux3_edit",
+        "prompt": "Isolate the red chair",
+        "status": status,
+        "source": "studio-extract",
+        "project_id": project_id,
+        "backend": backend,
+        "mode": "local",
+        "policy_rating": "public",
+        "policy_origin": "core",
+        "params": {"extract": {"target": target, "name": name, "item_id": "item-1"}},
+        "created_at": created_at or db.now_iso(),
+    })
+    if status == "succeeded":
+        if output is None:
+            from PIL import Image
+
+            buffer = io.BytesIO()
+            Image.new("RGBA", (16, 16), (200, 0, 0, 255)).save(buffer, "PNG")
+            output = buffer.getvalue()
+        folder = config.OUTPUT_DIR / job_id
+        folder.mkdir(parents=True, exist_ok=True)
+        relative = f"{job_id}/cut.png"
+        (config.OUTPUT_DIR / relative).write_bytes(output)
+        db.update_job(job_id, outputs=[relative])
+    return db.get_job(job_id)
+
+
+def _complete_extraction_job(job_id: str) -> None:
+    from PIL import Image
+
+    folder = config.OUTPUT_DIR / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    relative = f"{job_id}/cut.png"
+    buffer = io.BytesIO()
+    Image.new("RGBA", (16, 16), (200, 0, 0, 255)).save(buffer, "PNG")
+    (config.OUTPUT_DIR / relative).write_bytes(buffer.getvalue())
+    db.update_job(job_id, status="succeeded", outputs=[relative])
+
+
+def test_filing_extraction_creates_prop_cast_member(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Filed props", "edit")
+    job = _extraction_job(project["id"], "filed-prop-job")
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert len(detail["assets"]) == 1
+    asset = detail["assets"][0]
+    assert asset["role"] == "prop"
+    assert asset["name"] == "Red chair"
+    assert asset["prompt"] == "the red chair"
+    assert asset["source_job_id"] == job["id"]
+    assert asset["upload_id"]
+    upload = db.get_upload(asset["upload_id"])
+    from PIL import Image
+
+    with Image.open(upload["path"]) as image:
+        assert image.mode == "RGBA"
+    refreshed = db.get_job(job["id"])
+    assert refreshed["params"]["extract"]["filed_asset_id"] == asset["id"]
+    assert refreshed["params"]["extract"]["filed_at"]
+    entry = detail["extractions"][0]
+    assert entry["filed"] is True and entry["asset_id"] == asset["id"]
+
+
+def test_filing_extraction_twice_is_a_no_op(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Filed once", "edit")
+    job = _extraction_job(project["id"], "filed-once-job")
+    with TestClient(app) as client:
+        first = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+        assert first.status_code == 200
+        uploads = len(db.list_uploads())
+        second = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+    assert second.status_code == 200
+    assert len(second.json()["assets"]) == 1
+    assert len(db.list_uploads()) == uploads
+
+
+@pytest.mark.asyncio
+async def test_concurrent_filing_creates_one_asset(temp_db_for_api):
+    import httpx
+
+    from app import main
+
+    project = studio.create_project("Concurrent filing", "edit")
+    job = _extraction_job(project["id"], "concurrent-job")
+    async with (
+        main.app.router.lifespan_context(main.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app),
+            base_url="http://kiyora.test",
+        ) as client,
+    ):
+        responses = await asyncio.gather(
+            client.post(
+                f"/api/studio/projects/{project['id']}/assets",
+                json={"job_id": job["id"]},
+            ),
+            client.post(
+                f"/api/studio/projects/{project['id']}/assets",
+                json={"job_id": job["id"]},
+            ),
+        )
+    assert all(response.status_code == 200 for response in responses)
+    assert len(db.list_project_assets(project["id"])) == 1
+    assert len(db.list_uploads()) == 1
+    assert len(list(config.INPUT_DIR.iterdir())) == 1
+
+
+def test_removed_cast_member_is_not_refiled(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Removed extraction", "edit")
+    job = _extraction_job(project["id"], "removed-job")
+    with TestClient(app) as client:
+        filed = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        ).json()
+        asset_id = filed["assets"][0]["id"]
+        assert client.delete(
+            f"/api/studio/projects/{project['id']}/assets/{asset_id}",
+        ).status_code == 200
+        for _ in range(2):
+            detail = client.get(f"/api/studio/projects/{project['id']}").json()
+            assert detail["assets"] == []
+            entry = detail["extractions"][0]
+            assert entry["filed"] is True and entry["asset_id"] is None
+        again = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+        assert again.status_code == 200
+        assert again.json()["assets"] == []
+        assert db.unfiled_extractions(project["id"]) == []
+
+    older = studio.create_project("Removed old extraction", "edit")
+    old_job = _extraction_job(older["id"], "removed-old-job")
+    with TestClient(app) as client:
+        filed = client.post(
+            f"/api/studio/projects/{older['id']}/assets", json={"job_id": old_job["id"]},
+        ).json()
+        asset_id = filed["assets"][0]["id"]
+        for index in range(25):
+            _extraction_job(
+                older["id"], f"newer-{index:02d}" + "0" * 21,
+                status="failed",
+                created_at=f"2026-01-01T00:{index:02d}:00.000+00:00",
+            )
+        assert client.delete(
+            f"/api/studio/projects/{older['id']}/assets/{asset_id}",
+        ).status_code == 200
+        detail = client.get(f"/api/studio/projects/{older['id']}").json()
+        assert detail["assets"] == []
+        again = client.post(
+            f"/api/studio/projects/{older['id']}/assets", json={"job_id": old_job["id"]},
+        )
+        assert again.status_code == 200
+        assert again.json()["assets"] == []
+        assert db.unfiled_extractions(older["id"]) == []
+
+
+def test_old_unfiled_extraction_files_once(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Old unfiled", "edit")
+    old_job = _extraction_job(
+        project["id"], "old-unfiled-job",
+        created_at="2025-01-01T00:00:00.000+00:00",
+    )
+    for index in range(25):
+        _extraction_job(
+            project["id"], f"newer-{index:02d}" + "0" * 21,
+            created_at=f"2026-01-01T00:{index:02d}:00.000+00:00",
+        )
+    with TestClient(app) as client:
+        first = client.post(
+            f"/api/studio/projects/{project['id']}/assets",
+            json={"job_id": old_job["id"]},
+        )
+        assert first.status_code == 200, first.text
+        assert len(first.json()["assets"]) == 1
+        second = client.post(
+            f"/api/studio/projects/{project['id']}/assets",
+            json={"job_id": old_job["id"]},
+        )
+        assert second.status_code == 200
+        client.get(f"/api/studio/projects/{project['id']}")
+    assert len(db.list_project_assets(project["id"])) == 1
+
+
+def test_failed_filing_can_retry(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.main import app
+
+    project = studio.create_project("Retry filing", "edit")
+    job = _extraction_job(project["id"], "retry-filing-job")
+    original = main._register_output_as_upload
+    attempts = {"n": 0}
+
+    def flaky(job_id, source):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("upload registration failed")
+        return original(job_id, source)
+
+    monkeypatch.setattr(main, "_register_output_as_upload", flaky)
+    jobs_before = db.count_jobs()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        failed = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+        assert failed.status_code == 500
+        assert db.get_job(job["id"])["status"] == "succeeded"
+        assert "filed_asset_id" not in db.get_job(job["id"])["params"]["extract"]
+        assert [entry["id"] for entry in db.unfiled_extractions(project["id"])] == [job["id"]]
+        retried = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+        assert retried.status_code == 200, retried.text
+        assert len(retried.json()["assets"]) == 1
+    assert db.count_jobs() == jobs_before
+
+
+def test_second_extraction_of_same_target_gets_unique_name(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Unique cast names", "edit")
+    first_job = _extraction_job(project["id"], "unique-first")
+    second_job = _extraction_job(project["id"], "unique-second")
+    with TestClient(app) as client:
+        client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": first_job["id"]},
+        )
+        result = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": second_job["id"]},
+        )
+    assert result.status_code == 200
+    names = sorted(asset["name"] for asset in result.json()["assets"])
+    assert names == ["Red chair", "Red chair 2"]
+
+
+def test_filing_extraction_of_deleted_project_is_404(temp_db_for_api):
+    from app.main import app
+
+    project = studio.create_project("Deleted filing", "edit")
+    job = _extraction_job(project["id"], "deleted-filing-job")
+    with TestClient(app) as client:
+        assert client.delete(f"/api/studio/projects/{project['id']}").status_code == 200
+        response = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+    assert response.status_code == 404
+    assert db.get_job(job["id"]) is not None
+
+
+def test_filed_cut_out_keeps_grey_under_zero_alpha(temp_db_for_api):
+    import io
+
+    from PIL import Image
+
+    from app import config, studio_extract
+    from app.main import app
+
+    plan = {
+        "box": [0, 0, 20, 20],
+        "inner": [5, 5, 15, 15],
+        "crop_size": [40, 40],
+        "source_size": [20, 20],
+    }
+
+    def remove(image):
+        out = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        out.paste((200, 0, 0, 255), (4, 4, 16, 16))
+        return out
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 40), (240, 240, 240)).save(buffer, "PNG")
+    cut = studio_extract.cut_out(buffer.getvalue(), plan, remove=remove)
+    project = studio.create_project("Grey matte", "edit")
+    job = _extraction_job(project["id"], "grey-matte-job", output=cut)
+    source_path = config.OUTPUT_DIR / job["outputs"][0]
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/studio/projects/{project['id']}/assets", json={"job_id": job["id"]},
+        )
+    assert response.status_code == 200, response.text
+    upload = db.get_upload(response.json()["assets"][0]["upload_id"])
+    with Image.open(upload["path"]) as image:
+        rgba = image.convert("RGBA")
+        assert rgba.getpixel((0, 0)) == (128, 128, 128, 0)
+        assert any(pixel[3] > 0 for pixel in rgba.get_flattened_data())
+    assert Path(upload["path"]).read_bytes() == source_path.read_bytes()

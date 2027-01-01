@@ -8,6 +8,7 @@ directory so nothing lands in an unexpected home directory.
 """
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 
@@ -20,8 +21,16 @@ os.environ.setdefault("U2NET_HOME", str(config.DATA_DIR / "models" / "u2net"))
 _RMBG_SESSION = None
 
 
-class PostError(RuntimeError):
+class PostprocessError(RuntimeError):
     pass
+
+
+class BackgroundRemovalMissing(PostprocessError):
+    """The optional background-removal runtime is not installed."""
+
+
+# Kept as an alias for callers of the earlier denoise/remove API.
+PostError = PostprocessError
 
 
 def _session():
@@ -33,11 +42,36 @@ def _session():
     return _RMBG_SESSION
 
 
-def remove_background(src: Path, dst: Path) -> dict:
+def ensure_background_removal() -> None:
+    """Confirm rembg and its model session are usable before queueing work."""
+    try:
+        importlib.import_module("onnxruntime")
+        importlib.import_module("rembg")
+    except ImportError as exc:
+        raise BackgroundRemovalMissing(
+            f"Background removal needs rembg and onnxruntime: {exc}"
+        ) from exc
+    try:
+        _session()
+    except ImportError as exc:
+        raise BackgroundRemovalMissing(
+            f"Background removal needs rembg and onnxruntime: {exc}"
+        ) from exc
+    except Exception as exc:
+        raise PostprocessError(str(exc)) from exc
+
+
+def cut_out_image(image: Image.Image) -> Image.Image:
+    """Remove the background from an in-memory image, returning RGBA."""
     from rembg import remove
 
+    result = remove(image.convert("RGBA"), session=_session())
+    return result.convert("RGBA")
+
+
+def remove_background(src: Path, dst: Path) -> dict:
     with Image.open(src) as image:
-        rgba = remove(image.convert("RGBA"), session=_session())
+        rgba = cut_out_image(image)
     dst.parent.mkdir(parents=True, exist_ok=True)
     rgba.save(dst, "PNG", optimize=True)
     return {"path": dst, "width": rgba.width, "height": rgba.height, "mode": "RGBA"}
