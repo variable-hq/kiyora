@@ -4011,6 +4011,148 @@ def test_extract_job_ignores_item_style_seed_and_palette(temp_db_for_api, monkey
         assert db.get_project_item(item["id"])["params"]["seed"] == 7
 
 
+def test_styled_area_item_keeps_style_on_edit_and_omits_it_on_extract(
+    temp_db_for_api, monkeypatch,
+):
+    from app.main import app
+
+    params = {
+        "style": "moody noir {prompt}",
+        "style_negative": "soft focus, plastic",
+    }
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch, params=params)
+        studio.set_batch_paused(project["id"], True)
+        area_edit = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert area_edit.status_code == 200, area_edit.text
+        edit_job = db.get_job(area_edit.json()["id"])
+        assert "moody noir" in edit_job["prompt"]
+        assert "a red chair on a rug" in edit_job["prompt"]
+        assert edit_job["params"]["style"]["text"] == "moody noir {prompt}"
+        assert "soft focus" in edit_job["negative"]
+
+        extracted = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert extracted.status_code == 200, extracted.text
+        extract_job = db.get_job(extracted.json()["id"])
+        assert extract_job["prompt"].startswith("Isolate the red chair")
+        assert "moody noir" not in extract_job["prompt"]
+        assert "style" not in extract_job["params"]
+        assert "style_negative" not in extract_job["params"]
+        assert "soft focus" not in extract_job["negative"]
+
+
+@pytest.mark.parametrize("revision", ["", "warmer light"], ids=["retry", "revise"])
+def test_retry_extraction_keeps_plan_and_files_once_under_new_job(
+    temp_db_for_api, monkeypatch, revision,
+):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(client, monkeypatch)
+        studio.set_batch_paused(project["id"], True)
+        queued = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert queued.status_code == 200, queued.text
+        original_id = queued.json()["id"]
+        _complete_extraction_job(original_id)
+        filed = client.post(f"{base}/assets", json={"job_id": original_id})
+        assert filed.status_code == 200, filed.text
+        original_asset = next(
+            asset for asset in filed.json()["assets"]
+            if asset["source_job_id"] == original_id
+        )
+        original_before = db.get_job(original_id)
+
+        retried = client.post(
+            f"/api/jobs/{original_id}/retry",
+            json={"revision": revision} if revision else {},
+        )
+        assert retried.status_code == 200, retried.text
+        new_id = retried.json()["id"]
+        new_job = db.get_job(new_id)
+        assert new_job["source"] == "studio-extract"
+        assert new_job["project_id"] == project["id"] and new_job["item_id"] is None
+        assert new_job["profile"] == "flux3_edit" and new_job["backend"] == "local"
+        assert (
+            new_job["params"]["region_edit"]
+            == original_before["params"]["region_edit"]
+        )
+        extract = new_job["params"]["extract"]
+        assert extract["target"] == "the red chair"
+        assert extract["name"] == "Red chair" and extract["item_id"] == item["id"]
+        assert "filed_asset_id" not in extract and "filed_at" not in extract
+        assert "style" not in new_job["params"]
+        if revision:
+            assert f"Additional direction: {revision}" in new_job["prompt"]
+        else:
+            assert new_job["prompt"] == original_before["prompt"]
+        original_after = db.get_job(original_id)
+        assert (
+            original_after["params"]["extract"]
+            == original_before["params"]["extract"]
+        )
+        assert (
+            original_after["params"]["extract"]["filed_asset_id"]
+            == original_asset["id"]
+        )
+
+        detail = client.get(base).json()
+        assert detail["extractions"][0]["job_id"] == new_id
+        assert detail["extractions"][0]["filed"] is False
+
+        _complete_extraction_job(new_id)
+        new_filed = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert new_filed.status_code == 200, new_filed.text
+        new_assets = [
+            asset for asset in new_filed.json()["assets"]
+            if asset["source_job_id"] == new_id
+        ]
+        assert len(new_assets) == 1 and new_assets[0]["name"] == "Red chair 2"
+        again = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert again.status_code == 200
+        assert len([
+            asset for asset in again.json()["assets"]
+            if asset["source_job_id"] == new_id
+        ]) == 1
+        assert client.delete(
+            f"{base}/assets/{new_assets[0]['id']}",
+        ).status_code == 200
+        after_delete = client.post(f"{base}/assets", json={"job_id": new_id})
+        assert after_delete.status_code == 200
+        assert [
+            asset["id"] for asset in after_delete.json()["assets"]
+        ] == [original_asset["id"]]
+        assert db.unfiled_extractions(project["id"]) == []
+
+
+def test_retry_extraction_refuses_non_local_backend(temp_db_for_api, monkeypatch):
+    from app import main
+    from app.backends import Backend
+    from app.main import app
+
+    _unlocked_profiles(monkeypatch)
+    project = studio.create_project("Retry remote extraction", "edit")
+    job = _extraction_job(
+        project["id"], "retry-remote-extract", backend="remote-std",
+    )
+    before = db.count_jobs()
+    with TestClient(app) as client:
+        remote = Backend(
+            id="remote-std", label="remote", url="http://127.0.0.1:9999",
+            kind="remote", tier="standard", enabled=True, check_models=False,
+            rating="public", origin="core",
+        )
+        monkeypatch.setitem(main.backends.backends, "remote-std", remote)
+        refused = client.post(f"/api/jobs/{job['id']}/retry", json={})
+    assert refused.status_code == 400
+    assert "Extract runs on local backends only." in refused.text
+    assert db.count_jobs() == before
+    assert db.get_job(job["id"])["params"]["extract"] == job["params"]["extract"]
+
+
 LOCAL_ONLY = {"X-Kiyora-Agent-Scope": "local"}
 
 
@@ -4233,6 +4375,7 @@ def _extraction_job(
     status: str = "succeeded",
     output: bytes | None = None,
     created_at: str | None = None,
+    backend: str = "local",
 ):
     from app import config
 
@@ -4243,7 +4386,7 @@ def _extraction_job(
         "status": status,
         "source": "studio-extract",
         "project_id": project_id,
-        "backend": "local",
+        "backend": backend,
         "mode": "local",
         "policy_rating": "public",
         "policy_origin": "core",
@@ -4263,6 +4406,18 @@ def _extraction_job(
         (config.OUTPUT_DIR / relative).write_bytes(output)
         db.update_job(job_id, outputs=[relative])
     return db.get_job(job_id)
+
+
+def _complete_extraction_job(job_id: str) -> None:
+    from PIL import Image
+
+    folder = config.OUTPUT_DIR / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    relative = f"{job_id}/cut.png"
+    buffer = io.BytesIO()
+    Image.new("RGBA", (16, 16), (200, 0, 0, 255)).save(buffer, "PNG")
+    (config.OUTPUT_DIR / relative).write_bytes(buffer.getvalue())
+    db.update_job(job_id, status="succeeded", outputs=[relative])
 
 
 def test_filing_extraction_creates_prop_cast_member(temp_db_for_api):

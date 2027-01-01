@@ -5276,9 +5276,21 @@ async def delete_job(job_id: str, keep_files: bool = False):
 async def retry_job(job_id: str, payload: dict | None = None):
     job = _require_job(job_id)
     revision = str((payload or {}).get("revision") or "").strip()
+    params = dict(job.get("params") or {})
+    extract = params.get("extract")
+    is_extract = isinstance(extract, dict) and bool(extract)
+    if is_extract:
+        params["extract"] = {
+            key: value
+            for key, value in extract.items()
+            if key not in {"filed_asset_id", "filed_at"}
+        }
     style_parts = prompt_style.job_style(job)
     prompt, negative = prompt_style.user_parts(job)
-    if style_parts is not None:
+    if is_extract:
+        style = ""
+        style_negative = ""
+    elif style_parts is not None:
         style = style_parts["text"]
         style_negative = style_parts["negative"]
     else:
@@ -5304,7 +5316,7 @@ async def retry_job(job_id: str, payload: dict | None = None):
         style=style,
         style_negative=style_negative,
         negative=negative,
-        params=job.get("params", {}),
+        params=params,
         input_id=job.get("input_id"),
         inputs=list(job.get("inputs") or []),
         parent_id=parent_id,
@@ -5313,11 +5325,15 @@ async def retry_job(job_id: str, payload: dict | None = None):
         engine=job.get("engine") or engine_setup.COMFYUI,
         session=job.get("session"),
         callback_url=job.get("callback_url"),
-        lora_mode=job.get("params", {}).get("lora_mode", "off"),
-        loras=job.get("params", {}).get("loras", []),
+        lora_mode=params.get("lora_mode", "off"),
+        loras=params.get("loras", []),
         notify_discord=bool(job.get("notify_discord")),
         notify_telegram=bool(job.get("notify_telegram")),
-        source="revise" if revision else "retry",
+        source=(
+            "studio-extract"
+            if is_extract
+            else ("revise" if revision else "retry")
+        ),
         project_id=job.get("project_id"),
         item_id=job.get("item_id"),
         recipe_id=job.get("recipe_id"),

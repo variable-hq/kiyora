@@ -103,9 +103,11 @@ workflow projects that move through **draft → lock → produce**:
   Studio files finished extractions on project open and refresh, and shows
   **Retry** when filing fails. Filing is idempotent and recorded on the job, so
   a removed member is never refiled and project detail lists the newest
-  `extractions` (last 20 plus older unfiled successes). Extract is Local only:
-  paid-tier profiles, paid backends and standard remote backends are refused
-  before queueing. Quality is weak on hair, glass, semi-transparent and
+  `extractions` (last 20 plus older unfiled successes). Retrying or revising an
+  extraction keeps the marked plan and Local-only checks; the new job starts
+  without the old filing marker and is filed under its own id. Extract is Local
+  only: paid-tier profiles, paid backends and standard remote backends are
+  refused before queueing. Quality is weak on hair, glass, semi-transparent and
   overlapping objects; `flux3_edit` takes at most two references, so combine
   three or more pieces step by step.
 - **Exports** (`POST /api/studio/projects/{id}/export`) build a contact sheet,
