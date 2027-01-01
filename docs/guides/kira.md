@@ -99,7 +99,14 @@ snapshot, reports currently available profiles, and is marked as a write so MCP
 read-only mode hides it. Recipe tools are `kiyora_list_recipes`,
 `kiyora_save_recipe` (an update keeps fields not passed; empty strings clear
 optional text) and `kiyora_studio_apply_recipe` (sets one item's profile and look
-without queueing a job).
+without queueing a job). Palette tools are `kiyora_image_palette` (read; measures
+dominant colors and the closest preset from `chat:latest`, the image in the
+current message, or from `job:<id>` or `upload:<id>`) and
+`kiyora_studio_set_palette` (write; sets a project's palette, or one scene's
+override, using an object, `null` to follow the project or `false` for none).
+`chat:latest` is bound to the current turn's attachment token, never an earlier
+turn; without an attachment it returns 400, and a pruned file returns 410. MCP
+has no chat, so `chat:latest` is refused there.
 
 `kiyora ask` uses the same Guide agent and is therefore UI-only; `kiyora ask --admin`
 is the terminal path that can read the repo.
@@ -118,7 +125,8 @@ Four project skills load on demand: `prompt-craft` (styles, lighting, lens,
 profile patterns, Studio sequences and cast), `comfy-troubleshooting` (failures,
 OOM, LoRA mismatches), `model-selection` (profiles, LoRAs, presets, recipes,
 missing/custom model files) and `style-and-palette` (turns an image or
-description into a recipe Style, then offers to save or apply it).
+description into a recipe Style or Color palette, then offers to save or apply
+it).
 `data/chat/catalog.json` is regenerated before each message with the full
 profile fields/defaults, a bounded `models` inventory block (configured root,
 reported folders, missing profiles, warnings, files/near-misses and recent failed
@@ -126,8 +134,9 @@ operations), LoRA catalogue, saved recipes (including style and style
 negative), and the Studio templates plus a bounded summary of recent projects
 (stage, anchor, board counts, cast); `settings.studio_notes` is the owner's
 stable preference list. The browser snapshot carries `recipe` (`id`, `name` and
-`style` for the active Create recipe) and `studio.selected_item.style` for the
-selected scene.
+`style` for the active Create recipe), `studio.palette` for the project and
+`studio.selected_item.style` and `studio.selected_item.palette` (`project`,
+`none` or the custom palette) for the selected scene.
 
 `docs/assistant-map.md` is a curated module/API/UI index loaded through
 `instructions` in `.opencode/opencode.json`, on top of `AGENTS.md`. The drawer's

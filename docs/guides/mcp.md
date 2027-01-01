@@ -53,7 +53,8 @@ Read: `kiyora_status`, `kiyora_list_profiles`, `kiyora_models_status`,
 `kiyora_model_requirements`, `kiyora_find_model_file`, `kiyora_list_jobs`,
 `kiyora_get_job`, `kiyora_wait_for_job`, `kiyora_get_output` (an image,
 downscaled), `kiyora_studio_templates`, `kiyora_studio_list_projects`,
-`kiyora_studio_get_project`.
+`kiyora_studio_get_project`, `kiyora_image_palette` (measures dominant colors
+and the closest preset from `job:<id>` or `upload:<id>`).
 
 Reload profiles: `kiyora_reload_profiles` (marked as a write so read-only mode
 hides it; it only refreshes in-memory profile state and reports availability
@@ -69,6 +70,11 @@ Studio (draft → lock → produce): `kiyora_studio_create_project`,
 Recipes: `kiyora_list_recipes`, `kiyora_save_recipe` (writes; an update keeps
 fields not passed) and `kiyora_studio_apply_recipe` (writes; sets an item's
 profile and look without queueing a job).
+
+Palette: `kiyora_studio_set_palette` (writes; sets a project palette or one
+scene's override with a palette object, `null` to inherit or `false` for none).
+`chat:latest` is unsupported over MCP because there is no chat; it returns an
+error saying it is only available in Kira chat.
 
 Generating tools accept `wait_seconds` (up to 600) to return the finished
 result in one call. Results carry output URLs and, on the same machine, the

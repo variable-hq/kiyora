@@ -59,6 +59,23 @@ workflow projects that move through **draft → lock → produce**:
   overwrite the recipe from a different setup. Studio references stay managed by
   the item, cast, pins and lock. Jobs created from that item stamp the recipe
   id/name on history results.
+- **Color palette** (`app/color_palette.py`): a project stores
+  `settings.palette`; an item overrides it through `params.palette` (absent
+  inherits the project, `false` disables it, a dict is custom). A palette holds
+  up to 5 include colors, up to 3 avoid colors, `strength` 0–100 and `apply`
+  (`prompt`, `grade` or `both`). Colors accept `#RRGGBB`, `#RGB` and
+  `rgb(r,g,b)`; the editor supports typing, the color picker and a pasted
+  comma/space/newline list on the **Color palette** line. Presets are Nordic,
+  Rustic, Neon and Pastel (`GET /api/studio/palettes`). Prompt layers append
+  named colors to the prompt (hex values when the profile sets
+  `prompt_hex_colors`) and join the negative only when the profile uses one;
+  grading runs a 3D LUT after generation to `<stem>_graded.png` or `.mp4` and
+  keeps the ungraded original in `job.original_outputs`, with a Graded/Original
+  toggle on the take. Area edits (`region_edit`) skip grading. Grade failures
+  never fail the job: the ungraded output stays and `palette_grade_error`
+  records why. The brief holds the project editor; the inspector's **Color
+  palette** section chooses Project, None or Custom for one scene. The palette
+  travels with **Import look**.
 - **Asset transfer** (`app/studio_transfer.py`): `POST .../import` copies cast,
   pins and optionally the look (negative, suffix, presets, params, LoRAs) from
   another project by reference to the same uploads; `GET .../bundle` and

@@ -54,10 +54,12 @@ set, send it as `X-API-Token`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/studio/templates` | project templates |
+| GET | `/api/studio/palettes` | palette presets, include/avoid limits and default strength |
+| GET | `/api/studio/palettes/measure` | `?source=job:<id>\|upload:<id>&count=5` measure dominant image colors and the closest preset; 404 for an unknown id, 400 for non-image media or a bad source |
 | GET | `/api/studio/projects` | list with item/job counts |
 | POST | `/api/studio/projects` | create `{name, template, settings?}` |
 | GET | `/api/studio/projects/{id}` | project, items, take snapshots |
-| PATCH | `/api/studio/projects/{id}` | rename, change stage/settings |
+| PATCH | `/api/studio/projects/{id}` | rename, change stage/settings (including `palette`; null clears it) |
 | DELETE | `/api/studio/projects/{id}` | delete; jobs kept unless `?keep_jobs=false`; held queued takes are cancelled when a paused project is deleted |
 | POST | `/api/studio/projects/{id}/draft` | `{prompt, count, profile?}` creates one item with N takes |
 | POST | `/api/studio/projects/{id}/lock` | `{job_id, continue_from?}` sets the anchor |

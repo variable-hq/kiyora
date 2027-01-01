@@ -35,6 +35,7 @@ and [kira.md](guides/kira.md).
 | `app/model_sources.py` | read-only extra model source registry, auto-detect candidates, engine-aware renderer evidence and exact requirement resolution |
 | `app/presets.py` | quality / aspect / creativity → concrete params |
 | `app/loras.py`, `app/lora_cli.py` | LoRA catalogue, selection, graph insertion, `kiyora lora` |
+| `app/color_palette.py` | Studio palette presets/validation, prompt fragments, LUT grading and image measurement |
 | `app/media.py` | uploads, thumbnails, path safety |
 | `app/db.py` | SQLite schema and queries (`data/kiyora.db`) |
 | `app/stack.py` | start/stop/status for ComfyUI, stable-diffusion.cpp, prompt LLM; active-engine readiness and free-memory |
@@ -55,6 +56,7 @@ and [kira.md](guides/kira.md).
 | `static/app.js` | core frontend logic (vanilla JS, no framework) |
 | `static/studio.js` | Studio view: collapsible Image/Video rail, board, brief, inspector |
 | `static/studio-region.js` | Studio area selector, rectangle or free-drawn (`#studio-region-modal`) |
+| `static/studio-color-palette.js` | Studio color palette editor, presets, swatches and paste line |
 | `static/tab-icon.js` | Browser-tab icon mirroring the emblem's run progress, sweep, glint and failure colour while the queue is busy |
 | `static/app.css` | styles |
 | `templates/index.html` | the single page |
@@ -101,7 +103,8 @@ and [kira.md](guides/kira.md).
   `POST /api/jobs/{id}/favorite` (`{"favorite": true|false}` for the job-level
   favorite shared with the gallery). `GET /api/gallery?favorites=true` filters
   the gallery and `POST /api/gallery/bulk` accepts `favorite`/`unfavorite`.
-- Studio: `GET /api/studio/templates`, `GET|POST /api/studio/projects`,
+- Studio: `GET /api/studio/templates`, `GET /api/studio/palettes`,
+  `GET /api/studio/palettes/measure`, `GET|POST /api/studio/projects`,
   `GET|PATCH|DELETE /api/studio/projects/{id}`,
   `POST /api/studio/projects/{id}/{draft|lock|unlock|items|batch|batch-pause|stitch|export}`,
   `POST /api/studio/projects/{id}/items/{item_id}/{generate|accept|retry|revise|recipe}`,
@@ -258,11 +261,14 @@ and [kira.md](guides/kira.md).
   `#studio-project-media` (Image/Video), the filtered flat
   `#studio-project-template` (the generic Image and Video starters) and its `#studio-template-samples` strip,
   `#studio-brief` (project `Description` and `Pinned references` with
-  `#studio-add-pin` and `#studio-pin-list`), `#studio-anchor`, `#studio-stage`,
+  `#studio-add-pin` and `#studio-pin-list`, and `#studio-palette` for the
+  project palette), `#studio-anchor`, `#studio-stage`,
   `#studio-board` (item cards plus the dashed `#studio-add-item` card),
   `#studio-inspector-body` (label first, then collapsible Draft, Cast,
   Parameters, References and Takes; every finished take has Accept, To cast,
-  Compare, Lock this and Pin, with Save/Delete icons on the active take),
+  Compare, Lock this and Pin, with Save/Delete icons on the active take;
+  `#studio-item-palette` / `#studio-item-palette-mode` set a scene override and
+  graded takes offer a Graded/Original toggle),
   `#studio-draft` (`#studio-draft-prompt`, `#studio-draft-profile`,
   `#studio-draft-count`, `#studio-continue-mode`, `#btn-studio-draft`),
   `#studio-cast` / `#studio-cast-list` (project cast manager,
