@@ -3867,6 +3867,52 @@ def test_item_palette_override_inherit_off_custom(temp_db_for_api):
     assert "palette" not in three["params"]
 
 
+def test_recipe_look_params_preserves_scene_palette_states():
+    recipe = {
+        "params": {
+            "steps": 18,
+            "palette": {"preset": "neon", "strength": 80},
+            "palette_grade": {
+                "include": ["#FF2E88"],
+                "avoid": [],
+                "strength": 35,
+            },
+        },
+        "presets": {"quality": "standard"},
+        "loras": [{"id": "style-a", "weight": 0.7}],
+        "lora_mode": "manual",
+        "negative": "blurry",
+        "style": "soft window light",
+        "style_negative": "plastic",
+    }
+    inherited = studio.recipe_look_params({"params": {}}, recipe)
+    assert "palette" not in inherited
+    assert "palette_grade" not in inherited
+    assert inherited["steps"] == 18
+    assert inherited["style"] == "soft window light"
+    assert inherited["style_negative"] == "plastic"
+    assert inherited["negative"] == "blurry"
+
+    disabled = studio.recipe_look_params(
+        {"params": {"palette": False}}, recipe,
+    )
+    assert disabled["palette"] is False
+    assert "palette_grade" not in disabled
+    assert disabled["style"] == "soft window light"
+
+    custom = studio.recipe_look_params(
+        {"params": {"palette": {"preset": "pastel", "strength": 60}}},
+        recipe,
+    )
+    assert custom["palette"]["preset"] == "pastel"
+    assert custom["palette"]["strength"] == 60
+    assert custom["palette"]["include"] == (
+        studio.color_palette.PRESETS["pastel"]["include"]
+    )
+    assert "palette_grade" not in custom
+    assert custom["style"] == "soft window light"
+
+
 def test_palette_travels_with_look(temp_db_for_api):
     project = studio.create_project(
         "Look source", "single", {"palette": {"preset": "pastel"}},
@@ -3929,6 +3975,131 @@ def test_studio_take_carries_palette_prompt_negative_and_grade(
     assert "orange" in job["negative"]
     assert job["params"]["palette_grade"]["strength"] == 35
     assert job["params"]["palette_grade"]["include"] == studio.color_palette.PRESETS["nordic"]["include"]
+
+
+def test_recipe_apply_preserves_palette_and_next_take_uses_it(
+    temp_db_for_api, tmp_path, monkeypatch,
+):
+    from app import main
+
+    monkeypatch.setattr(config, "RECIPES_FILE", tmp_path / "recipes.json")
+    _palette_studio_profile(monkeypatch)
+    with TestClient(main.app) as client:
+        recipe_response = client.post(
+            "/api/recipes",
+            json={
+                "name": "Lantern warmth",
+                "profile": "sdxl_photo",
+                "prompt": "a lantern stall at golden hour",
+                "presets": {"quality": "standard", "aspect": "1:1"},
+                "params": {
+                    "steps": 22,
+                    "palette": {"preset": "neon", "strength": 80},
+                    "palette_grade": {
+                        "include": ["#FF2E88"],
+                        "avoid": [],
+                        "strength": 35,
+                    },
+                },
+                "loras": [],
+                "lora_mode": "off",
+                "negative": "blurry",
+                "style": "soft window light",
+                "style_negative": "plastic",
+            },
+        )
+        assert recipe_response.status_code == 200, recipe_response.text
+        recipe = recipe_response.json()
+
+        project = client.post(
+            "/api/studio/projects",
+            json={"name": "Palette recipes", "template": "single"},
+        ).json()
+        base = f"/api/studio/projects/{project['id']}"
+        patched = client.patch(base, json={
+            "settings": {
+                **project["settings"],
+                "palette": {"preset": "nordic"},
+            },
+        })
+        assert patched.status_code == 200, patched.text
+
+        created = client.post(f"{base}/items", json={
+            "items": [
+                {"kind": "item", "label": "Inherited", "prompt": "first"},
+                {
+                    "kind": "item", "label": "Off", "prompt": "second",
+                    "params": {"palette": False},
+                },
+                {
+                    "kind": "item", "label": "Custom", "prompt": "third",
+                    "params": {"palette": {"preset": "pastel", "strength": 60}},
+                },
+            ],
+        })
+        assert created.status_code == 200, created.text
+        for item in created.json()["items"]:
+            applied = client.post(
+                f"{base}/items/{item['id']}/recipe",
+                json={"recipe_id": recipe["id"]},
+            )
+            assert applied.status_code == 200, applied.text
+            body = applied.json()
+            assert body["params"]["steps"] == 22
+            assert body["params"]["style"] == "soft window light"
+            assert body["params"]["style_negative"] == "plastic"
+            assert body["params"]["negative"] == "blurry"
+            assert "palette_grade" not in body["params"]
+
+        saved = client.get(base).json()
+        items = {item["label"]: item for item in saved["items"]}
+        assert "palette" not in items["Inherited"]["params"]
+        assert items["Off"]["params"]["palette"] is False
+        assert items["Custom"]["params"]["palette"]["preset"] == "pastel"
+        assert items["Custom"]["params"]["palette"]["strength"] == 60
+        assert items["Custom"]["params"]["palette"]["include"] == (
+            studio.color_palette.PRESETS["pastel"]["include"]
+        )
+
+        jobs = {}
+        for label, item in items.items():
+            made = client.post(
+                f"{base}/items/{item['id']}/generate", json={},
+            )
+            assert made.status_code == 200, made.text
+            jobs[label] = db.get_job(made.json()["id"])
+
+    inherited = jobs["Inherited"]
+    assert "a lantern stall at golden hour" in inherited["prompt"]
+    assert "soft window light" in inherited["prompt"]
+    assert "color palette: snow white" in inherited["prompt"]
+    assert "orange" in inherited["negative"]
+    assert inherited["params"]["palette_grade"]["strength"] == 35
+    assert inherited["params"]["palette_grade"]["include"] == (
+        studio.color_palette.PRESETS["nordic"]["include"]
+    )
+
+    disabled = jobs["Off"]
+    assert "a lantern stall at golden hour" in disabled["prompt"]
+    assert "soft window light" in disabled["prompt"]
+    assert "color palette" not in disabled["prompt"]
+    assert "snow white" not in disabled["prompt"]
+    assert "blurry" in disabled["negative"]
+    assert "plastic" in disabled["negative"]
+    for avoid in ("orange", "crimson red", "brown", "beige"):
+        assert avoid not in disabled["negative"]
+    assert "palette_grade" not in disabled["params"]
+
+    custom = jobs["Custom"]
+    assert "a lantern stall at golden hour" in custom["prompt"]
+    assert "soft window light" in custom["prompt"]
+    assert "color palette: blush pink" in custom["prompt"]
+    assert "snow white" not in custom["prompt"]
+    assert "hot pink" not in custom["prompt"]
+    assert custom["params"]["palette_grade"]["strength"] == 60
+    assert custom["params"]["palette_grade"]["include"] == (
+        studio.color_palette.PRESETS["pastel"]["include"]
+    )
 
 
 def test_palette_prompt_follows_hex_flag(temp_db_for_api, monkeypatch):
@@ -4276,7 +4447,14 @@ def test_extract_job_ignores_item_style_seed_and_palette(temp_db_for_api, monkey
         "lora_mode": "manual",
     }
     with TestClient(app) as client:
-        _project, item, base = _extract_case(client, monkeypatch, params=params)
+        project, item, base = _extract_case(client, monkeypatch, params=params)
+        patched = client.patch(base, json={
+            "settings": {
+                **project["settings"],
+                "palette": {"preset": "neon"},
+            },
+        })
+        assert patched.status_code == 200, patched.text
         made = client.post(f"{base}/items/{item['id']}/extract", json={
             "target": "the red chair",
         })
@@ -4284,6 +4462,9 @@ def test_extract_job_ignores_item_style_seed_and_palette(temp_db_for_api, monkey
         job = db.get_job(made.json()["id"])
         assert job["prompt"].startswith("Isolate the red chair")
         assert "a red chair on a rug" not in job["prompt"]
+        assert "color palette" not in job["prompt"]
+        assert "snow white" not in job["prompt"]
+        assert "hot pink" not in job["prompt"]
         assert job["negative"] == "blurry"
         assert job["params"]["seed"] != 7
         assert "style" not in job["params"]
@@ -4325,6 +4506,46 @@ def test_styled_area_item_keeps_style_on_edit_and_omits_it_on_extract(
         assert "style" not in extract_job["params"]
         assert "style_negative" not in extract_job["params"]
         assert "soft focus" not in extract_job["negative"]
+
+
+def test_palette_project_area_edit_steers_prompt_and_extract_skips_palette(
+    temp_db_for_api, monkeypatch,
+):
+    from app.main import app
+
+    with TestClient(app) as client:
+        project, item, base = _extract_case(
+            client, monkeypatch, profile="sdxl_edit",
+            params={"negative": "blurry", "cfg": 5.0},
+        )
+        patched = client.patch(base, json={
+            "settings": {
+                **project["settings"],
+                "palette": {"preset": "nordic"},
+            },
+        })
+        assert patched.status_code == 200, patched.text
+        studio.set_batch_paused(project["id"], True)
+
+        area_edit = client.post(f"{base}/items/{item['id']}/generate", json={})
+        assert area_edit.status_code == 200, area_edit.text
+        edit_job = db.get_job(area_edit.json()["id"])
+        assert edit_job["profile"] == "sdxl_edit"
+        assert "color palette: snow white" in edit_job["prompt"]
+        assert "orange" in edit_job["negative"]
+        assert "palette_grade" not in edit_job["params"]
+
+        extracted = client.post(f"{base}/items/{item['id']}/extract", json={
+            "target": "the red chair",
+        })
+        assert extracted.status_code == 200, extracted.text
+        extract_job = db.get_job(extracted.json()["id"])
+        assert extract_job["prompt"].startswith("Isolate the red chair")
+        assert "color palette" not in extract_job["prompt"]
+        assert "snow white" not in extract_job["prompt"]
+        assert extract_job["negative"] == "blurry"
+        assert "palette" not in extract_job["params"]
+        assert "palette_grade" not in extract_job["params"]
 
 
 @pytest.mark.parametrize("revision", ["", "warmer light"], ids=["retry", "revise"])

@@ -385,11 +385,13 @@ def set_batch_paused(project_id: str, paused: bool) -> dict[str, Any]:
 
 
 def recipe_look_params(item: dict[str, Any], recipe: dict[str, Any]) -> dict[str, Any]:
-    """Copy a recipe's look into item params, keeping the item's area selection."""
+    """Copy a recipe's look into item params, keeping the item's area and palette."""
+    existing = item.get("params") if isinstance(item.get("params"), dict) else {}
     params = dict(recipe.get("params") or {})
     for key in (
         "presets", "loras", "lora_mode", "negative", "prompt_suffix",
-        "style", "style_negative", "region", "region_edit",
+        "style", "style_negative", "region", "region_edit", "palette",
+        "palette_grade",
     ):
         params.pop(key, None)
     params["presets"] = {
@@ -405,9 +407,11 @@ def recipe_look_params(item: dict[str, Any], recipe: dict[str, Any]) -> dict[str
     params["negative"] = str(recipe.get("negative") or "")
     params["style"] = str(recipe.get("style") or "")
     params["style_negative"] = str(recipe.get("style_negative") or "")
-    region = (item.get("params") or {}).get("region")
+    region = existing.get("region")
     if region:
         params["region"] = region
+    if "palette" in existing:
+        params["palette"] = existing["palette"]
     return clean_item_params(params)
 
 
