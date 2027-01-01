@@ -16,7 +16,7 @@ function slice(startText, endText) {
 }
 
 const paletteCode = slice(
-  "function reconcileStudioProjectSetting(",
+  "function studioSettingsRevision(projectId) {",
   "async function removeStudioPin",
 );
 const refreshCode = slice(
@@ -37,6 +37,7 @@ ${paletteCode}
 ${generateCode}
 ${batchCode}
 return {
+  studioSettingsRevision,
   reconcileStudioProjectSetting,
   saveStudioProjectPalette,
   saveStudioDescription,
@@ -87,6 +88,7 @@ function createHarness() {
     project: null,
     loading: false,
     paletteProjectSaves: new Map(),
+    settingsRevisions: new Map(),
     itemProfiles: {},
     batchRequests: new Map(),
     batchJobs: new Map(),
@@ -175,6 +177,7 @@ function createHarness() {
     "studioStartPolling",
     "loadStudioProjects",
     "fileStudioExtractions",
+    "studioSettingsRevision",
     "reconcileStudioProjectSetting",
     `${refreshCode}\nreturn refreshStudioProject;`,
   )(
@@ -186,6 +189,7 @@ function createHarness() {
     () => {},
     () => Promise.resolve(),
     () => Promise.resolve(false),
+    controls.studioSettingsRevision,
     controls.reconcileStudioProjectSetting,
   );
 
@@ -755,6 +759,243 @@ async function testPendingDescriptionDoesNotUndoNewerPaletteEdit() {
   }
 }
 
+async function testDelayedRefreshAfterPaletteSaveKeepsSavedFields() {
+  for (const nextPalette of [palette("neon"), null]) {
+    const harness = createHarness();
+    const initialSettings = {
+      description: "old",
+      palette: palette("pastel"),
+      produce_profile: "sdxl_photo",
+      note: "keep",
+    };
+    harness.STUDIO.project = {
+      id: "project-refresh-late",
+      settings: { ...initialSettings },
+      pins: [],
+    };
+    const refreshResponse = deferred();
+    let serverSettings = { ...initialSettings };
+    harness.setApi((call) => {
+      if (call.method === "GET" && call.url === "/api/studio/projects/project-refresh-late") {
+        return refreshResponse.promise;
+      }
+      if (call.method === "PATCH" && call.url === "/api/studio/projects/project-refresh-late") {
+        serverSettings = { ...call.body.settings };
+        return Promise.resolve({});
+      }
+      return Promise.resolve({});
+    });
+
+    harness.controls.saveStudioProjectPalette(nextPalette);
+    const refreshing = harness.refreshProject({ quiet: true });
+    await settle();
+    assert(
+      harness.calls.length === 1 && harness.calls[0].method === "GET",
+      "refresh did not start before the palette timer",
+    );
+
+    harness.fireAllTimers();
+    await settle();
+    const firstPatches = harness.calls.filter((call) => call.method === "PATCH");
+    assert(firstPatches.length === 1, "palette save did not complete while refresh was pending");
+    if (nextPalette) {
+      assert(firstPatches[0].body.settings.palette.preset === "neon", "palette PATCH lost Neon");
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(firstPatches[0].body.settings, "palette"),
+        "palette PATCH did not clear the palette",
+      );
+    }
+    if (nextPalette) {
+      assert(
+        serverSettings.palette && serverSettings.palette.preset === "neon",
+        "server did not persist Neon",
+      );
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(serverSettings, "palette"),
+        "server did not persist the palette clear",
+      );
+    }
+
+    refreshResponse.resolve({
+      id: "project-refresh-late",
+      settings: {
+        ...initialSettings,
+        produce_profile: "refreshed-profile",
+      },
+      pins: [],
+    });
+    await settle();
+    await refreshing;
+
+    const active = harness.STUDIO.project.settings;
+    assert(active.description === "old", "stale refresh changed the local description");
+    assert(active.produce_profile === "refreshed-profile", "refresh lost unrelated fields");
+    assert(active.note === "keep", "refresh lost unrelated note");
+    if (nextPalette) {
+      assert(
+        active.palette && active.palette.preset === "neon",
+        "stale refresh reverted Neon to Pastel",
+      );
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(active, "palette"),
+        "stale refresh restored the cleared palette",
+      );
+    }
+
+    harness.elements["#studio-project-description"].value = "later";
+    await harness.controls.saveStudioDescription();
+    const patches = harness.calls.filter((call) => call.method === "PATCH");
+    assert(patches.length === 2, "next description edit did not send one PATCH");
+    const latest = patches[1].body.settings;
+    assert(latest.description === "later", "description PATCH lost the new description");
+    assert(latest.produce_profile === "refreshed-profile", "description PATCH lost refreshed fields");
+    assert(latest.note === "keep", "description PATCH lost unrelated fields");
+    if (nextPalette) {
+      assert(
+        latest.palette && latest.palette.preset === "neon",
+        "description PATCH sent stale Pastel",
+      );
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(latest, "palette"),
+        "description PATCH restored the cleared palette",
+      );
+    }
+    if (nextPalette) {
+      assert(
+        serverSettings.palette && serverSettings.palette.preset === "neon",
+        "last persisted palette was not Neon",
+      );
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(serverSettings, "palette"),
+        "last persisted settings restored the palette",
+      );
+    }
+    assert(serverSettings.description === "later", "last persisted settings lost the latest description");
+    assert(
+      serverSettings.produce_profile === "refreshed-profile",
+      "last persisted settings lost refreshed fields",
+    );
+    assert(
+      harness.STUDIO.paletteProjectSaves.size === 0,
+      "palette save entry remained after refresh and edit",
+    );
+  }
+}
+
+async function testDelayedDescriptionSaveSerializesWithPalette() {
+  for (const nextPalette of [palette("neon"), null]) {
+    const harness = createHarness();
+    const initialSettings = {
+      description: "old",
+      palette: palette("pastel"),
+      produce_profile: "sdxl_photo",
+      note: "keep",
+    };
+    harness.STUDIO.project = {
+      id: "project-desc-late",
+      settings: { ...initialSettings },
+      pins: [],
+    };
+    const firstPatch = deferred();
+    let patchCount = 0;
+    let serverSettings = { ...initialSettings };
+    harness.setApi((call) => {
+      if (call.method === "PATCH" && call.url === "/api/studio/projects/project-desc-late") {
+        patchCount += 1;
+        serverSettings = { ...call.body.settings };
+        if (patchCount === 1) return firstPatch.promise;
+        return Promise.resolve({});
+      }
+      return Promise.resolve({});
+    });
+
+    harness.elements["#studio-project-description"].value = "new";
+    const descriptionSave = harness.controls.saveStudioDescription();
+    await settle();
+    assert(patchCount === 1, "description PATCH did not start");
+    const firstSettings = harness.calls[0].body.settings;
+    assert(firstSettings.description === "new", "first PATCH did not carry the new description");
+    assert(firstSettings.palette.preset === "pastel", "first PATCH did not start from Pastel");
+    assert(firstSettings.note === "keep", "first PATCH dropped unrelated fields");
+
+    harness.controls.saveStudioProjectPalette(nextPalette);
+    assert(harness.timers.size === 1, "palette selection did not schedule the timer");
+    harness.fireAllTimers();
+    await settle();
+    assert(patchCount === 1, "palette PATCH overlapped the delayed description response");
+
+    firstPatch.resolve({});
+    await settle();
+    await descriptionSave;
+    const patchesAfter = harness.calls.filter((call) => call.method === "PATCH");
+    assert(patchesAfter.length === 2, "queued palette PATCH did not follow the description PATCH");
+    const secondSettings = patchesAfter[1].body.settings;
+    assert(secondSettings.description === "new", "palette PATCH restored the older description");
+    assert(secondSettings.note === "keep", "palette PATCH dropped unrelated fields");
+    if (nextPalette) {
+      assert(secondSettings.palette.preset === "neon", "palette PATCH lost Neon");
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(secondSettings, "palette"),
+        "palette PATCH did not clear the palette",
+      );
+    }
+    const active = harness.STUDIO.project.settings;
+    assert(active.description === "new", "active project lost the new description");
+    if (nextPalette) {
+      assert(active.palette.preset === "neon", "active project lost Neon");
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(active, "palette"),
+        "active project restored the cleared palette",
+      );
+    }
+    assert(serverSettings.description === "new", "last persisted settings lost the new description");
+    if (nextPalette) {
+      assert(serverSettings.palette.preset === "neon", "last persisted settings lost Neon");
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(serverSettings, "palette"),
+        "last persisted settings restored the palette",
+      );
+    }
+    assert(
+      harness.STUDIO.paletteProjectSaves.size === 0,
+      "palette save entry remained after completion",
+    );
+
+    harness.elements["#studio-project-description"].value = "later";
+    await harness.controls.saveStudioDescription();
+    const patches = harness.calls.filter((call) => call.method === "PATCH");
+    assert(patches.length === 3, "next description edit did not send one PATCH");
+    const latest = patches[2].body.settings;
+    assert(latest.description === "later", "next description PATCH lost the latest description");
+    assert(latest.note === "keep", "next description PATCH dropped unrelated fields");
+    if (nextPalette) {
+      assert(latest.palette.preset === "neon", "next description PATCH reverted to Pastel");
+      assert(serverSettings.palette.preset === "neon", "last persisted palette reverted");
+    } else {
+      assert(
+        !Object.prototype.hasOwnProperty.call(latest, "palette"),
+        "next description PATCH restored the cleared palette",
+      );
+      assert(
+        !Object.prototype.hasOwnProperty.call(serverSettings, "palette"),
+        "last persisted settings restored the palette",
+      );
+    }
+    assert(
+      serverSettings.description === "later",
+      "last persisted settings lost the latest description",
+    );
+  }
+}
+
 async function testFailedPaletteSaveRetriesOnNextGenerate() {
   const harness = createHarness();
   const neon = palette("neon");
@@ -900,6 +1141,8 @@ async function testGenerateStaysBoundToInitiatingProject() {
   await testDescriptionSaveKeepsRefreshedPalette();
   await testPendingPaletteSurvivesRefreshBeforeSave();
   await testPendingDescriptionDoesNotUndoNewerPaletteEdit();
+  await testDelayedRefreshAfterPaletteSaveKeepsSavedFields();
+  await testDelayedDescriptionSaveSerializesWithPalette();
   await testFailedPaletteSaveRetriesOnNextGenerate();
   await testGenerateStaysBoundToInitiatingProject();
   console.log("Studio palette persistence fixture: PASS");
