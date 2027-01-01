@@ -4,6 +4,7 @@ const STUDIO = {
   recipes: [],
   palettes: [],
   palettesLoaded: null,
+  paletteProjectSaves: new Map(),
   labelEdit: null,
   templates: [],
   project: null,
@@ -49,7 +50,6 @@ const STUDIO_ACTION_ICONS = {
 };
 
 const STUDIO_RAIL_STORAGE = "kiyora_studio_rail";
-let paletteProjectSaveTimer = null;
 const paletteItemSaveTimers = new Map();
 
 function studioRailState() {
@@ -1105,37 +1105,103 @@ function renderStudioBriefPalette(project) {
 function saveStudioProjectPalette(palette) {
   const project = STUDIO.project;
   if (!project) return;
+  if (!STUDIO.paletteProjectSaves) STUDIO.paletteProjectSaves = new Map();
+  const projectId = project.id;
+  let entry = STUDIO.paletteProjectSaves.get(projectId);
+  if (!entry) {
+    entry = {
+      projectId,
+      timer: null,
+      dirty: false,
+      revision: 0,
+      promise: null,
+      error: null,
+      palette: null,
+      settings: null,
+    };
+    entry.flush = () => {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+      if (!entry.promise) {
+        entry.promise = (async () => {
+          while (entry.dirty) {
+            const revision = entry.revision;
+            const base = STUDIO.project?.id === entry.projectId
+              ? (STUDIO.project.settings || {})
+              : (entry.settings || {});
+            const settings = { ...base };
+            if (entry.palette) settings.palette = entry.palette;
+            else delete settings.palette;
+            entry.settings = settings;
+            entry.dirty = false;
+            try {
+              await api(
+                "/api/studio/projects/" + encodeURIComponent(entry.projectId),
+                { method: "PATCH", json: { settings } },
+              );
+              entry.error = null;
+            } catch (error) {
+              entry.error = error;
+              if (!entry.dirty) throw error;
+            }
+            if (entry.revision !== revision) entry.dirty = true;
+          }
+          if (entry.error) throw entry.error;
+        })().finally(() => {
+          entry.promise = null;
+        });
+      }
+      return entry.promise;
+    };
+    STUDIO.paletteProjectSaves.set(projectId, entry);
+  }
   const settings = { ...(project.settings || {}) };
   if (palette) settings.palette = palette;
   else delete settings.palette;
   project.settings = settings;
   const summary = $("#studio-brief-summary");
   if (summary) summary.textContent = studioBriefSummaryText(project);
-  const projectId = project.id;
-  if (paletteProjectSaveTimer) clearTimeout(paletteProjectSaveTimer);
-  paletteProjectSaveTimer = setTimeout(async () => {
-    paletteProjectSaveTimer = null;
-    try {
-      await api("/api/studio/projects/" + encodeURIComponent(projectId), {
-        method: "PATCH",
-        json: { settings },
-      });
-    } catch (error) {
+  entry.palette = palette || null;
+  entry.settings = settings;
+  entry.revision += 1;
+  entry.dirty = true;
+  entry.error = null;
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    entry.flush().catch((error) => {
       toast(error.message, "error");
-    }
+    });
   }, 400);
 }
 
 async function saveStudioDescription() {
-  if (!STUDIO.project) return;
+  const project = STUDIO.project;
+  if (!project) return;
   const value = $("#studio-project-description")?.value.trim() || "";
-  const settings = { ...(STUDIO.project.settings || {}), description: value };
+  const settings = { ...(project.settings || {}), description: value };
+  const pendingPalette = STUDIO.paletteProjectSaves?.get(project.id);
+  if (pendingPalette) {
+    project.settings = settings;
+    pendingPalette.settings = settings;
+    pendingPalette.revision += 1;
+    pendingPalette.dirty = true;
+    pendingPalette.error = null;
+    try {
+      await pendingPalette.flush();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    return;
+  }
   try {
-    await api("/api/studio/projects/" + encodeURIComponent(STUDIO.project.id), {
+    await api("/api/studio/projects/" + encodeURIComponent(project.id), {
       method: "PATCH",
       json: { settings },
     });
-    STUDIO.project.settings = settings;
+    project.settings = settings;
   } catch (error) {
     toast(error.message, "error");
   }
@@ -3103,6 +3169,8 @@ async function draftStudioTakes() {
   STUDIO.draftRequests.add(projectId);
   syncStudioDraftButton();
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
+    if (pendingPalette) await pendingPalette.flush();
     const result = await api(
       "/api/studio/projects/" + encodeURIComponent(projectId) + "/draft",
       {
@@ -3198,6 +3266,8 @@ async function generateStudioItem(item) {
   const references = collectStudioReferences();
   const assets = collectStudioCast();
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(STUDIO.project.id);
+    if (pendingPalette) await pendingPalette.flush();
     const body = { prompt, label, params };
     if (chosenProfile) body.profile = chosenProfile;
     if (references) body.reference_ids = references;
@@ -3310,6 +3380,8 @@ async function batchStudioItems(generate) {
   syncStudioBatchControls();
   button.textContent = generate ? "Queuing…" : "Adding…";
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
+    if (pendingPalette) await pendingPalette.flush();
     const result = await api(
       "/api/studio/projects/" + encodeURIComponent(projectId) + "/batch",
       {
@@ -3579,6 +3651,8 @@ async function toggleStudioBatchPause() {
   STUDIO.batchRequests.set(project.id, { token: Symbol("studio-pause") });
   renderStudioEditPanel();
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(project.id);
+    if (pendingPalette) await pendingPalette.flush();
     const updated = await api(
       "/api/studio/projects/" + encodeURIComponent(project.id) + "/batch-pause",
       { method: "POST", json: { paused } },
@@ -3646,6 +3720,8 @@ async function submitStudioBatchEdit(generate) {
   STUDIO.batchRequests.set(projectId, { token: Symbol("studio-edit") });
   renderStudioEditPanel();
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(projectId);
+    if (pendingPalette) await pendingPalette.flush();
     const result = await api(
       "/api/studio/projects/" + encodeURIComponent(projectId) + "/batch-edit",
       {
@@ -3695,6 +3771,8 @@ async function runStudioPending() {
   STUDIO.batchRequests.set(project.id, { token: Symbol("studio-run") });
   renderStudioEditPanel();
   try {
+    const pendingPalette = STUDIO.paletteProjectSaves?.get(project.id);
+    if (pendingPalette) await pendingPalette.flush();
     const resume = STUDIO.resume.get(project.id);
     const body = resume ? { ...resume.options, item_ids: resume.ids } : {};
     if (!resume && studioIsEdit(project)) {

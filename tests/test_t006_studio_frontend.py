@@ -245,6 +245,18 @@ def test_studio_color_palette_fixture():
     assert result.returncode == 0, result.stderr or result.stdout
     assert "Studio color palette fixture: PASS" in result.stdout
 
+
+def test_studio_palette_persistence_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-palette-persistence-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio palette persistence fixture: PASS" in result.stdout
+
 def test_studio_extract_controls_are_wired():
     js = (ROOT / "static/studio.js").read_text()
     css = (ROOT / "static/app.css").read_text()
