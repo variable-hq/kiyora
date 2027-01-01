@@ -557,3 +557,53 @@ async def test_studio_extract_tool_rejects_foreign_job_id(fake, make_api):
     with pytest.raises(AgentToolError, match="not a Studio extraction"):
         await run(make_api(), "kiyora_studio_extract", project_id="p1", job_id="j1")
     assert not fake.posts
+
+
+async def test_studio_extract_tool_treats_removed_old_member_as_filed(fake, make_api):
+    fake.extract_jobs["old-job"] = {
+        "project_id": "p1",
+        "status": "succeeded",
+        "name": "Red chair",
+        "target": "the red chair",
+        "params": {"extract": {
+            "target": "the red chair",
+            "name": "Red chair",
+            "item_id": "i1",
+            "filed_asset_id": "removed-asset",
+        }},
+    }
+    fake.empty_filing_detail = True
+    data = await run(
+        make_api(), "kiyora_studio_extract", project_id="p1", job_id="old-job",
+    )
+    assert data["filing"] == "done"
+    assert "asset" not in data and data.get("error") is None and "note" not in data
+    assert not _extract_posts(fake)
+    assert fake.filed_assets == {}
+    filing = [
+        body for method, path, body in fake.calls
+        if method == "POST" and path == "/api/studio/projects/p1/assets"
+    ]
+    assert filing == [{"job_id": "old-job"}]
+
+
+async def test_studio_extract_tool_keeps_unmarked_missing_filing_retryable(fake, make_api):
+    fake.extract_jobs["unfiled-job"] = {
+        "project_id": "p1",
+        "status": "succeeded",
+        "name": "Red chair",
+        "target": "the red chair",
+        "params": {"extract": {
+            "target": "the red chair",
+            "name": "Red chair",
+            "item_id": "i1",
+        }},
+    }
+    fake.empty_filing_detail = True
+    data = await run(
+        make_api(), "kiyora_studio_extract", project_id="p1", job_id="unfiled-job",
+    )
+    assert data["filing"] == "failed"
+    assert data["error"] == "The cut-out was not filed."
+    assert "job_id" in data["note"]
+    assert not _extract_posts(fake)

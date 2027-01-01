@@ -110,6 +110,7 @@ class FakeKiyora:
         self.extract_status = "succeeded"
         self.asset_failures = 0
         self.already_filed = False
+        self.empty_filing_detail = False
         self.filed_assets: dict[str, dict[str, Any]] = {}
 
     @staticmethod
@@ -218,6 +219,7 @@ class FakeKiyora:
                     "profile": "flux3_edit",
                     "source": "studio-extract",
                     "project_id": entry["project_id"],
+                    "params": entry.get("params", {}),
                 })
         if (
             path.startswith("/api/studio/projects/")
@@ -250,6 +252,10 @@ class FakeKiyora:
                 return httpx.Response(500, json={"detail": "filing failed"})
             project_id = path.split("/")[4]
             job_id = (body or {}).get("job_id", "")
+            if self.empty_filing_detail:
+                return httpx.Response(200, json={
+                    "id": project_id, "assets": [], "extractions": [],
+                })
             entry = self.extract_jobs.get(job_id, {})
             if not self.already_filed and job_id not in self.filed_assets:
                 self.filed_assets[job_id] = {

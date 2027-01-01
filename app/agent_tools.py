@@ -1135,6 +1135,19 @@ async def kiyora_studio_apply_recipe(
     return slim_project(project, api.base)
 
 
+def _extract_filed_marker(job: Any) -> str:
+    """The durable filing marker on an extraction job snapshot, if any."""
+    if not isinstance(job, dict):
+        return ""
+    params = job.get("params")
+    if not isinstance(params, dict):
+        return ""
+    extract = params.get("extract")
+    if not isinstance(extract, dict):
+        return ""
+    return str(extract.get("filed_asset_id") or "")
+
+
 @_tool(writes=True)
 async def kiyora_studio_extract(
     api: AgentAPI,
@@ -1218,6 +1231,14 @@ async def kiyora_studio_extract(
         None,
     )
     if entry and entry.get("filed"):
+        return {**finished, "filing": "done"}
+    if _extract_filed_marker(reference):
+        return {**finished, "filing": "done"}
+    try:
+        latest = await api.job(finished["id"])
+    except AgentToolError:
+        latest = None
+    if _extract_filed_marker(latest):
         return {**finished, "filing": "done"}
     return {
         **finished,
