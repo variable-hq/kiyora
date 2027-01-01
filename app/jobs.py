@@ -3337,24 +3337,50 @@ class JobManager:
         started = time.monotonic()
         created: list[Path] = []
         graded_outputs: list[str] = []
+        originals = {(config.OUTPUT_DIR / relative).resolve() for relative in outputs}
+        reserved: set[Path] = set()
+        tasks: list[tuple[str, Path | None, Path | None]] = []
+        for relative in outputs:
+            kind = media.classify(None, relative)
+            if kind not in {"image", "video"}:
+                tasks.append((relative, None, None))
+                continue
+            source = config.OUTPUT_DIR / relative
+            suffix = ".png" if kind == "image" else ".mp4"
+            attempt = 1
+            destination: Path | None = None
+            while destination is None:
+                stem = f"{source.stem}_graded" + ("" if attempt == 1 else f"_{attempt}")
+                candidate = source.with_name(f"{stem}{suffix}")
+                resolved = candidate.resolve()
+                if (
+                    resolved not in originals
+                    and resolved not in reserved
+                    and not candidate.exists()
+                ):
+                    reserved.add(resolved)
+                    destination = candidate
+                else:
+                    attempt += 1
+            tasks.append((relative, source, destination))
         try:
-            for relative in outputs:
+            for relative, source, destination in tasks:
                 if self._job_cancelled(job_id):
                     self._cleanup_outputs(created)
                     owned = self._owned_outputs.get(job_id)
                     if owned:
                         owned.difference_update(created)
                     return [], None
-                kind = media.classify(None, relative)
-                if kind not in {"image", "video"}:
+                if source is None or destination is None:
                     graded_outputs.append(relative)
                     continue
-                source = config.OUTPUT_DIR / relative
-                suffix = ".png" if kind == "image" else ".mp4"
-                destination = source.with_name(f"{source.stem}_graded{suffix}")
+                if destination.exists():
+                    raise color_palette.PaletteError(
+                        f"Refusing to overwrite {destination.name}"
+                    )
                 created.append(destination)
                 self._owned_outputs.setdefault(job_id, set()).add(destination)
-                if kind == "image":
+                if media.classify(None, relative) == "image":
                     await asyncio.to_thread(
                         color_palette.grade_image,
                         source,

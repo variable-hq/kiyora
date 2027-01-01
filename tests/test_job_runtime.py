@@ -3685,6 +3685,162 @@ async def test_graded_outputs_replace_originals_and_keep_them(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("names", "expected_tail"),
+    [
+        (
+            ("image.png", "image_graded.png"),
+            ("image_graded_2.png", "image_graded_graded.png"),
+        ),
+        (("image.png", "image.jpg"), ("image_graded.png", "image_graded_2.png")),
+    ],
+)
+async def test_graded_siblings_avoid_originals_and_each_other(
+    temp_db_for_api, monkeypatch, names, expected_tail,
+):
+    from PIL import Image
+
+    import app.main as main
+    from app import config
+
+    calls: list[str] = []
+    worker = _manager(
+        monkeypatch,
+        main,
+        FakeBackend(FakeComfyClient(calls)),
+        FakeAssistantProvider(calls),
+    )
+    job = _job_with_palette_grade(
+        temp_db_for_api,
+        "graded-collision",
+        plan=_palette_plan(strength=0),
+    )
+    output_dir = config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    originals = []
+    original_bytes = {}
+    for name, color in zip(names, [(220, 40, 40), (40, 80, 220)], strict=True):
+        path = output_dir / name
+        Image.new("RGB", (8, 8), color).save(path)
+        original_bytes[name] = path.read_bytes()
+        originals.append(f"{job['id']}/{name}")
+
+    async def save_outputs(*args, **kwargs):
+        return originals
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == [f"{job['id']}/{name}" for name in expected_tail]
+    assert len(set(saved["outputs"])) == 2
+    assert not set(saved["outputs"]) & set(originals)
+    for name, expected in zip(names, expected_tail, strict=True):
+        assert (output_dir / name).read_bytes() == original_bytes[name]
+        assert (output_dir / expected).is_file()
+    expected_pixels = [
+        Image.open(output_dir / name).convert("RGB").getpixel((0, 0))
+        for name in names
+    ]
+    actual_pixels = [
+        Image.open(config.OUTPUT_DIR / rel).convert("RGB").getpixel((0, 0))
+        for rel in saved["outputs"]
+    ]
+    for actual, expected in zip(actual_pixels, expected_pixels, strict=True):
+        assert all(abs(a - b) <= 2 for a, b in zip(actual, expected, strict=True))
+    assert saved["metrics"]["palette_grade"]["originals"] == originals
+
+
+@pytest.mark.asyncio
+async def test_graded_sibling_skips_an_existing_file(
+    temp_db_for_api, monkeypatch,
+):
+    from PIL import Image
+
+    import app.main as main
+    from app import config
+
+    calls: list[str] = []
+    worker = _manager(
+        monkeypatch,
+        main,
+        FakeBackend(FakeComfyClient(calls)),
+        FakeAssistantProvider(calls),
+    )
+    job = _job_with_palette_grade(temp_db_for_api, "grade-existing")
+    output_dir = config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    original = output_dir / "image.png"
+    Image.new("RGB", (8, 8), (200, 60, 20)).save(original)
+    existing = output_dir / "image_graded.png"
+    existing.write_bytes(b"existing")
+    originals = [f"{job['id']}/image.png"]
+
+    async def save_outputs(*args, **kwargs):
+        return originals
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == [f"{job['id']}/image_graded_2.png"]
+    assert existing.read_bytes() == b"existing"
+    assert original.is_file()
+
+
+@pytest.mark.asyncio
+async def test_grade_failure_preserves_colliding_original_and_removes_partials(
+    temp_db_for_api, monkeypatch,
+):
+    import app.main as main
+    from app import color_palette, config
+
+    calls: list[str] = []
+    worker = _manager(
+        monkeypatch,
+        main,
+        FakeBackend(FakeComfyClient(calls)),
+        FakeAssistantProvider(calls),
+    )
+    job = _job_with_palette_grade(temp_db_for_api, "grade-collision-fail")
+    output_dir = config.OUTPUT_DIR / job["id"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    first = output_dir / "image.png"
+    second = output_dir / "image_graded.png"
+    first.write_bytes(b"first-original")
+    second.write_bytes(b"second-original")
+    originals = [f"{job['id']}/image.png", f"{job['id']}/image_graded.png"]
+
+    async def save_outputs(*args, **kwargs):
+        return originals
+
+    graded: list[str] = []
+
+    def failing_grade(src, dst, palette):
+        graded.append(str(dst))
+        if len(graded) == 2:
+            Path(dst).write_bytes(b"partial")
+            raise color_palette.PaletteError("second output failed")
+        Path(dst).write_bytes(b"graded")
+
+    monkeypatch.setattr(worker, "_save_outputs", save_outputs)
+    monkeypatch.setattr(color_palette, "grade_image", failing_grade)
+    await worker._run(job)
+
+    saved = temp_db_for_api.get_job(job["id"])
+    assert saved["status"] == "succeeded"
+    assert saved["outputs"] == originals
+    assert first.read_bytes() == b"first-original"
+    assert second.read_bytes() == b"second-original"
+    assert sorted(path.name for path in output_dir.iterdir()) == [
+        "image.png", "image_graded.png",
+    ]
+    assert "second output failed" in saved["metrics"]["palette_grade"]["error"]
+
+
+@pytest.mark.asyncio
 async def test_area_edit_jobs_are_not_graded(temp_db_for_api, monkeypatch):
     import app.main as main
 
