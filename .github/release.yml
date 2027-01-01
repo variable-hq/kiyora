@@ -1,0 +1,18 @@
+# Categories for GitHub's automatically generated release notes.
+# Unlabelled pull requests fall into the final catch-all.
+# See docs/project/releasing.md for the reviewed release-note workflow.
+changelog:
+  categories:
+    - title: Added
+      labels:
+        - enhancement
+    - title: Fixed
+      labels:
+        - bug
+        - accessibility
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other changes
+      labels:
+        - "*"

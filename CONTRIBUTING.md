@@ -215,9 +215,14 @@ from a branch cut from `main`. There are no release branches.
   between is an ordinary pull request whose squash commit becomes the new cut-off,
   and the release gates are repeated.
 - **Release record:** the release pull request states the cut-off commit, the pull
-  requests included and anything held back. GitHub Releases is the changelog.
+  requests included and anything held back, and carries the proposed user-facing
+  release notes for review. GitHub Releases is the single canonical changelog:
+  there is no `CHANGELOG.md` and individual feature pull requests do not update a
+  shared changelog. Release notes follow the standard structure and review flow
+  in [docs/project/releasing.md](docs/project/releasing.md#release-notes);
+  publish the reviewed text to GitHub Releases.
 
-The gates and commands are in
+The gates, release-note workflow and commands are in
 [docs/project/releasing.md](docs/project/releasing.md).
 
 ## Exceptions

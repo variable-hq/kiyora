@@ -14,6 +14,9 @@ helps with prompts, projects and fixing the stack.
 - **Light to run** — one Python package and SQLite, with a browser UI that needs no
   build step. One GPU job runs at a time, by design.
 
+Release notes and the changelog for each version are on
+[GitHub Releases](https://github.com/variable-hq/kiyora/releases).
+
 ```
 ┌──────────────┐   HTTP/SSE   ┌──────────┐   REST + WS   ┌─────────┐
 │  Browser UI  │ ───────────► │ Kiyora   │ ────────────► │ ComfyUI │
