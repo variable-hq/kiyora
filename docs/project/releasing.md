@@ -269,8 +269,11 @@ without rewriting `main`:
 1. Inspect the difference with `git diff "$head" "$merge"`.
 2. Open a pull request merging `main` into `develop` with a normal merge commit,
    then revert there anything that should not ship.
-3. Repeat the release from step 3. The version is still unused because nothing was
-   tagged.
+3. After that pull request lands, record its merge commit as the replacement
+   `head`, then restart at Release step 2 to regenerate the inventory and notes
+   from the previous tag through the replacement cut-off before drafting the
+   replacement release pull request. The version is still unused because nothing
+   was tagged.
 
 For a hotfix, do not take the replacement from `develop`. Before merging, merge
 `main` into the hotfix branch and repeat the gates. After merging, start a new
