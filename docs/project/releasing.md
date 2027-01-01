@@ -142,24 +142,42 @@ and requires owner authorization.
    `Not verified:`. Include the full comparison URL.
 
 4. **Review the notes in the release pull request.** Include the proposed notes
-   verbatim in the release pull request body alongside the cut-off, included
-   pull requests and anything held back. Review and edit them there; the release
-   pull request is the reviewable draft and release record. Do not commit the
-   notes or a historical changelog.
+   verbatim in the release pull request body under `## Proposed release notes`
+   alongside the cut-off, included pull requests and anything held back. Review
+   and edit them there; the release pull request is the reviewable draft and
+   release record. Do not commit the notes or a historical changelog.
 
-5. **Publish the approved notes with the verified annotated tag.** Follow
-   [Release](#release) step 5, passing the reviewed file through `--notes-file`.
-   Do not pass `--generate-notes` when publishing: combining it with
-   `--notes-file` prepends the curated text to a second generated pull-request
-   list underneath it. The reviewed file must be the complete release body.
+5. **Sync the approved notes back into the temporary file before tagging.**
+   Review edits in the pull request body do not update the local draft. With
+   `pr` set to the release pull request number, fetch the final body, copy the
+   approved release-note section from it into `"$notes"` to replace the draft,
+   and compare the saved text with the reviewed section in the pull request
+   before tagging.
 
-6. **Verify the published release and comparison link.** Confirm the release is
-   published, its title is `Kiyora X.Y.Z`, its body matches the reviewed notes
+   ```sh
+   gh pr view "$pr" -R variable-hq/kiyora --json body --jq .body \
+     > "$scratch/pr-body-final.md"
+   ```
+
+   Read `"$notes"` against `"$scratch/pr-body-final.md"` and confirm the two
+   notes texts match and contain no release-record text. A manual check is
+   sufficient. If the cut-off changes, regenerate the inventory and notes from
+   the new cut-off by restarting at step 2.
+
+6. **Publish the approved notes with the verified annotated tag.** Follow
+   [Release](#release) step 6, passing the synced `"$notes"` file through
+   `--notes-file`. Do not pass `--generate-notes` when publishing: combining it
+   with `--notes-file` prepends the curated text to a second generated
+   pull-request list underneath it. The synced file must be the complete
+   release body.
+
+7. **Verify the published release and comparison link.** Confirm the release is
+   published, its `name` is `Kiyora X.Y.Z`, its body matches the reviewed notes
    with no duplicate generated list, and the comparison from `$prev` resolves.
 
    ```sh
    gh release view vX.Y.Z -R variable-hq/kiyora \
-     --json url,tagName,isDraft,isPrerelease,body
+     --json name,url,tagName,isDraft,isPrerelease,body
    gh api "repos/variable-hq/kiyora/compare/$prev...vX.Y.Z" --jq .status
    ```
 
@@ -176,8 +194,9 @@ and requires owner authorization.
    the [release-note workflow](#workflow). Keep `notes` and the release
    pull-request body in temporary files outside the repository.
 3. Write the cut-off, included and held-back pull requests, and the proposed
-   release notes to `$scratch/release-pr.md`, then open the release pull request
-   with them in its body. Review the notes there during the gates.
+   release notes under `## Proposed release notes` to
+   `$scratch/release-pr.md`, then open the release pull request with them in its
+   body. Review the notes there during the gates.
 
    ```sh
    gh pr create -R variable-hq/kiyora --base main --head develop \
@@ -195,15 +214,23 @@ and requires owner authorization.
      --wheel "$out"/*.whl --sdist "$out"/*.tar.gz --history-ref HEAD
    ```
 
-5. Merge with a merge commit, never a squash, verify, then tag and publish. Any
-   new commit on `develop` changes the head and invalidates the gates above.
+5. Sync the final approved notes from the release pull request body back into
+   `"$notes"` and compare them with the reviewed text before merging or tagging,
+   as described in step 5 of the [release-note workflow](#workflow). Any new
+   commit on `develop` changes the head and invalidates the gates above; if the
+   cut-off changes, restart at step 2 so the inventory and notes are refreshed.
 
    ```sh
    git fetch upstream
    pr=<release PR number>
    head=<cut-off, full SHA>
    notes="$scratch/notes.md"
+   ```
 
+6. Merge with a merge commit, never a squash, verify, then tag and publish with
+   the synced notes file.
+
+   ```sh
    # Before merging: the merge result must be exactly the reviewed tree.
    test "$(git merge-tree --write-tree upstream/main "$head")" \
        = "$(git rev-parse "$head^{tree}")" &&
@@ -225,10 +252,10 @@ and requires owner authorization.
        --title "Kiyora X.Y.Z" --notes-file "$notes"
    ```
 
-   Verify the published release and comparison link as described in step 6 of
+   Verify the published release and comparison link as described in step 7 of
    the [release-note workflow](#workflow).
 
-6. Resume merges into `develop`. No merge back from `main` is needed.
+7. Resume merges into `develop`. No merge back from `main` is needed.
 
 ## When a check fails
 
@@ -253,9 +280,10 @@ is intended) and repeat the release.
 ## Hotfix
 
 Branch `hotfix/X.Y.Z` from `main`, bump the patch and open a pull request into
-`main`. Apply the same gates, release-note preparation and step 5 publication,
+`main`. Apply the same gates, release-note preparation and step 6 publication,
 with the hotfix head as `head` and the previous published tag as `prev`. Prepare
-and review the hotfix notes in the hotfix pull request. Then open a pull request
-from `main` into `develop`. If that conflicts, merge `main` into a work branch
-from `develop` and open the pull request from there. Either way, use a normal
-merge commit, never a squash.
+and review the hotfix notes in the hotfix pull request, then sync them back into
+the temporary file before tagging. Then open a pull request from `main` into
+`develop`. If that conflicts, merge `main` into a work branch from `develop` and
+open the pull request from there. Either way, use a normal merge commit, never a
+squash.
