@@ -2008,6 +2008,23 @@ def test_comfy_client_posts_model_unload():
     assert result.freed_bytes == 200 * 1024 * 1024
 
 
+def _install_fake_comfy_clock(monkeypatch) -> dict[str, float]:
+    import app.comfy as comfy
+
+    clock = {"now": 100.0}
+
+    async def fake_sleep(delay):
+        clock["now"] += max(0.0, delay)
+
+    monkeypatch.setattr(comfy, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(
+        comfy,
+        "asyncio",
+        SimpleNamespace(sleep=fake_sleep, timeout=asyncio.timeout),
+    )
+    return clock
+
+
 def test_comfy_client_reports_unavailable_vram_telemetry_truthfully():
     def handler(request):
         if request.url.path == "/system_stats":
@@ -2036,11 +2053,14 @@ def test_comfy_client_reports_unavailable_vram_telemetry_truthfully():
     assert result.warning
 
 
-def test_comfy_client_reports_unchanged_vram_truthfully():
+def test_comfy_client_reports_unchanged_vram_truthfully(monkeypatch):
+    _install_fake_comfy_clock(monkeypatch)
     calls: list[str] = []
 
     def handler(request):
         calls.append(request.url.path)
+        # A slow unload response must not consume the polling deadline.
+        time.sleep(0.075)
         return httpx.Response(200, json={"ok": True})
 
     async def vram_free(*, timeout_s):
@@ -2089,20 +2109,8 @@ def test_comfy_client_tolerates_a_failed_unload_poll(
     expected,
     monkeypatch,
 ):
-    import app.comfy as comfy
-
     polls = {"count": 0}
-    clock = {"now": 100.0}
-
-    async def fake_sleep(delay):
-        clock["now"] += max(0.0, delay)
-
-    monkeypatch.setattr(comfy, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
-    monkeypatch.setattr(
-        comfy,
-        "asyncio",
-        SimpleNamespace(sleep=fake_sleep, timeout=asyncio.timeout),
-    )
+    _install_fake_comfy_clock(monkeypatch)
 
     async def run():
         client = ComfyClient(base_url="https://gpu.example")
@@ -2511,6 +2519,15 @@ async def test_stall_watchdog_ignores_slow_but_progressing_job(
         "time",
         SimpleNamespace(monotonic=lambda: clock["now"]),
     )
+    original_watch = jobs.ProgressWatch
+
+    def watch_on_test_clock():
+        return original_watch(
+            started_at=clock["now"],
+            last_progress_at=clock["now"],
+        )
+
+    monkeypatch.setattr(jobs, "ProgressWatch", watch_on_test_clock)
     tick = asyncio.Event()
     acked = asyncio.Event()
     history_calls = 0
