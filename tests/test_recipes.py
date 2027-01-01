@@ -142,6 +142,29 @@ def test_legacy_prompt_suffix_reads_as_style():
     assert "prompt_suffix" not in entries[0]
 
 
+def test_public_recipe_adds_alias_without_mutating_stored_entry():
+    entry = recipes.upsert({
+        "name": "Alias",
+        "profile": "sdxl_fast",
+        "style": "soft light",
+    })
+    public = recipes.public_recipe(entry)
+    assert public["style"] == "soft light"
+    assert public["prompt_suffix"] == "soft light"
+    assert "prompt_suffix" not in entry
+    assert "prompt_suffix" not in recipes.load()[0]
+
+    template = recipes.upsert({
+        "name": "Template",
+        "profile": "sdxl_fast",
+        "style": "anime {prompt}",
+    })
+    public_template = recipes.public_recipe(template)
+    assert public_template["style"] == "anime {prompt}"
+    assert "prompt_suffix" not in public_template
+    assert "prompt_suffix" not in template
+
+
 def test_from_job_captures_style_and_user_prompt():
     entry = recipes.from_job({
         "id": "abcdef123456",

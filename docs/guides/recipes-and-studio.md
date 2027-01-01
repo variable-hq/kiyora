@@ -39,9 +39,25 @@ so retry and stale-job recall compose the Style once from the user part.
 
 The optional `prompt` field is a **Starter prompt**: applying the recipe fills
 the prompt box with it when present, and the box edits only the user's text.
-`prompt_suffix` is a legacy input alias for `style`: existing recipes load as
-`style`, and `POST /api/recipes` still accepts it, but recipes only write
-`style`.
+
+`style` and `style_negative` are the canonical recipe fields, both in storage
+and on recipe responses. `prompt_suffix` remains a deprecated compatibility
+alias for older API consumers: existing recipe files with `prompt_suffix` load
+into `style` without rewriting the file, and `POST /api/recipes` (and recipe
+import, which uses the same body) accepts `prompt_suffix` when `style` is
+absent. Recipe responses from `GET /api/recipes`, `POST /api/recipes` and
+`POST /api/recipes/from-job/{id}` include `prompt_suffix` with the current
+`style` value for suffix-compatible recipes, while stored recipes contain only
+`style` and `style_negative`. When a request provides both fields, the explicit
+`style` wins; an explicitly empty `style` clears the Style even if
+`prompt_suffix` is present. `prompt_suffix`-only payloads still create and
+update recipes, and legacy recipes keep their original suffix value.
+
+A Style containing `{prompt}` is a template, not an appended suffix, so legacy
+suffix-only consumers cannot reproduce its substitution semantics. Responses
+for such recipes omit `prompt_suffix` instead of returning the template text as
+an equivalent suffix; consumers should read `style` for those recipes. There is
+no automatic migration or rewrite of recipe data.
 
 Recipes live in the **Recipes** tray above Prompt in the Create panel. Save the
 current configuration or apply a recipe with its check icon; the item's icon

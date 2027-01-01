@@ -47,6 +47,22 @@ def _normalize_style(entry: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def public_recipe(recipe: dict[str, Any]) -> dict[str, Any]:
+    """Return a response copy with the deprecated prompt_suffix alias.
+
+    The stored recipe stays canonical. Styles containing the template
+    placeholder cannot be represented as a legacy suffix, so the alias is
+    omitted instead of returning an incompatible value.
+    """
+    item = dict(recipe)
+    style = str(item.get("style") or "")
+    if prompt_style.PLACEHOLDER in style:
+        item.pop("prompt_suffix", None)
+    else:
+        item["prompt_suffix"] = style
+    return item
+
+
 def load() -> list[dict[str, Any]]:
     path = _path()
     if not path.exists():
@@ -83,7 +99,7 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
         "profile": str(payload.get("profile") or "").strip(),
         "presets": {str(k): str(v) for k, v in presets.items()},
         "params": {k: v for k, v in params.items()
-                   if k not in {"loras", "lora_mode", "presets", "trigger_injected", "style"}},
+                   if k not in {"loras", "lora_mode", "presets", "trigger_injected", "style", "prompt_suffix"}},
         "loras": [
             {"id": str(item.get("id")), "weight": float(item.get("weight") or 0.8)}
             for item in loras if isinstance(item, dict) and item.get("id")

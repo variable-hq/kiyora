@@ -6952,7 +6952,12 @@ async def stitch_clips(payload: dict):
 
 @app.get("/api/recipes")
 async def list_recipes():
-    return {"recipes": _allowed_recipes()}
+    return {
+        "recipes": [
+            recipes.public_recipe(item)
+            for item in _allowed_recipes()
+        ]
+    }
 
 
 @app.post("/api/recipes")
@@ -6960,9 +6965,10 @@ async def save_recipe(payload: dict):
     if payload.get("profile") and not _recipe_allowed(payload):
         raise HTTPException(403, "Recipe contains unavailable rated content")
     try:
-        return recipes.upsert(payload)
+        entry = recipes.upsert(payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    return recipes.public_recipe(entry)
 
 
 @app.delete("/api/recipes/{recipe_id}")
@@ -6984,9 +6990,10 @@ async def recipe_from_job(job_id: str, payload: dict | None = None):
     if prompt is not None and not isinstance(prompt, str):
         raise HTTPException(400, "prompt must be a string")
     try:
-        return recipes.from_job(job, name, recipe_id=recipe_id, prompt=prompt)
+        entry = recipes.from_job(job, name, recipe_id=recipe_id, prompt=prompt)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    return recipes.public_recipe(entry)
 
 
 @app.get("/api/sessions")

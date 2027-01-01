@@ -946,10 +946,214 @@ def test_recipe_import_uses_the_post_body_schema(temp_db_for_api, tmp_path, monk
         assert entry["prompt"] == payload["prompt"]
         assert entry["loras"] == payload["loras"]
         assert entry["references"] == payload["references"]
+        assert entry["style"] == "soft window light"
+        assert entry["prompt_suffix"] == "soft window light"
         listed = client.get("/api/recipes").json()["recipes"]
         assert [item["id"] for item in listed] == [entry["id"]]
+        assert listed[0]["style"] == "soft window light"
+        assert listed[0]["prompt_suffix"] == "soft window light"
+        stored = json.loads((tmp_path / "recipes.json").read_text())["recipes"]
+        assert stored[0]["style"] == "soft window light"
+        assert "prompt_suffix" not in stored[0]
         invalid = client.post("/api/recipes", json={"name": "No profile"})
         assert invalid.status_code == 400
+
+
+def test_legacy_recipe_response_keeps_prompt_suffix_and_original_file(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import config
+    from app.main import app
+
+    path = tmp_path / "recipes.json"
+    monkeypatch.setattr(config, "RECIPES_FILE", path)
+    original = json.dumps({"recipes": [{
+        "id": "legacy-1",
+        "name": "Legacy portrait",
+        "profile": "sdxl_fast",
+        "prompt": "a portrait",
+        "prompt_suffix": "film grain",
+    }]}, indent=2) + "\n"
+    path.write_text(original, encoding="utf-8")
+
+    with TestClient(app) as client:
+        response = client.get("/api/recipes")
+
+    assert response.status_code == 200
+    recipe = response.json()["recipes"][0]
+    assert recipe["id"] == "legacy-1"
+    assert recipe["style"] == "film grain"
+    assert recipe["style_negative"] == ""
+    assert recipe["prompt_suffix"] == "film grain"
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_legacy_prompt_suffix_create_and_update_use_canonical_storage(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import config
+    from app.main import app
+
+    path = tmp_path / "recipes.json"
+    monkeypatch.setattr(config, "RECIPES_FILE", path)
+    with TestClient(app) as client:
+        created = client.post("/api/recipes", json={
+            "name": "Legacy create",
+            "profile": "sdxl_fast",
+            "prompt": "a fox",
+            "prompt_suffix": "soft light",
+            "params": {"steps": 20, "prompt_suffix": "duplicate"},
+        })
+        assert created.status_code == 200, created.text
+        entry = created.json()
+        assert entry["style"] == "soft light"
+        assert entry["style_negative"] == ""
+        assert entry["prompt_suffix"] == "soft light"
+        stored = json.loads(path.read_text())["recipes"]
+        assert stored[0]["style"] == "soft light"
+        assert "prompt_suffix" not in stored[0]
+        assert stored[0]["params"] == {"steps": 20}
+
+        updated = client.post("/api/recipes", json={
+            "id": entry["id"],
+            "name": "Legacy update",
+            "profile": "sdxl_fast",
+            "prompt": "a fox",
+            "prompt_suffix": "film grain",
+        })
+        assert updated.status_code == 200, updated.text
+        body = updated.json()
+        assert body["style"] == "film grain"
+        assert body["style_negative"] == ""
+        assert body["prompt_suffix"] == "film grain"
+        stored = json.loads(path.read_text())["recipes"]
+        assert stored[0]["style"] == "film grain"
+        assert "prompt_suffix" not in stored[0]
+
+
+def test_recipe_style_and_prompt_suffix_precedence_and_clear(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import config
+    from app.main import app
+
+    path = tmp_path / "recipes.json"
+    monkeypatch.setattr(config, "RECIPES_FILE", path)
+    with TestClient(app) as client:
+        both = client.post("/api/recipes", json={
+            "name": "Precedence",
+            "profile": "sdxl_fast",
+            "style": "anime",
+            "style_negative": "photo",
+            "prompt_suffix": "soft light",
+        })
+        assert both.status_code == 200, both.text
+        entry = both.json()
+        assert entry["style"] == "anime"
+        assert entry["style_negative"] == "photo"
+        assert entry["prompt_suffix"] == "anime"
+
+        cleared = client.post("/api/recipes", json={
+            "id": entry["id"],
+            "name": "Precedence",
+            "profile": "sdxl_fast",
+            "style": "",
+            "prompt_suffix": "soft light",
+        })
+        assert cleared.status_code == 200, cleared.text
+        body = cleared.json()
+        assert body["style"] == ""
+        assert body["prompt_suffix"] == ""
+        listed = client.get("/api/recipes").json()["recipes"]
+        assert listed[0]["style"] == ""
+        assert listed[0]["prompt_suffix"] == ""
+        stored = json.loads(path.read_text())["recipes"]
+        assert stored[0]["style"] == ""
+        assert "prompt_suffix" not in stored[0]
+
+
+def test_legacy_read_modify_write_does_not_restore_cleared_style(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import config
+    from app.main import app
+
+    path = tmp_path / "recipes.json"
+    monkeypatch.setattr(config, "RECIPES_FILE", path)
+    path.write_text(json.dumps({"recipes": [{
+        "id": "legacy-2",
+        "name": "Legacy round trip",
+        "description": "Keep this",
+        "profile": "sdxl_fast",
+        "prompt": "a fox",
+        "presets": {"quality": "standard"},
+        "params": {},
+        "loras": [],
+        "references": [],
+        "lora_mode": "off",
+        "negative": "blurry",
+        "prompt_suffix": "film grain",
+    }]}, indent=2) + "\n", encoding="utf-8")
+
+    with TestClient(app) as client:
+        recipe = client.get("/api/recipes").json()["recipes"][0]
+        payload = {
+            key: value for key, value in recipe.items()
+            if key not in {"created_at", "updated_at"}
+        }
+        round_trip = client.post("/api/recipes", json=payload)
+        assert round_trip.status_code == 200, round_trip.text
+        assert round_trip.json()["style"] == "film grain"
+        assert round_trip.json()["prompt_suffix"] == "film grain"
+
+        payload["style"] = ""
+        cleared = client.post("/api/recipes", json=payload)
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["style"] == ""
+        assert cleared.json()["prompt_suffix"] == ""
+        assert cleared.json()["description"] == "Keep this"
+        stored = json.loads(path.read_text())["recipes"]
+        assert stored[0]["style"] == ""
+        assert "prompt_suffix" not in stored[0]
+
+
+def test_template_style_response_omits_incompatible_prompt_suffix(
+    temp_db_for_api,
+    tmp_path,
+    monkeypatch,
+):
+    from app import config
+    from app.main import app
+
+    path = tmp_path / "recipes.json"
+    monkeypatch.setattr(config, "RECIPES_FILE", path)
+    with TestClient(app) as client:
+        created = client.post("/api/recipes", json={
+            "name": "Template style",
+            "profile": "sdxl_fast",
+            "prompt": "a fox",
+            "style": "anime {prompt}, cel shading",
+            "style_negative": "photo",
+        })
+        assert created.status_code == 200, created.text
+        entry = created.json()
+        assert entry["style"] == "anime {prompt}, cel shading"
+        assert entry["style_negative"] == "photo"
+        assert "prompt_suffix" not in entry
+        listed = client.get("/api/recipes").json()["recipes"]
+        assert listed[0]["style"] == "anime {prompt}, cel shading"
+        assert "prompt_suffix" not in listed[0]
+        stored = json.loads(path.read_text())["recipes"]
+        assert stored[0]["style"] == "anime {prompt}, cel shading"
+        assert "prompt_suffix" not in stored[0]
 
 
 def test_browser_state_resolves_active_recipe_style(temp_db_for_api, tmp_path, monkeypatch):
@@ -1071,8 +1275,12 @@ def test_update_recipe_from_job_by_id(temp_db_for_api, tmp_path, monkeypatch):
     assert entry["description"] == "Keep me"
     assert entry["prompt"] == "a portrait"
     assert entry["style"] == "soft light"
+    assert entry["prompt_suffix"] == "soft light"
     assert entry["presets"] == {"aspect": "2:3"}
     assert entry["negative"] == "blurry"
+    stored = json.loads((tmp_path / "recipes.json").read_text())["recipes"]
+    assert stored[0]["style"] == "soft light"
+    assert "prompt_suffix" not in stored[0]
     assert missing.status_code == 404
 
 
