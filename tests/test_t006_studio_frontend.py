@@ -192,7 +192,7 @@ def test_studio_collect_params_preserves_recipe_look_keys():
 
     for key in (
         "negative", "prompt_suffix", "style", "style_negative", "loras", "lora_mode",
-        "seed", "region",
+        "seed", "region", "palette",
     ):
         assert f'"{key}"' in js.split("const preserved = new Set([", 1)[1].split("]);", 1)[0]
     assert "function studioItemProfileChoice(item)" in js
@@ -218,3 +218,29 @@ def test_studio_recipe_shows_style_rows_and_style_help():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "Studio recipe style fixture: PASS" in result.stdout
+
+
+def test_studio_palette_controls_are_wired():
+    html = (ROOT / "templates/index.html").read_text()
+    studio_js = (ROOT / "static/studio.js").read_text()
+    main_py = (ROOT / "app/main.py").read_text()
+
+    assert 'id="studio-palette"' in html
+    assert "studio-color-palette.js" in html
+    assert "studio-item-palette" in studio_js
+    assert "studio-item-palette-mode" in studio_js
+    assert "studio-take-grade" in studio_js
+    assert "/api/studio/palettes" in studio_js
+    assert "studio-color-palette.js" in main_py
+
+
+def test_studio_color_palette_fixture():
+    result = subprocess.run(
+        ["node", str(ROOT / "tests/studio-color-palette-fixture.js")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Studio color palette fixture: PASS" in result.stdout

@@ -2,6 +2,8 @@
 const STUDIO = {
   projects: [],
   recipes: [],
+  palettes: [],
+  palettesLoaded: null,
   labelEdit: null,
   templates: [],
   project: null,
@@ -46,6 +48,8 @@ const STUDIO_ACTION_ICONS = {
 };
 
 const STUDIO_RAIL_STORAGE = "kiyora_studio_rail";
+let paletteProjectSaveTimer = null;
+const paletteItemSaveTimers = new Map();
 
 function studioRailState() {
   if (!STUDIO.rail) {
@@ -230,6 +234,22 @@ async function loadStudioRecipes() {
     console.warn("studio recipes failed", error);
     STUDIO.recipes = [];
   }
+}
+
+async function loadStudioPalettes() {
+  if (!STUDIO.palettesLoaded) {
+    STUDIO.palettesLoaded = api("/api/studio/palettes")
+      .then((data) => {
+        STUDIO.palettes = data.presets || [];
+        return STUDIO.palettes;
+      })
+      .catch((error) => {
+        console.warn("studio palettes failed", error);
+        STUDIO.palettes = [];
+        return STUDIO.palettes;
+      });
+  }
+  return STUDIO.palettesLoaded;
 }
 
 function renderStudioProjectTemplates(media = null) {
@@ -465,6 +485,7 @@ async function openStudioView(projectId = null) {
     loadStudioTemplates(),
     loadStudioProjects(),
     loadStudioRecipes(),
+    loadStudioPalettes(),
   ]);
   const target = projectId || STUDIO.projects[0]?.id || null;
   if (requestedItem) STUDIO.selectedItemId = requestedItem;
@@ -996,13 +1017,8 @@ function renderStudioBrief() {
   list.innerHTML = "";
   const pins = project.pins || [];
   const summary = $("#studio-brief-summary");
-  if (summary) {
-    const text = (project.settings?.description || "").trim();
-    summary.textContent = [
-      text ? text.slice(0, 80) + (text.length > 80 ? "…" : "") : "No description",
-      `${pins.length} pinned`,
-    ].join(" · ");
-  }
+  if (summary) summary.textContent = studioBriefSummaryText(project);
+  renderStudioBriefPalette(project);
   if (!pins.length) {
     const empty = document.createElement("p");
     empty.className = "tiny muted";
@@ -1039,6 +1055,65 @@ function renderStudioBrief() {
     row.append(link, studioIconButton("delete", "Remove pinned reference", () => removeStudioPin(pin.id)));
     list.appendChild(row);
   }
+}
+
+function studioBriefSummaryText(project = STUDIO.project) {
+  if (!project) return "";
+  const text = (project.settings?.description || "").trim();
+  const pins = project.pins || [];
+  const palette = window.KiyoraColorPalette?.summary(project.settings?.palette) || "None";
+  return [
+    text ? text.slice(0, 80) + (text.length > 80 ? "…" : "") : "No description",
+    `${pins.length} pinned`,
+    `Palette: ${palette}`,
+  ].join(" · ");
+}
+
+function renderStudioBriefPalette(project) {
+  const host = $("#studio-palette");
+  if (!host || !project) return;
+  const active = document.activeElement;
+  if (
+    host.dataset.paletteProject === project.id
+    && active
+    && host.contains(active)
+  ) {
+    return;
+  }
+  host.dataset.paletteProject = project.id;
+  const paletteApi = window.KiyoraColorPalette;
+  if (!paletteApi) return;
+  paletteApi.render(host, {
+    value: project.settings?.palette || null,
+    presets: STUDIO.palettes || [],
+    scope: "project",
+    inherited: null,
+    onChange: (palette) => saveStudioProjectPalette(palette),
+  });
+}
+
+function saveStudioProjectPalette(palette) {
+  const project = STUDIO.project;
+  if (!project) return;
+  const settings = { ...(project.settings || {}) };
+  if (palette) settings.palette = palette;
+  else delete settings.palette;
+  project.settings = settings;
+  const summary = $("#studio-brief-summary");
+  if (summary) summary.textContent = studioBriefSummaryText(project);
+  const projectId = project.id;
+  if (paletteProjectSaveTimer) clearTimeout(paletteProjectSaveTimer);
+  paletteProjectSaveTimer = setTimeout(async () => {
+    paletteProjectSaveTimer = null;
+    try {
+      await api("/api/studio/projects/" + encodeURIComponent(projectId), {
+        method: "PATCH",
+        json: { settings },
+      });
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }, 400);
 }
 
 async function saveStudioDescription() {
@@ -1555,6 +1630,137 @@ async function applyStudioRecipe(item, recipeId) {
   }
 }
 
+async function saveStudioItemPalette(item, override) {
+  if (!STUDIO.project) return;
+  const projectId = STUDIO.project.id;
+  const params = { ...(item.params || {}) };
+  if (override === undefined) delete params.palette;
+  else params.palette = override;
+  const key = String(item.id || "");
+  const timer = paletteItemSaveTimers.get(key);
+  if (timer) clearTimeout(timer);
+  paletteItemSaveTimers.delete(key);
+  try {
+    await api(
+      "/api/studio/projects/" + encodeURIComponent(projectId) +
+      "/items/" + encodeURIComponent(item.id),
+      { method: "POST", json: { params } },
+    );
+    item.params = params;
+    await refreshStudioProject({ quiet: true });
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function scheduleStudioItemPaletteSave(item, palette) {
+  if (!STUDIO.project) return;
+  const projectId = STUDIO.project.id;
+  const key = String(item.id || "");
+  const existing = paletteItemSaveTimers.get(key);
+  if (existing) clearTimeout(existing);
+  paletteItemSaveTimers.set(key, setTimeout(async () => {
+    paletteItemSaveTimers.delete(key);
+    const params = { ...(item.params || {}), palette };
+    try {
+      await api(
+        "/api/studio/projects/" + encodeURIComponent(projectId) +
+        "/items/" + encodeURIComponent(item.id),
+        { method: "POST", json: { params } },
+      );
+      item.params = params;
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }, 400));
+}
+
+function renderStudioPalette(item) {
+  const paletteApi = window.KiyoraColorPalette;
+  const projectPalette = STUDIO.project?.settings?.palette || null;
+  const params = item.params || {};
+  const hasOverride = Object.prototype.hasOwnProperty.call(params, "palette");
+  const raw = hasOverride ? params.palette : undefined;
+  const mode = raw === false
+    ? "off"
+    : (raw && typeof raw === "object" ? "custom" : "inherit");
+  const box = document.createElement("details");
+  box.className = "studio-params studio-palette-item";
+  box.id = "studio-item-palette";
+  box.open = mode !== "inherit";
+  const summary = document.createElement("summary");
+  const projectLabel = paletteApi ? paletteApi.summary(projectPalette) : "None";
+  const sceneLabel = mode === "off"
+    ? "None"
+    : mode === "custom"
+      ? (paletteApi ? paletteApi.summary(raw) : "Custom")
+      : `Project · ${projectLabel}`;
+  summary.textContent = `Color palette · ${sceneLabel}`;
+  box.appendChild(summary);
+
+  const field = document.createElement("label");
+  field.className = "field";
+  const label = document.createElement("span");
+  label.textContent = "This scene";
+  const select = document.createElement("select");
+  select.id = "studio-item-palette-mode";
+  for (const [value, text] of [
+    ["inherit", `Project (${projectLabel})`],
+    ["off", "None"],
+    ["custom", "Custom"],
+  ]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    select.appendChild(option);
+  }
+  select.value = mode;
+  select.addEventListener("change", () => {
+    if (select.value === "inherit") {
+      box.open = false;
+      saveStudioItemPalette(item, undefined);
+      return;
+    }
+    if (select.value === "off") {
+      box.open = true;
+      saveStudioItemPalette(item, false);
+      return;
+    }
+    box.open = true;
+    const seed = raw && typeof raw === "object"
+      ? raw
+      : projectPalette && typeof projectPalette === "object"
+        ? { ...projectPalette, preset: "custom" }
+        : {
+          preset: "custom",
+          include: ["#F4F6F8"],
+          avoid: [],
+          strength: 35,
+          apply: "both",
+        };
+    saveStudioItemPalette(item, seed);
+  });
+  field.append(label, select);
+  box.appendChild(field);
+
+  if (mode === "custom" && paletteApi) {
+    const editor = document.createElement("div");
+    editor.className = "palette-editor-host";
+    box.appendChild(editor);
+    paletteApi.render(editor, {
+      value: raw,
+      presets: STUDIO.palettes || [],
+      scope: "item",
+      inherited: projectPalette,
+      onChange: (palette) => {
+        item.params = { ...(item.params || {}), palette };
+        scheduleStudioItemPaletteSave(item, palette);
+      },
+    });
+  }
+  return box;
+}
+
 function renderStudioInspector({ preserveEditor = false } = {}) {
   const headBox = $("#studio-inspector-head");
   const body = $("#studio-inspector-body");
@@ -1713,7 +1919,13 @@ function renderStudioInspector({ preserveEditor = false } = {}) {
     if (castBox) castSlot.appendChild(castBox);
   }
   const recipeBox = renderStudioRecipe(item);
-  body.append(recipeBox, paramsBox, refsBox, renderStudioRegion(item, selectedProfile));
+  body.append(
+    recipeBox,
+    renderStudioPalette(item),
+    paramsBox,
+    refsBox,
+    renderStudioRegion(item, selectedProfile),
+  );
   if (candidates.length) body.appendChild(actions);
   body.appendChild(takes);
 }
@@ -1933,8 +2145,8 @@ function collectStudioParams(item, profile) {
   if (profile) {
     const allowed = new Set((profile.fields || []).map((field) => field.key));
     const preserved = new Set([
-      "seed", "region", "negative", "prompt_suffix", "style", "style_negative",
-      "loras", "lora_mode",
+      "seed", "region", "palette", "negative", "prompt_suffix", "style",
+      "style_negative", "loras", "lora_mode",
     ]);
     for (const key of Object.keys(base)) {
       if (!preserved.has(key) && !allowed.has(key)) delete base[key];
@@ -2292,6 +2504,45 @@ function renderStudioTake(job, item) {
   prompt.className = "tiny muted studio-take-prompt";
   prompt.textContent = (job.prompt || "").slice(0, 140);
   info.append(status, prompt);
+
+  const gradedOutput = (job.outputs || [])[0];
+  const originalOutput = (job.original_outputs || [])[0];
+  if (gradedOutput && originalOutput && job.status === "succeeded") {
+    const toggle = document.createElement("div");
+    toggle.className = "seg studio-take-grade";
+    const gradedButton = document.createElement("button");
+    gradedButton.type = "button";
+    gradedButton.textContent = "Graded";
+    const originalButton = document.createElement("button");
+    originalButton.type = "button";
+    originalButton.textContent = "Original";
+    const showGrade = (graded) => {
+      const output = graded ? gradedOutput : originalOutput;
+      const src = withToken(output.url);
+      if (clip) {
+        thumb.src = src;
+        if (typeof thumb.load === "function") thumb.load();
+      } else {
+        thumb.src = src;
+      }
+      gradedButton.classList.toggle("on", graded);
+      gradedButton.setAttribute("aria-pressed", String(graded));
+      originalButton.classList.toggle("on", !graded);
+      originalButton.setAttribute("aria-pressed", String(!graded));
+    };
+    gradedButton.addEventListener("click", () => showGrade(true));
+    originalButton.addEventListener("click", () => showGrade(false));
+    toggle.append(gradedButton, originalButton);
+    info.appendChild(toggle);
+    showGrade(true);
+  }
+  if (job.palette_grade_error) {
+    const skipped = document.createElement("span");
+    skipped.className = "chip warn studio-take-grade-error";
+    skipped.textContent = "Grade skipped";
+    skipped.title = String(job.palette_grade_error);
+    info.appendChild(skipped);
+  }
 
   const actions = document.createElement("div");
   actions.className = "studio-take-actions";
@@ -3386,8 +3637,9 @@ async function loadStudioTransferSource(projectId) {
     const assets = detail.assets || [];
     const pins = detail.pins || [];
     const settings = detail.settings || {};
-    const hasLook = ["negative", "prompt_suffix", "lora_mode"].some((key) => settings[key])
-      || (settings.loras || []).length > 0;
+    const hasLook = ["negative", "prompt_suffix", "lora_mode", "palette"].some(
+      (key) => settings[key],
+    ) || (settings.loras || []).length > 0;
     if (!assets.length && !pins.length && !hasLook) {
       const empty = document.createElement("p");
       empty.className = "tiny muted";
@@ -3405,7 +3657,7 @@ async function loadStudioTransferSource(projectId) {
     }
     if (hasLook) {
       pick.appendChild(studioTransferRow(
-        "look", "Look", "negative, suffix, LoRAs, presets", false,
+        "look", "Look", "negative, suffix, palette, LoRAs, presets", false,
       ));
     }
     $("#btn-studio-transfer-import").disabled = false;

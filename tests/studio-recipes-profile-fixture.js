@@ -47,6 +47,7 @@ const item = {
     presets: { quality: "standard", aspect: "1:1" },
     seed: 7,
     region: { shape: "rect", x: 0.1, y: 0.1, w: 0.4, h: 0.4, source: "upload:src" },
+    palette: { preset: "neon", include: ["#FF2E88"], avoid: [], strength: 35, apply: "both" },
     stale_profile_key: "old",
   },
 };
@@ -62,6 +63,7 @@ assert(Array.isArray(collected.loras) && collected.loras[0].id === "style-a", "r
 assert(collected.lora_mode === "manual", "recipe LoRA mode was dropped");
 assert(collected.seed === 7, "seed was dropped");
 assert(collected.region && collected.region.source === "upload:src", "region was dropped");
+assert(collected.palette && collected.palette.preset === "neon", "palette was dropped");
 assert(collected.presets.quality === "standard" && collected.presets.aspect === "1:1", "presets were not collected");
 
 const funcsStart = source.indexOf("function studioItemProfileChoice(item)");
